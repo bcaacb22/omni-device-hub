@@ -14,6 +14,8 @@ CONTAINER=${OMNI_CONTAINER:-omni-device-1}
 PACKAGE=com.scheler.superproxy
 BRIDGE_PORT=${OMNI_BRIDGE_PORT:-5556}
 EXPECTED_EXIT_IP=${OMNI_EXPECTED_EXIT_IP:-168.235.150.25}
+GUARD_UNIT=${OMNI_GUARD_UNIT:-omni-pilot-vpn-guard.service}
+BRIDGE_UNIT=${OMNI_BRIDGE_UNIT:-omni-pilot-adb-bridge.service}
 RECOVERY_TIMEOUT=${OMNI_RECOVERY_TIMEOUT:-300}
 PROBE_CMD='(printf "GET / HTTP/1.0\r\nHost: api.ipify.org\r\nConnection: close\r\n\r\n"; sleep 2) | toybox nc -4 -w 10 -W 10 api.ipify.org 80'
 TEMP_RULE=(DOCKER-USER -s 172.17.0.2 ! -d 172.17.0.0/16 -j DROP)
@@ -34,8 +36,8 @@ case "$MODE" in
 esac
 echo "TEST_MODE=$MODE"
 
-echo "GUARD_UNIT_ACTIVE=$(systemctl is-active omni-pilot-vpn-guard.service 2>/dev/null)"
-echo "BRIDGE_UNIT_ACTIVE=$(systemctl is-active omni-pilot-adb-bridge.service 2>/dev/null)"
+echo "GUARD_UNIT_ACTIVE=$(systemctl is-active "$GUARD_UNIT" 2>/dev/null)"
+echo "BRIDGE_UNIT_ACTIVE=$(systemctl is-active "$BRIDGE_UNIT" 2>/dev/null)"
 container_running || fail "container_not_running"
 echo "LOCKDOWN_BEFORE=$(lockdown_value)"
 echo "VPN_BEFORE=$(vpn_active && echo active || echo down)"

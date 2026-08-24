@@ -15,8 +15,8 @@ import { toPublicProxy, toPublicAccount, toPublicDevice, toPublicAssignment } fr
 import { openSecret } from '../storage/secrets.mjs';
 import { checkProxyReachability } from './proxy-check.mjs';
 import {
-  WORKER, PILOT_CONTAINER, OPERATIONAL_PROVIDER, DEFAULT_ADB_ENDPOINTS,
-  isRetiredDevice, isPilotSerial, classifyAdbDevice
+  WORKER, OPERATIONAL_PROVIDER, PILOT_ADB_ENDPOINTS,
+  isRetiredDevice, isPilotSerial, classifyAdbDevice, runtimeForSerial
 } from '../redroid-policy.mjs';
 
 const HEALTH_CHECK_MAX_AGE_MS = Number(process.env.OMNI_PROXY_CHECK_MAX_AGE_MS || 24 * 60 * 60 * 1000);
@@ -50,7 +50,7 @@ function existingRedroidIdentity(repository, serial) {
     return direct.provider_device_id;
   }
   if (!isPilotSerial(serial)) return serial;
-  for (const alias of DEFAULT_ADB_ENDPOINTS) {
+  for (const alias of PILOT_ADB_ENDPOINTS) {
     const row = repository.findDeviceBySerial(alias) || repository.findDevice(OPERATIONAL_PROVIDER, alias);
     if (row?.provider === OPERATIONAL_PROVIDER && row.status !== 'retired') {
       return row.provider_device_id;
@@ -105,7 +105,7 @@ export function createInventoryService({
         });
         if (host.created) summary.hostsCreated++;
 
-        const isPilot = isPilotSerial(serial);
+        const runtime = runtimeForSerial(serial);
         const providerDeviceId = existingRedroidIdentity(repository, serial);
         const result = repository.upsertDevice({
           hostId: host.id,
@@ -115,13 +115,13 @@ export function createInventoryService({
           displayName: device.details?.model || device.label || serial,
           androidVersion: device.androidVersion ?? null,
           status,
-          dataPath: isPilot ? WORKER.dataPath : null,
+          dataPath: runtime.dataPath,
           seen: true,
           metadata: {
             adbState: device.state || null,
             product: device.details?.product || null,
             model: device.details?.model || null,
-            container: isPilot ? PILOT_CONTAINER : (device.container || null),
+            container: runtime.container || device.container || null,
             source: 'adb'
           }
         });
@@ -812,7 +812,7 @@ export function createInventoryService({
         androidVersion: device.androidVersion,
         bootCompleted: safety.bootCompleted ?? null,
         container: {
-          name: device.metadata?.container || (isPilotSerial(device.adbSerial) ? PILOT_CONTAINER : null),
+          name: device.metadata?.container || runtimeForSerial(device.adbSerial).container,
           status: device.metadata?.containerStatus || (device.status === 'online' ? 'running' : 'unknown')
         },
         adbSerial: device.adbSerial,

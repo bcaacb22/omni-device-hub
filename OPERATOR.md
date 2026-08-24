@@ -6,17 +6,17 @@ This is the operating manual for the GCP-hosted RealOmni ReDroid control plane. 
 
 ## 1. Read this first
 
-RealOmni currently manages one GCP ReDroid pilot. It does **not** use DuoPlus or LDPlayer as live devices. Those rows remain visible only as retired history.
+RealOmni currently manages two GCP ReDroid devices. It does **not** use DuoPlus or LDPlayer as live devices. Those rows remain visible only as retired history.
 
 The most important rules are:
 
-- Never expose GCP ports `3036`, `3037`, `5555`, `5556`, or ADB to the public Internet.
+- Never expose GCP ports `3036`, `3037`, `5555`, `5556`, `5558`, or ADB to the public Internet.
 - Never disable Android VPN lockdown to make ADB easier.
 - Check the proxy **before** inspecting Android safety. A new proxy check invalidates earlier safety evidence.
 - Do not launch a social app unless the server launch gate is `READY`.
 - `READY` proves current device, VPN, proxy, and Android-egress safety. It does **not** prove that TikTok/Instagram is installed, credentials exist, or an account is logged in.
 - Do not delete assignments 1–15 or retired DuoPlus/LDPlayer records. They are historical records.
-- Do not create device 2 until the ReDroid `/dev/tun` and `rp_filter` compatibility fix is reproducible.
+- Do not scale past two devices until every new device has independent proxy, restart, and egress proof.
 - Do not replace `inventory-secret.key` by itself. The SQLite database and encryption key are a matched pair.
 - No CAPTCHA bypass or solver is permitted. CAPTCHA and interactive 2FA are human-in-the-loop steps.
 
@@ -33,20 +33,20 @@ At the time this manual was written:
 | Hub | `omni-hub.service`, loopback `127.0.0.1:3036` |
 | Auth gateway | `omni-hub-gateway.service`, loopback `127.0.0.1:3037` |
 | Public connector | `realomni-cloudflared.service` |
-| ReDroid | One container: `omni-device-1` |
-| ReDroid data | `/srv/redroid/device-1` |
-| ADB path | Lockdown-safe worker bridge at `127.0.0.1:5556` |
+| ReDroid | `omni-device-1` and `omni-device-2` |
+| ReDroid data | `/srv/redroid/device-1` and `/srv/redroid/device-2` |
+| ADB paths | Lockdown-safe worker bridges at `127.0.0.1:5556` and `127.0.0.1:5558` |
 | VPN | Super Proxy 3.2.2, always-on, lockdown enabled |
-| Expected Android exit | `168.235.150.25` through proxy 16 |
-| Active assignment | Assignment 16: TikTok account 16 → device 1 → proxy 16 |
+| Expected Android exits | Device 1: `168.235.150.25` (proxy 16); device 2: `199.187.190.17` (proxy 17) |
+| Active assignments | 16: account 16 → device 1 → proxy 16; 17: account 17 → device 2 → proxy 17 |
 | Historical assignments | Assignments 1–15, archived |
-| Active devices | 1 ReDroid |
+| Active devices | 2 ReDroid |
 | Retired device records | 21 DuoPlus and 2 LDPlayer |
 | Accounts | 28 TikTok, 0 Instagram |
 | Stored account credentials | 0 |
 | Installed social apps | TikTok absent; Instagram absent |
 
-Safety evidence expires after five minutes. Therefore assignment 16 can legitimately show `BLOCKED — The Android safety inspection is stale` even when the system is healthy. Run the proxy/safety sequence in section 8 to refresh it.
+Safety evidence expires after five minutes. Therefore assignments 16 or 17 can legitimately show `BLOCKED — The Android safety inspection is stale` even when the system is healthy. Run the proxy/safety sequence in section 8 to refresh the affected assignment.
 
 ## 3. Architecture
 
@@ -65,12 +65,11 @@ realomni.deadbread.space (Cloudflare)
     v
 127.0.0.1:3036  RealOmni Hub + SQLite
     |
-    +--> 127.0.0.1:5556 lockdown-safe ADB bridge
-             |
-             +--> docker exec --> omni-device-1 adbd loopback
-                                  |
-                                  +--> Super Proxy always-on VPN
-                                  +--> assigned residential proxy egress
+    +--> 127.0.0.1:5556 --> docker exec --> omni-device-1 adbd loopback
+    |                                         +--> Super Proxy --> proxy 16
+    |
+    +--> 127.0.0.1:5558 --> docker exec --> omni-device-2 adbd loopback
+                                              +--> Super Proxy --> proxy 17
 ```
 
 No inbound GCP application firewall port is required. The public Cloudflare connector makes an outbound connection from the VM. The Hub, gateway, ADB bridge, and container ADB publication remain loopback-only.
@@ -203,7 +202,7 @@ Agnes is optional and separate from core operations. Its key stays only in the r
 
 1. Open the public URL and authenticate.
 2. On Overview, select **Refresh inventory**.
-3. Confirm one active/online ReDroid and no active legacy devices.
+3. Confirm two active/online ReDroids and no active legacy devices.
 4. Confirm assignment 16 still binds the intended account, device 1, and proxy 16.
 5. If the device is missing/offline, select **Sync live devices** once.
 6. Go to Proxies and check the assigned proxy if its evidence is missing, failed, or over 24 hours old.
@@ -599,28 +598,44 @@ Release behavior:
 - Writes an audit event
 - Invalidates safety evidence on the released device
 
-Do not release assignment 16 unless intentionally ending or rebuilding the pilot. Do not delete assignments 1–15 from SQLite.
+Do not release assignment 16 or 17 unless intentionally ending or rebuilding that device. Do not delete assignments 1–15 from SQLite.
 
 ## 17. Adding another ReDroid device
 
-There is no second ReDroid today, and device creation is not an operator UI function.
+Device 2 is live. It was created from `omni-redroid:12.0.0_64only-vpn1`, which bakes `/dev/tun` compatibility and `rp_filter=0` into a reproducible image. Its persistent data, ADB bridge, VPN guard, account, and proxy are separate from device 1.
 
-Do **not** clone `omni-device-1` yet. Its `/dev/tun` symlink and `rp_filter=0` compatibility currently live in the live container overlay at `/vendor/etc/init/omni-vpn-compat.rc`; container recreation would lose that fix.
+Current device-2 resources:
 
-Before device 2, engineering must provide:
+| Item | Value |
+|---|---|
+| Container | `omni-device-2` |
+| Data | `/srv/redroid/device-2` |
+| Docker network/IP | `omni-redroid` / `172.28.0.2` |
+| Worker ADB bridge | `127.0.0.1:5558` |
+| Bridge service | `omni-device-2-adb-bridge.service` |
+| VPN guard | `omni-device-2-vpn-guard.service` |
+| Assignment | 17: account 17 → inventory device 25 → proxy 17 |
+| Expected exit | `199.187.190.17` |
 
-1. A reproducible ReDroid image or bind-mounted init fragment containing the compatibility fix.
-2. A documented, versioned container definition.
-3. A separate persistent directory such as `/srv/redroid/device-2`.
-4. A unique container name and loopback-only ADB endpoint.
-5. A parameterized ADB bridge/VPN guard instance for the new device.
-6. A separate proxy and separate account.
-7. Independent app, container, and VM recovery evidence.
-8. Independent Android egress evidence matching the new assigned proxy.
+Relevant engineering/operator scripts:
 
-After those prerequisites, start the new container and use **Sync live devices**. Confirm it creates exactly one new ReDroid record and does not change device 1 or assignment 16. Then create its assignment with normal conflict protection.
+```text
+redroid/build-redroid-image.sh
+redroid/probe-redroid-image.sh
+redroid/provision-device-2.sh
+scripts/worker/enable-device-2-guard.sh
+scripts/worker/verify-two-device-fleet.sh
+```
 
-Do not scale beyond two devices until both pass the full restart and scope-isolation checks.
+Run the final two-device acceptance report on the worker with:
+
+```bash
+bash /tmp/verify-two-device-fleet.sh
+```
+
+Expected: both containers running, both bridges and guards active, lockdown `1`, exits `168.235.150.25` and `199.187.190.17`, assignments 16 and 17 `READY`, unique resources, and `DOCKER_USER_RULE_COUNT=0`.
+
+Do not scale beyond two devices until the app/login deliverables in section 21 are complete and the next device receives the same independent recovery and egress proof.
 
 ## 18. Full rollback
 
@@ -760,6 +775,7 @@ Relevant acceptance/diagnostic scripts:
 - `scripts/worker/list-device-apps.sh`
 - `scripts/worker/omni-pilot-state.sh`
 - `scripts/worker/omni-pilot-restart-test.sh`
+- `scripts/worker/verify-two-device-fleet.sh`
 - `scripts/disconnect-pc.ps1`
 
 ## 21. Known unfinished deliverables
@@ -776,8 +792,5 @@ The following work remains before RealOmni meets the broader TikTok + Instagram 
 8. Implement API/UI transitions for verification-required and Android-session-confirmed states.
 9. Prove TikTok login/session persistence through app, ReDroid, and VM restarts.
 10. Prove Instagram independently through the same sequence.
-11. Bake the ReDroid compatibility fix into a reproducible image/container definition.
-12. Provision and isolate device 2 with its own account and proxy.
-13. Replace the shared public login with per-user access and revocation/audit identity.
-14. Perform and record a full VM-restart acceptance test for the newly added public domain services.
-
+11. Replace the shared public login with per-user access and revocation/audit identity.
+12. Perform and record a full VM-restart acceptance test for the newly added public domain services.

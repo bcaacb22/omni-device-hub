@@ -17,7 +17,9 @@ Environment=OMNI_SECRET_KEY_PATH=/var/lib/omni-hub/inventory-secret.key
 # 5556 is the lockdown-safe bridge and 5555 is container adbd. 5557 is the legacy
 # Windows tunnel alias: nothing listens on it here, but keeping it lets device
 # identity migrate in place instead of enrolling a duplicate ReDroid row.
-Environment=OMNI_ADB_ENDPOINTS=127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557
+Environment=OMNI_ADB_ENDPOINTS=127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557,127.0.0.1:5558
+Environment=OMNI_PILOT_ADB_ALIASES=127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557
+Environment=OMNI_REDROID_DEVICE_MAP=127.0.0.1:5558|omni-device-2|/srv/redroid/device-2
 Environment=OMNI_CONTAINER=omni-device-1
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/local/bin/omni-hub-start.sh

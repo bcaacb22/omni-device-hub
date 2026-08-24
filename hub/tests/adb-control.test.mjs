@@ -30,6 +30,19 @@ describe('in-process ADB control', () => {
     assert.equal(collapsed[0].serial, '127.0.0.1:5556');
   });
 
+  test('preserves a second ReDroid endpoint while collapsing only pilot aliases', () => {
+    const collapsed = preferredWorkerDevice([
+      { serial: '127.0.0.1:5557', state: 'device' },
+      { serial: '127.0.0.1:5556', state: 'device' },
+      { serial: '127.0.0.1:5558', state: 'device' }
+    ]);
+
+    assert.deepEqual(collapsed.map(device => device.serial), [
+      '127.0.0.1:5556',
+      '127.0.0.1:5558'
+    ]);
+  });
+
   test('listDevices uses local ADB and drops emulator serials', async () => {
     const calls = [];
     const control = createAdbControl({

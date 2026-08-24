@@ -223,6 +223,23 @@ describe('device sync', () => {
     assert.equal(response.body.inventory.devices[0].adbSerial, '127.0.0.1:5556');
   });
 
+  test('enrolls device 2 as a distinct ReDroid runtime', async () => {
+    const { call } = harness();
+    await call('POST', '/api/inventory/devices/sync', { adbDevices: [LIVE_ADB[0]] });
+    const second = {
+      serial: '127.0.0.1:5558',
+      state: 'device',
+      details: { product: 'redroid_x86_64_only', model: 'redroid12_x86_64_only', device: 'redroid_x86_64_only' }
+    };
+    const response = await call('POST', '/api/inventory/devices/sync', { adbDevices: [LIVE_ADB[0], second] });
+    assert.equal(response.body.summary.devicesCreated, 1);
+    assert.equal(response.body.inventory.devices.length, 2);
+    const enrolled = response.body.inventory.devices.find(device => device.adbSerial === '127.0.0.1:5558');
+    assert.equal(enrolled.providerDeviceId, '127.0.0.1:5558');
+    assert.equal(enrolled.dataPath, '/srv/redroid/device-2');
+    assert.equal(enrolled.metadata.container, 'omni-device-2');
+  });
+
   test('is idempotent across repeated runs', async () => {
     const { call } = harness();
     const first = await call('POST', '/api/inventory/devices/sync', { adbDevices: LIVE_ADB });

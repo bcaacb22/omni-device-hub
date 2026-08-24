@@ -14,13 +14,36 @@ export const WORKER = {
   tunnelSerial: process.env.OMNI_WORKER_ADB_SERIAL || '127.0.0.1:5557'
 };
 
-// Lockdown-safe bridge (5556), container adbd (5555), Windows SSH tunnel (5557).
+// Every worker-local ADB endpoint the Hub should connect to. Additional ReDroid
+// devices belong here (for example device 2 on the lockdown-safe bridge at 5558).
 export const DEFAULT_ADB_ENDPOINTS = (process.env.OMNI_ADB_ENDPOINTS || '127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557')
   .split(',')
   .map(value => value.trim())
   .filter(Boolean);
 
 export const WORKER_SERIALS = new Set(DEFAULT_ADB_ENDPOINTS);
+
+// Device 1 has three transport aliases: its lockdown-safe bridge, the container's
+// published adbd port, and the Windows SSH tunnel. They must collapse to one
+// inventory identity. Other worker endpoints are separate devices and must never
+// be folded into this alias group.
+export const PILOT_ADB_ENDPOINTS = (process.env.OMNI_PILOT_ADB_ALIASES || '127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557')
+  .split(',')
+  .map(value => value.trim())
+  .filter(Boolean);
+export const PILOT_SERIALS = new Set(PILOT_ADB_ENDPOINTS);
+
+const DEVICE_RUNTIME_MAP = new Map(
+  (process.env.OMNI_REDROID_DEVICE_MAP || '127.0.0.1:5558|omni-device-2|/srv/redroid/device-2')
+    .split(';')
+    .map(value => value.trim())
+    .filter(Boolean)
+    .map(entry => {
+      const [serial, container, dataPath] = entry.split('|').map(value => value?.trim());
+      return [serial, { container: container || null, dataPath: dataPath || null }];
+    })
+    .filter(([serial]) => Boolean(serial))
+);
 
 export function isEmulatorSerial(serial) {
   return /^emulator-\d+$/i.test(String(serial || '').trim());
@@ -41,7 +64,13 @@ export function isWorkerSerial(serial) {
 
 export function isPilotSerial(serial) {
   const value = String(serial || '').trim();
-  return value === WORKER.tunnelSerial || isWorkerSerial(value);
+  return value === WORKER.tunnelSerial || PILOT_SERIALS.has(value);
+}
+
+export function runtimeForSerial(serial) {
+  const value = String(serial || '').trim();
+  if (isPilotSerial(value)) return { container: PILOT_CONTAINER, dataPath: WORKER.dataPath };
+  return DEVICE_RUNTIME_MAP.get(value) || { container: null, dataPath: null };
 }
 
 export function classifyAdbDevice(device) {
@@ -63,10 +92,10 @@ export function acceptLiveAdbDevice(device, registeredSerials = []) {
 }
 
 export function preferredWorkerDevice(devices) {
-  const aliases = (devices || []).filter(device => isWorkerSerial(device.serial));
-  const others = (devices || []).filter(device => !isWorkerSerial(device.serial));
+  const aliases = (devices || []).filter(device => isPilotSerial(device.serial));
+  const others = (devices || []).filter(device => !isPilotSerial(device.serial));
   if (!aliases.length) return devices || [];
-  const preferred = DEFAULT_ADB_ENDPOINTS
+  const preferred = PILOT_ADB_ENDPOINTS
     .map(serial => aliases.find(device => device.serial === serial))
     .find(Boolean);
   return preferred ? [preferred, ...others] : [...aliases, ...others];
