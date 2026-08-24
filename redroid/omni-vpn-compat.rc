@@ -1,0 +1,20 @@
+# RealOmni VpnService compatibility for ReDroid.
+#
+# Android's VpnJni opens /dev/tun while ReDroid exposes /dev/net/tun; without the
+# link, establish() fails with "Cannot allocate TUN: Bad file descriptor" even after
+# the app has VPN consent. Strict reverse-path filtering then drops the proxy's
+# replies once the VPN route becomes default, so protected sockets time out.
+#
+# Both triggers are declared on purpose. Files in /vendor/etc/init are parsed as a
+# directory, so post-fs can already have passed; boot_completed is the backstop and
+# is also the only point where eth0 exists.
+on post-fs
+    symlink /dev/net/tun /dev/tun
+    write /proc/sys/net/ipv4/conf/all/rp_filter 0
+    write /proc/sys/net/ipv4/conf/default/rp_filter 0
+
+on property:sys.boot_completed=1
+    symlink /dev/net/tun /dev/tun
+    write /proc/sys/net/ipv4/conf/all/rp_filter 0
+    write /proc/sys/net/ipv4/conf/default/rp_filter 0
+    write /proc/sys/net/ipv4/conf/eth0/rp_filter 0
