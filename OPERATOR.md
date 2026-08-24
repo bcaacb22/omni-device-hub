@@ -1,0 +1,783 @@
+# RealOmni Operator Manual
+
+Last verified: 2026-08-24 (America/New_York)
+
+This is the operating manual for the GCP-hosted RealOmni ReDroid control plane. It covers the system that exists now, identifies features that are not finished, and gives safe operating, recovery, backup, and rollback procedures.
+
+## 1. Read this first
+
+RealOmni currently manages one GCP ReDroid pilot. It does **not** use DuoPlus or LDPlayer as live devices. Those rows remain visible only as retired history.
+
+The most important rules are:
+
+- Never expose GCP ports `3036`, `3037`, `5555`, `5556`, or ADB to the public Internet.
+- Never disable Android VPN lockdown to make ADB easier.
+- Check the proxy **before** inspecting Android safety. A new proxy check invalidates earlier safety evidence.
+- Do not launch a social app unless the server launch gate is `READY`.
+- `READY` proves current device, VPN, proxy, and Android-egress safety. It does **not** prove that TikTok/Instagram is installed, credentials exist, or an account is logged in.
+- Do not delete assignments 1–15 or retired DuoPlus/LDPlayer records. They are historical records.
+- Do not create device 2 until the ReDroid `/dev/tun` and `rp_filter` compatibility fix is reproducible.
+- Do not replace `inventory-secret.key` by itself. The SQLite database and encryption key are a matched pair.
+- No CAPTCHA bypass or solver is permitted. CAPTCHA and interactive 2FA are human-in-the-loop steps.
+
+## 2. Current live state
+
+At the time this manual was written:
+
+| Resource | Current state |
+|---|---|
+| Public URL | `https://realomni.deadbread.space` |
+| Public authentication | One shared HTTP Basic-auth account |
+| GCP VM | `omni-android-worker-1`, zone `us-east1-b`, project `project-23e647c6-9f3e-44dd-bd5` |
+| GCP public IP | `34.26.65.147` (not the application URL) |
+| Hub | `omni-hub.service`, loopback `127.0.0.1:3036` |
+| Auth gateway | `omni-hub-gateway.service`, loopback `127.0.0.1:3037` |
+| Public connector | `realomni-cloudflared.service` |
+| ReDroid | One container: `omni-device-1` |
+| ReDroid data | `/srv/redroid/device-1` |
+| ADB path | Lockdown-safe worker bridge at `127.0.0.1:5556` |
+| VPN | Super Proxy 3.2.2, always-on, lockdown enabled |
+| Expected Android exit | `168.235.150.25` through proxy 16 |
+| Active assignment | Assignment 16: TikTok account 16 → device 1 → proxy 16 |
+| Historical assignments | Assignments 1–15, archived |
+| Active devices | 1 ReDroid |
+| Retired device records | 21 DuoPlus and 2 LDPlayer |
+| Accounts | 28 TikTok, 0 Instagram |
+| Stored account credentials | 0 |
+| Installed social apps | TikTok absent; Instagram absent |
+
+Safety evidence expires after five minutes. Therefore assignment 16 can legitimately show `BLOCKED — The Android safety inspection is stale` even when the system is healthy. Run the proxy/safety sequence in section 8 to refresh it.
+
+## 3. Architecture
+
+```text
+Operator browser
+    |
+    | HTTPS + shared Basic authentication
+    v
+realomni.deadbread.space (Cloudflare)
+    |
+    | outbound-only Cloudflare Tunnel
+    v
+127.0.0.1:3037  authenticated gateway
+    |
+    | credentials stripped before proxying
+    v
+127.0.0.1:3036  RealOmni Hub + SQLite
+    |
+    +--> 127.0.0.1:5556 lockdown-safe ADB bridge
+             |
+             +--> docker exec --> omni-device-1 adbd loopback
+                                  |
+                                  +--> Super Proxy always-on VPN
+                                  +--> assigned residential proxy egress
+```
+
+No inbound GCP application firewall port is required. The public Cloudflare connector makes an outbound connection from the VM. The Hub, gateway, ADB bridge, and container ADB publication remain loopback-only.
+
+The Windows PC is not the control plane. It contains the source checkout, deployment scripts, owner credentials, and an optional SSH tunnel, but the Hub continues to operate when the PC is disconnected.
+
+## 4. Opening RealOmni
+
+### Normal operator access
+
+1. Open `https://realomni.deadbread.space`.
+2. Enter the shared RealOmni username and password when the browser prompts.
+3. The owner copy of those credentials is stored at:
+
+   `C:\Users\ogt\RealOmni\.tmp\realomni-domain-credentials.txt`
+
+4. Share the credentials through a secure channel. Do not paste them into tickets, audit notes, CSV files, or Git.
+
+This is a shared login. RealOmni currently records the application actor as `operator`; it cannot distinguish two people using the same gateway credentials. Per-user Cloudflare Access is recommended future work.
+
+### Trusted-admin SSH fallback
+
+If the public domain is unavailable, a trusted GCP administrator can run:
+
+```powershell
+cd C:\Users\ogt\RealOmni\omni-device-hub
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\connect-gcp-worker.ps1
+```
+
+Then open `http://127.0.0.1:3036`.
+
+This tunnel reaches the Hub directly and bypasses the public gateway login. Give GCP/SSH access only to trusted administrators.
+
+### Confirm the public protection
+
+An unauthenticated request should return `401`:
+
+```powershell
+try {
+  Invoke-WebRequest -UseBasicParsing https://realomni.deadbread.space/api/ping -TimeoutSec 15
+} catch {
+  [int]$_.Exception.Response.StatusCode
+}
+```
+
+Expected output: `401`.
+
+## 5. Understanding the interface
+
+### Overview
+
+Use Overview for the daily health check.
+
+- **Refresh inventory** reads the current database state. It does not discover a missing device.
+- **Sync live devices** queries worker-local ADB and updates the ReDroid record.
+- **Launch safety** shows the selected active assignment, safety rail, state, and blockers.
+- **Needs attention** summarizes stale checks, missing credentials, failed proxies, and blocked assignments.
+- **Operations log** shows recent audited mutations and safety actions.
+
+### ReDroid Fleet
+
+This page shows only operational ReDroid devices. Retired DuoPlus/LDPlayer history is separated from live capacity.
+
+Check these fields together:
+
+- Device status is `online`.
+- Container is `running`.
+- ADB bridge is healthy and uses `127.0.0.1:5556` for device 1.
+- Super Proxy is installed.
+- Always-on VPN is enabled.
+- Lockdown is enabled.
+- VPN transport is visible.
+- Android egress matches the assigned proxy exit.
+- The last inspection is recent.
+
+The **Inspect** or **Inspect safety** button records fresh assignment-bound safety evidence.
+
+The UI **Restart device** button uses Android's generic ADB reboot path. ReDroid previously failed to honor that path reliably. For the pilot, use the container restart procedure in section 12 instead.
+
+The UI **Open device** action tries to start `scrcpy` on the server running the Hub. The GCP worker has no operator desktop/viewing service configured, so this is not currently a usable remote-login workflow.
+
+### Assignments
+
+Assignments bind one account to an Android device and dedicated proxy.
+
+- Conflict protection is on by default.
+- A conflict returns `409` and does not modify existing assignments.
+- **Override conflicts** releases conflicting active links, creates the new link, and writes audit events. Use it only after reviewing the conflict message.
+- Creating, changing, or releasing an assignment invalidates saved device safety evidence.
+- **Release** archives the active link and frees its resources; it does not erase history.
+
+### Accounts
+
+Account state labels mean:
+
+| Label | Meaning |
+|---|---|
+| Credentials missing | No encrypted account password is stored |
+| Credentials available | An encrypted password is stored; no Android login is proven |
+| Login verification required | Human verification/2FA is still required |
+| Authenticated Android session confirmed | A verified Android session was recorded |
+| imported connected | Source-file metadata only; **not** proof of Android login |
+
+The API and UI never return plaintext account passwords or TOTP seeds after import.
+
+### Proxies
+
+Proxy records show endpoint, status, secret presence, most recent result, verified exit IP, and assignment use. Passwords never render.
+
+Press **Check** to perform a server-side proxy test and record its exit IP. A proxy check invalidates safety evidence on a device using that proxy, so inspect safety afterward.
+
+### Activity
+
+Activity is the audit trail. Review it after:
+
+- Imports
+- Assignment creation, override, or release
+- Proxy checks
+- Safety inspections
+- Device restart requests
+- App launch attempts
+
+An earlier deployment incident discarded a set of WAL-resident audit events from the initial GCP cutover window. Database integrity and configuration survived, but those lost audit rows cannot be reconstructed. Later events are authoritative.
+
+### Assistant & integrations
+
+Agnes is optional and separate from core operations. Its key stays only in the running Hub's memory and is lost when the Hub restarts. Suggested actions still require explicit operator execution.
+
+## 6. Daily operating checklist
+
+1. Open the public URL and authenticate.
+2. On Overview, select **Refresh inventory**.
+3. Confirm one active/online ReDroid and no active legacy devices.
+4. Confirm assignment 16 still binds the intended account, device 1, and proxy 16.
+5. If the device is missing/offline, select **Sync live devices** once.
+6. Go to Proxies and check the assigned proxy if its evidence is missing, failed, or over 24 hours old.
+7. Go to ReDroid Fleet and select **Inspect safety**.
+8. Return to Overview and refresh.
+9. Confirm the assignment is `READY` and Android exit is `168.235.150.25`.
+10. Review Activity for unexpected assignment, restart, proxy, or launch events.
+
+If no app launch or login is planned, there is no need to keep refreshing safety evidence every five minutes. Stale evidence blocks launch by design; it does not mean the VPN has been disabled.
+
+## 7. Importing accounts
+
+### UI procedure
+
+1. Open **Accounts**.
+2. Select **Import accounts**.
+3. Choose a CSV/text file or paste rows.
+4. If rows do not contain a platform column, choose the default platform.
+5. Select **Preview**.
+6. Review new, existing, duplicate, skipped, and invalid rows.
+7. The **Import** button remains disabled if any row is invalid.
+8. Select **Import** only when the preview is correct.
+
+### Recommended CSV format
+
+```csv
+platform,username,display name,status,account password,2fa
+instagram,example.account,Example Account,disconnected,replace-with-real-password,replace-with-real-totp-seed
+tiktok,example_tiktok,Example TikTok,disconnected,,
+```
+
+Accepted platform aliases include `instagram`/`ig`/`insta` and `tiktok`/`tt`.
+
+Identity is normalized as `platform + username`, ignoring username case and a leading `@`. Therefore `@Example.Account` and `example.account` are duplicates for Instagram.
+
+Re-importing the same normalized identity with a supplied password or 2FA seed updates/enriches the encrypted credential fields. Blank secrets do not reveal or erase the existing encrypted value.
+
+Account-import source files contain plaintext secrets. Keep them outside Git, import over HTTPS, then store or destroy them according to the organization's credential policy.
+
+Current limitation: no real Instagram source file has been provided, so the live inventory still contains zero Instagram accounts.
+
+## 8. Importing and checking proxies
+
+### UI procedure
+
+1. Open **Proxies**.
+2. Select **Import proxies**.
+3. Choose the default protocol if the pasted rows omit it.
+4. Paste rows or choose a CSV/text file.
+5. Select **Preview** and correct every invalid row.
+6. Select **Import**.
+7. Find the intended proxy and select **Check**.
+8. Confirm the result is `ok` and record the verified exit IP.
+9. Inspect safety on the assigned device **after** this check.
+
+Accepted line formats include:
+
+```text
+protocol://user:password@host:port
+user:password@host:port
+host:port:user:password
+host:port:user
+host:port
+```
+
+Recommended CSV:
+
+```csv
+protocol,host,port,username,password,country,status,label
+http,203.0.113.10,5309,proxy-user,proxy-password,US,active,pilot-proxy
+```
+
+Proxy identity is protocol + host + port + username. Re-import the same identity with the new password to rotate that proxy credential.
+
+## 9. Creating an assignment safely
+
+1. Import the account and proxy first.
+2. Check the proxy and confirm its exit IP.
+3. Open **Assignments**.
+4. Choose the account.
+5. Choose an unassigned ReDroid device.
+6. Choose an unused dedicated proxy.
+7. Leave **Override conflicts** unchecked.
+8. Select **Create assignment**.
+9. If a `409` conflict appears, stop and identify which account/device/proxy is already in use.
+10. Use override only when intentionally reassigning those resources.
+11. After creation, inspect device safety because new assignments invalidate old evidence.
+12. Confirm the assignment state and blockers on Overview or Assignments.
+
+For the existing pilot, do not recreate assignment 16. It already binds account 16, device 1, and proxy 16.
+
+## 10. Launch safety and blockers
+
+The default freshness limits are:
+
+- Proxy health: 24 hours
+- Android safety: 5 minutes
+
+The correct refresh order is:
+
+1. Proxy **Check**
+2. Device **Inspect safety**
+3. Inventory **Refresh**
+4. Confirm `READY`
+
+Common blockers:
+
+| Blocker | Correct response |
+|---|---|
+| Device offline | Check container, bridge, then sync devices |
+| Proxy has not passed | Run the proxy check |
+| Proxy health stale | Run the proxy check, then inspect safety |
+| No proxy password | Re-import that proxy identity with its password |
+| No verified exit IP | Run the proxy check |
+| Safety inspection stale | Inspect safety again |
+| Evidence invalidated | Resolve the cause, then inspect safety |
+| Evidence bound to another assignment/proxy | Verify the assignment, check proxy, inspect again |
+| Android boot incomplete | Wait for boot; inspect only after `sys.boot_completed=1` |
+| Super Proxy missing | Stop; install/repair the approved Super Proxy build |
+| Always-on/lockdown not verified | Stop; repair VPN policy without launching social apps |
+| VPN transport missing | Stop; let the guard restore VPN and inspect again |
+| Android egress probe failed/mismatched | Stop; do not launch; repair proxy/VPN routing |
+
+Assignment `READY` currently does not include account-credential or authenticated-session enforcement. Treat the Accounts credential/session state as a separate mandatory human check before attempting login or operation.
+
+## 11. TikTok and Instagram login/launch
+
+### Current availability
+
+This workflow is **not operational today**:
+
+- TikTok is not installed.
+- Instagram is not installed.
+- No account password or TOTP seed is stored.
+- No Android account session is confirmed.
+- The UI has no Launch TikTok/Launch Instagram button.
+- No browser-accessible device viewer is configured for human CAPTCHA/2FA.
+- The schema contains login/session state fields, but no operator API currently confirms those transitions.
+
+Do not interpret network `READY` as completion of this workflow.
+
+### Required supervised sequence after implementation
+
+For each platform separately:
+
+1. Install an approved, provenance-recorded app build and all required splits.
+2. Confirm package ID:
+   - TikTok: approved `com.zhiliaoapp.musically` or approved regional package
+   - Instagram: `com.instagram.android`
+3. Import the account credentials through the encrypted account import.
+4. Create or verify the account → device → proxy assignment.
+5. Check the assigned proxy.
+6. Inspect Android safety.
+7. Confirm network launch state is `READY`.
+8. Launch only through the assignment-bound server launch endpoint/UI—not generic ADB.
+9. Have a human complete CAPTCHA/interactive 2FA.
+10. Verify the authenticated session on Android and record the session-confirmed state.
+11. Restart the app and verify session persistence.
+12. Restart ReDroid and recheck proxy/safety/session.
+13. Perform the planned VM restart proof and recheck again.
+
+The server launch endpoint is:
+
+```text
+POST /api/inventory/devices/{deviceId}/apps/{packageName}/launch
+```
+
+It performs a fresh safety inspection and rejects unapproved packages, platform mismatches, missing assignments, offline devices, and blocked network safety. Do not call it until the app installation and supervised-login prerequisites above are complete.
+
+## 12. Restart and recovery
+
+### Restart Super Proxy only
+
+The `omni-pilot-vpn-guard.service` checks and restores the VPN while keeping lockdown enabled. For a deliberate recovery test, use the versioned script from the operator PC:
+
+```powershell
+cd C:\Users\ogt\RealOmni\omni-device-hub
+gcloud compute scp .\scripts\worker\omni-pilot-restart-test.sh `
+  omni-android-worker-1:/tmp/omni-pilot-restart-test.sh `
+  --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5
+gcloud compute ssh omni-android-worker-1 `
+  --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 `
+  --command "bash /tmp/omni-pilot-restart-test.sh app"
+```
+
+Expected result includes:
+
+- `UNATTENDED_RECOVERY=true`
+- `LOCKDOWN_AFTER=1`
+- `ANDROID_EXIT_MATCHES_ASSIGNED_PROXY=true`
+- `ADB_THROUGH_BRIDGE=device`
+- `RESTART_TEST_RESULT=ok`
+
+### Restart ReDroid/container
+
+Preferred pilot restart:
+
+```powershell
+gcloud compute ssh omni-android-worker-1 `
+  --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 `
+  --command "docker restart --timeout 15 omni-device-1"
+```
+
+Or run the recovery acceptance script in `container` mode using the same copy procedure as above.
+
+After recovery:
+
+1. Wait for Android boot completion.
+2. Confirm VPN guard and ADB bridge are active.
+3. Check the proxy.
+4. Inspect safety.
+5. Confirm Android exit matches the assigned proxy.
+
+### Restart the GCP VM
+
+Use only for planned recovery testing or maintenance:
+
+```powershell
+gcloud compute ssh omni-android-worker-1 `
+  --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 `
+  --command "sudo sync"
+
+gcloud compute instances reset omni-android-worker-1 `
+  --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5
+```
+
+Then verify every service in section 13. The Hub, gateway, tunnel, VPN guard, ADB bridge, Docker, binderfs mount, and ReDroid container are enabled for automatic startup. Public-domain recovery after a full VM reset has not yet been recorded as a formal acceptance test, so verify it explicitly.
+
+## 13. Service operation and diagnostics
+
+### Check services
+
+```powershell
+gcloud compute ssh omni-android-worker-1 `
+  --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 `
+  --command "systemctl is-active omni-hub omni-hub-gateway realomni-cloudflared omni-pilot-vpn-guard omni-pilot-adb-bridge docker dev-binderfs.mount"
+```
+
+Every line should be `active`.
+
+### Start the public stack
+
+Start from the inside out:
+
+```bash
+sudo systemctl start omni-hub
+sudo systemctl start omni-hub-gateway
+sudo systemctl start realomni-cloudflared
+```
+
+### Stop the public stack for maintenance
+
+Stop from the outside in:
+
+```bash
+sudo systemctl stop realomni-cloudflared
+sudo systemctl stop omni-hub-gateway
+sudo systemctl stop omni-hub
+```
+
+Do not stop `omni-pilot-vpn-guard` or `omni-pilot-adb-bridge` for ordinary Hub maintenance.
+
+### Pause public access only
+
+```bash
+sudo systemctl stop realomni-cloudflared
+```
+
+The Hub remains available on worker loopback and through the trusted-admin SSH tunnel.
+
+### Read logs
+
+```bash
+sudo journalctl -u omni-hub -n 100 --no-pager
+sudo journalctl -u omni-hub-gateway -n 100 --no-pager
+sudo journalctl -u realomni-cloudflared -n 100 --no-pager
+sudo journalctl -u omni-pilot-vpn-guard -n 100 --no-pager
+sudo journalctl -u omni-pilot-adb-bridge -n 100 --no-pager
+```
+
+### Confirm loopback exposure
+
+```bash
+sudo ss -lntp | grep -E '127.0.0.1:(3036|3037|5555|5556)'
+```
+
+Do not add a GCP firewall rule for those ports.
+
+## 14. Rotating credentials
+
+### Rotate the public RealOmni login
+
+On the owner PC:
+
+```powershell
+cd C:\Users\ogt\RealOmni\omni-device-hub
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-realomni-domain.ps1
+```
+
+This generates a new random password, installs only its scrypt hash on the VM, restarts the gateway/tunnel, and replaces the owner credential note:
+
+`C:\Users\ogt\RealOmni\.tmp\realomni-domain-credentials.txt`
+
+The old public login stops working immediately. Tunnel credentials remain outside Git.
+
+### Rotate an account password or TOTP seed
+
+Re-import the same platform and normalized username with the new `account password` and/or `2fa` value. Preview first, verify it is shown as an existing identity, then commit. The plaintext value is sealed and is never returned by the API.
+
+### Rotate a proxy password
+
+Re-import the same protocol, host, port, and username with the new password. Preview, commit, run **Check**, then inspect device safety again.
+
+### Inventory encryption key
+
+There is no automated inventory-key rotation workflow. Do not replace `inventory-secret.key` manually: existing proxy/account ciphertext would become unreadable. Implement and test an explicit decrypt/re-encrypt migration before rotating it.
+
+## 15. Backup and restore
+
+The database uses SQLite WAL mode. Never copy only the main `.db` while the Hub is running.
+
+### Create a consistent backup
+
+SSH to the worker and run:
+
+```bash
+set -euo pipefail
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+sudo install -d -o root -g root -m 0700 /var/backups/realomni
+sudo systemctl stop omni-hub
+sudo tar -C /var/lib/omni-hub -czf "/var/backups/realomni/realomni-data-$stamp.tgz" .
+sudo chmod 0600 "/var/backups/realomni/realomni-data-$stamp.tgz"
+sudo systemctl start omni-hub
+echo "/var/backups/realomni/realomni-data-$stamp.tgz"
+```
+
+The archive contains the database, any WAL/SHM sidecars, encryption key, and installer backups. Treat it as a secret.
+
+Verify the Hub and database after backup:
+
+```powershell
+cd C:\Users\ogt\RealOmni\omni-device-hub
+gcloud compute scp .\scripts\worker\check-hub-db.sh `
+  omni-android-worker-1:/tmp/check-hub-db.sh `
+  --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5
+gcloud compute ssh omni-android-worker-1 `
+  --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 `
+  --command "bash /tmp/check-hub-db.sh"
+```
+
+Expected: `INTEGRITY_CHECK=ok`.
+
+### Restore a backup
+
+Restoration is a maintenance operation. Pause public access first and preserve the current data directory for rollback:
+
+```bash
+set -euo pipefail
+archive=/var/backups/realomni/realomni-data-YYYYMMDDTHHMMSSZ.tgz
+test -f "$archive"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+sudo systemctl stop realomni-cloudflared omni-hub-gateway omni-hub
+sudo mv /var/lib/omni-hub "/var/lib/omni-hub.before-restore-$stamp"
+sudo install -d -o omni-hub -g omni-hub -m 0750 /var/lib/omni-hub
+sudo tar -xzf "$archive" -C /var/lib/omni-hub
+sudo chown -R omni-hub:omni-hub /var/lib/omni-hub
+sudo chmod 0750 /var/lib/omni-hub
+sudo chmod 0600 /var/lib/omni-hub/inventory-secret.key
+sudo chmod 0640 /var/lib/omni-hub/omni-inventory.db
+sudo systemctl start omni-hub omni-hub-gateway realomni-cloudflared
+```
+
+Then:
+
+1. Run `check-hub-db.sh` and require `INTEGRITY_CHECK=ok`.
+2. Open RealOmni and inspect counts.
+3. Sync devices.
+4. Check the assigned proxy.
+5. Inspect Android safety.
+6. Confirm assignment history and active assignment identity.
+
+If validation fails, stop the services, move the failed restored directory aside, and move `/var/lib/omni-hub.before-restore-<timestamp>` back into place.
+
+## 16. Releasing/archive assignments
+
+In the UI, open Assignments and select **Release**. Confirm only after checking the assignment ID and resource labels.
+
+Release behavior:
+
+- Marks the assignment inactive
+- Frees the account/device/proxy for reassignment
+- Preserves the assignment row/history
+- Writes an audit event
+- Invalidates safety evidence on the released device
+
+Do not release assignment 16 unless intentionally ending or rebuilding the pilot. Do not delete assignments 1–15 from SQLite.
+
+## 17. Adding another ReDroid device
+
+There is no second ReDroid today, and device creation is not an operator UI function.
+
+Do **not** clone `omni-device-1` yet. Its `/dev/tun` symlink and `rp_filter=0` compatibility currently live in the live container overlay at `/vendor/etc/init/omni-vpn-compat.rc`; container recreation would lose that fix.
+
+Before device 2, engineering must provide:
+
+1. A reproducible ReDroid image or bind-mounted init fragment containing the compatibility fix.
+2. A documented, versioned container definition.
+3. A separate persistent directory such as `/srv/redroid/device-2`.
+4. A unique container name and loopback-only ADB endpoint.
+5. A parameterized ADB bridge/VPN guard instance for the new device.
+6. A separate proxy and separate account.
+7. Independent app, container, and VM recovery evidence.
+8. Independent Android egress evidence matching the new assigned proxy.
+
+After those prerequisites, start the new container and use **Sync live devices**. Confirm it creates exactly one new ReDroid record and does not change device 1 or assignment 16. Then create its assignment with normal conflict protection.
+
+Do not scale beyond two devices until both pass the full restart and scope-isolation checks.
+
+## 18. Full rollback
+
+Rollback order matters. Removing the lockdown-safe ADB bridge before turning off lockdown can strand the device; only `docker exec` remains.
+
+### A. Remove public-domain access only
+
+This does not touch the Hub, database, ReDroid, assignment, or VPN:
+
+```bash
+sudo systemctl disable --now realomni-cloudflared
+sudo systemctl disable --now omni-hub-gateway
+```
+
+The Cloudflare DNS route remains until separately removed, but it no longer reaches the origin.
+
+### B. End the active assignment, if intended
+
+Release assignment 16 through the UI or:
+
+```text
+DELETE /api/inventory/assignments/16
+```
+
+This archives/releases the relationship and invalidates device safety. It does not erase historical assignments.
+
+### C. Remove the pilot VPN/bridge stack only when abandoning ReDroid
+
+First, while `docker exec` is available:
+
+```bash
+docker exec omni-device-1 settings put secure always_on_vpn_lockdown 0
+docker exec omni-device-1 settings put secure always_on_vpn_app null
+```
+
+Only after lockdown is off:
+
+```bash
+sudo systemctl disable --now omni-pilot-vpn-guard omni-pilot-adb-bridge
+sudo systemctl daemon-reload
+```
+
+Then, only if intentionally reverting the compatibility overlay:
+
+```bash
+docker exec omni-device-1 rm -f /vendor/etc/init/omni-vpn-compat.rc
+docker restart --timeout 15 omni-device-1
+```
+
+### D. Remove the Hub only when abandoning the GCP control plane
+
+Create a consistent backup first, then:
+
+```bash
+sudo systemctl disable --now realomni-cloudflared omni-hub-gateway omni-hub
+```
+
+Do not delete `/var/lib/omni-hub` until its database and encryption key have been securely backed up and verified together.
+
+Windows `connect-gcp-worker.ps1` must remain tunnel-only. Do not restore the old Windows ADB Control Center `:3035`, DuoPlus `:4700`, or a Windows-local Hub as a production dependency.
+
+## 19. Troubleshooting quick reference
+
+### Domain prompts repeatedly or rejects the password
+
+- Reopen the owner credential note and confirm the latest generated password.
+- Browser Basic-auth credentials may be cached; close all windows for the domain or use a private window.
+- Check `omni-hub-gateway` and `realomni-cloudflared` logs.
+- Rotate the public login if exposure is suspected.
+
+### Domain shows a Cloudflare tunnel error
+
+- Confirm `realomni-cloudflared.service` is active.
+- Confirm the VM has outbound DNS/HTTPS/QUIC connectivity.
+- Confirm gateway `127.0.0.1:3037` returns `401` without credentials.
+- Confirm Hub `127.0.0.1:3036/api/ping` returns `{"ready":true}` on the worker.
+
+### Hub is reachable but inventory will not load
+
+- Check `omni-hub` journal.
+- Run `check-hub-db.sh` read-only.
+- Verify `/var/lib/omni-hub` ownership and that the key is `0600`.
+- Do not replace the key independently.
+
+### Device is offline
+
+- Confirm `omni-device-1` is running.
+- Confirm `omni-pilot-adb-bridge` is active.
+- Confirm worker ADB sees `127.0.0.1:5556`.
+- Use **Sync live devices** after transport is restored.
+
+### VPN is down
+
+- Do not launch a social app.
+- Confirm `omni-pilot-vpn-guard` is active.
+- Read its journal.
+- Confirm lockdown is still `1`.
+- Wait for unattended recovery, then check proxy and inspect safety.
+
+### Assignment stays BLOCKED after inspection
+
+- Read every returned blocker.
+- If the proxy was checked after inspection, inspect again.
+- Confirm Android exit equals the proxy's verified exit.
+- Confirm the evidence references the active assignment ID and proxy ID.
+- Refresh inventory only after the check/inspect sequence.
+
+## 20. Source and deployment locations
+
+| Item | Location |
+|---|---|
+| Repository | `C:\Users\ogt\RealOmni\omni-device-hub` |
+| Hub source | `hub\` |
+| Operator scripts | `scripts\` |
+| Worker scripts/units | `scripts\worker\` |
+| GCP Hub code | `/opt/omni-device-hub/hub` |
+| GCP database/key | `/var/lib/omni-hub` |
+| Gateway code | `/opt/omni-device-hub/gateway` |
+| Gateway auth hash | `/var/lib/omni-hub-gateway/auth.json` |
+| Cloudflare config/credential | `/etc/cloudflared-realomni` |
+| ReDroid data | `/srv/redroid/device-1` |
+
+Relevant deployment commands:
+
+```powershell
+# Hub code only; does not copy the DB/key
+.\scripts\deploy-hub-code.ps1
+
+# Public gateway/tunnel and a newly generated shared login
+.\scripts\deploy-realomni-domain.ps1
+```
+
+Relevant acceptance/diagnostic scripts:
+
+- `scripts/worker/verify-hub-gcp.sh`
+- `scripts/worker/check-hub-db.sh`
+- `scripts/worker/list-device-apps.sh`
+- `scripts/worker/omni-pilot-state.sh`
+- `scripts/worker/omni-pilot-restart-test.sh`
+- `scripts/disconnect-pc.ps1`
+
+## 21. Known unfinished deliverables
+
+The following work remains before RealOmni meets the broader TikTok + Instagram multi-device deliverable:
+
+1. Install and provenance-verify TikTok on ReDroid.
+2. Install and provenance-verify Instagram.
+3. Obtain and import the real Instagram account inventory.
+4. Import encrypted account credentials/TOTP material.
+5. Build a usable supervised human-login/device-viewing workflow.
+6. Expose explicit UI launch buttons backed by the gated launch API.
+7. Add account credential/session checks to the authoritative launch decision.
+8. Implement API/UI transitions for verification-required and Android-session-confirmed states.
+9. Prove TikTok login/session persistence through app, ReDroid, and VM restarts.
+10. Prove Instagram independently through the same sequence.
+11. Bake the ReDroid compatibility fix into a reproducible image/container definition.
+12. Provision and isolate device 2 with its own account and proxy.
+13. Replace the shared public login with per-user access and revocation/audit identity.
+14. Perform and record a full VM-restart acceptance test for the newly added public domain services.
+
