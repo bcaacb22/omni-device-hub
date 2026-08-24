@@ -1,0 +1,27 @@
+[Unit]
+Description=RealOmni authenticated loopback gateway
+After=network.target omni-hub.service
+Requires=omni-hub.service
+
+[Service]
+Type=simple
+User=omni-hub-gateway
+Group=omni-hub-gateway
+Environment=OMNI_GATEWAY_HOST=127.0.0.1
+Environment=OMNI_GATEWAY_PORT=3037
+Environment=OMNI_GATEWAY_ORIGIN_HOST=127.0.0.1
+Environment=OMNI_GATEWAY_ORIGIN_PORT=3036
+Environment=OMNI_GATEWAY_AUTH_FILE=/var/lib/omni-hub-gateway/auth.json
+ExecStart=/usr/local/bin/node /opt/omni-device-hub/gateway/omni-hub-gateway.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/omni-device-hub/gateway
+ReadOnlyPaths=/var/lib/omni-hub-gateway
+
+[Install]
+WantedBy=multi-user.target
+

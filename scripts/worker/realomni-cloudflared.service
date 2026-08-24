@@ -1,0 +1,22 @@
+[Unit]
+Description=Cloudflare Tunnel for realomni.deadbread.space
+After=network-online.target omni-hub-gateway.service
+Wants=network-online.target
+Requires=omni-hub-gateway.service
+
+[Service]
+Type=simple
+User=realomni-cloudflared
+Group=realomni-cloudflared
+ExecStart=/usr/local/bin/cloudflared --no-autoupdate --config /etc/cloudflared-realomni/config.yml tunnel run
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/cloudflared-realomni
+
+[Install]
+WantedBy=multi-user.target
+
