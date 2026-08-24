@@ -1,16 +1,184 @@
 #!/usr/bin/env bash
 # Install Omni Device Hub on the GCP worker as a loopback-only systemd service.
 # Does not open firewall ports, weaken VPN lockdown, or restart the VM.
+#
+# Expected payload layout (scp'd to the worker):
+#   <payload>/hub/                 Hub code (no data directory)
+#   <payload>/data/                omni-inventory.db and inventory-secret.key
+#   <payload>/scripts/worker/      this script, omni-hub.service, omni-hub-start.sh
+#
+# Prints non-secret verification lines only. The encryption key is never read here.
 
 set -euo pipefail
 
 SOURCE_DIR=$(cd "$(dirname "$0")" && pwd)
+PAYLOAD_DIR=${OMNI_PAYLOAD_DIR:-$(cd "$SOURCE_DIR/../.." && pwd)}
 HUB_CODE_DIR=${OMNI_HUB_CODE_DIR:-/opt/omni-device-hub/hub}
 HUB_DATA_DIR=${OMNI_HUB_DATA_DIR:-/var/lib/omni-hub}
 HUB_USER=omni-hub
+HUB_PORT=${OMNI_HUB_PORT:-3036}
 NODE_VERSION=${OMNI_NODE_VERSION:-24.15.0}
 NODE_PREFIX=/usr/local/lib/nodejs
 
 fail() { echo "FAILED=$1"; exit 1; }
 
 sudo_ok() { sudo -n true >/dev/null 2>&1 || fail "sudo_required"; }
+
+# ---------------------------------------------------------------- preflight
+
+sudo_ok
+[ -d "$PAYLOAD_DIR/hub" ] || fail "payload_missing_hub_code"
+[ -f "$PAYLOAD_DIR/hub/server.mjs" ] || fail "payload_missing_server_mjs"
+[ -f "$SOURCE_DIR/omni-hub.service" ] || fail "payload_missing_unit"
+[ -f "$SOURCE_DIR/omni-hub-start.sh" ] || fail "payload_missing_start_script"
+
+for asset in "$SOURCE_DIR/omni-hub.service" "$SOURCE_DIR/omni-hub-start.sh"; do
+  if grep -q "$(printf '\r')" "$asset"; then fail "crlf_in_$(basename "$asset")"; fi
+done
+echo "PAYLOAD_LINE_ENDINGS=lf"
+echo "PAYLOAD_DIR=$PAYLOAD_DIR"
+
+command -v adb >/dev/null 2>&1 || fail "adb_missing_on_worker"
+echo "ADB_PATH=$(command -v adb)"
+echo "ARCH=$(uname -m)"
+[ "$(uname -m)" = x86_64 ] || fail "unsupported_arch"
+
+# ---------------------------------------------------------------- Node.js 24
+
+node_ok() {
+  local binary=$1
+  [ -x "$binary" ] || return 1
+  case "$("$binary" --version 2>/dev/null)" in
+    v24.*) ;;
+    *) return 1 ;;
+  esac
+  # node:sqlite backs the inventory store, so prove it is importable.
+  "$binary" -e 'import("node:sqlite").then(m=>{if(!m.DatabaseSync)process.exit(1)}).catch(()=>process.exit(1))' >/dev/null 2>&1
+}
+
+if node_ok /usr/local/bin/node; then
+  echo "NODE_ALREADY_PRESENT=$(/usr/local/bin/node --version)"
+else
+  tarball="node-v${NODE_VERSION}-linux-x64.tar.xz"
+  workdir=$(mktemp -d)
+  trap 'rm -rf "$workdir"' EXIT
+  echo "NODE_DOWNLOADING=v${NODE_VERSION}"
+  curl -fsSL --retry 3 -o "$workdir/$tarball" "https://nodejs.org/dist/v${NODE_VERSION}/${tarball}" \
+    || fail "node_download_failed"
+  curl -fsSL --retry 3 -o "$workdir/SHASUMS256.txt" "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" \
+    || fail "node_checksum_download_failed"
+  ( cd "$workdir" && grep " ${tarball}\$" SHASUMS256.txt | sha256sum -c - ) >/dev/null 2>&1 \
+    || fail "node_checksum_mismatch"
+  echo "NODE_CHECKSUM_VERIFIED=true"
+  sudo mkdir -p "$NODE_PREFIX"
+  sudo tar -xJf "$workdir/$tarball" -C "$NODE_PREFIX"
+  for binary in node npm npx; do
+    if [ -e "$NODE_PREFIX/node-v${NODE_VERSION}-linux-x64/bin/$binary" ]; then
+      sudo ln -sfn "$NODE_PREFIX/node-v${NODE_VERSION}-linux-x64/bin/$binary" "/usr/local/bin/$binary"
+    fi
+  done
+  node_ok /usr/local/bin/node || fail "node_install_verification_failed"
+  echo "NODE_INSTALLED=$(/usr/local/bin/node --version)"
+fi
+
+# ---------------------------------------------------------------- service account
+
+if id -u "$HUB_USER" >/dev/null 2>&1; then
+  echo "HUB_USER_EXISTS=true"
+else
+  sudo useradd --system --home-dir "$HUB_DATA_DIR" --create-home --shell /usr/sbin/nologin "$HUB_USER" \
+    || fail "useradd_failed"
+  echo "HUB_USER_CREATED=true"
+fi
+
+# Container status and the ADB bridge both go through Docker.
+if getent group docker >/dev/null 2>&1; then
+  sudo usermod -aG docker "$HUB_USER" || fail "docker_group_failed"
+  echo "HUB_USER_IN_DOCKER_GROUP=true"
+else
+  fail "docker_group_missing"
+fi
+
+# ---------------------------------------------------------------- code + data
+
+sudo mkdir -p "$HUB_CODE_DIR" "$HUB_DATA_DIR" "$HUB_DATA_DIR/backups"
+sudo rsync -a --delete --exclude 'data/' "$PAYLOAD_DIR/hub/" "$HUB_CODE_DIR/" || fail "code_sync_failed"
+sudo chown -R root:root "$HUB_CODE_DIR"
+sudo find "$HUB_CODE_DIR" -type d -exec chmod 0755 {} +
+sudo find "$HUB_CODE_DIR" -type f -exec chmod 0644 {} +
+echo "HUB_CODE_DIR=$HUB_CODE_DIR"
+echo "HUB_CODE_FILE_COUNT=$(sudo find "$HUB_CODE_DIR" -type f | wc -l | tr -d ' ')"
+[ -d "$HUB_CODE_DIR/data" ] && fail "code_dir_contains_data"
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+install_data_file() {
+  local source=$1 target=$2 mode=$3 label=$4
+  if [ ! -f "$source" ]; then
+    if [ -f "$target" ]; then
+      echo "${label}=kept-existing"
+      return 0
+    fi
+    fail "missing_${label}"
+  fi
+  if [ -f "$target" ]; then
+    sudo cp -p "$target" "$HUB_DATA_DIR/backups/$(basename "$target").$stamp"
+    echo "${label}_BACKED_UP=true"
+  fi
+  sudo install -o "$HUB_USER" -g "$HUB_USER" -m "$mode" "$source" "$target" || fail "install_${label}"
+  echo "${label}=installed"
+}
+
+install_data_file "$PAYLOAD_DIR/data/omni-inventory.db" "$HUB_DATA_DIR/omni-inventory.db" 0640 DATABASE
+install_data_file "$PAYLOAD_DIR/data/inventory-secret.key" "$HUB_DATA_DIR/inventory-secret.key" 0600 SECRET_KEY
+
+# A stale WAL/SHM pair from another host must not shadow the copied database.
+sudo rm -f "$HUB_DATA_DIR/omni-inventory.db-wal" "$HUB_DATA_DIR/omni-inventory.db-shm"
+sudo chown -R "$HUB_USER:$HUB_USER" "$HUB_DATA_DIR"
+sudo chmod 0750 "$HUB_DATA_DIR"
+sudo chmod 0600 "$HUB_DATA_DIR/inventory-secret.key"
+
+# ---------------------------------------------------------------- units
+
+sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-hub-start.sh" /usr/local/bin/omni-hub-start.sh \
+  || fail "install_start_script"
+sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-hub.service" /etc/systemd/system/omni-hub.service \
+  || fail "install_unit"
+
+sudo systemctl daemon-reload || fail "daemon_reload"
+sudo systemctl enable omni-hub.service >/dev/null 2>&1 || fail "enable_hub"
+sudo systemctl restart omni-hub.service || fail "start_hub"
+
+# ---------------------------------------------------------------- verification
+
+ready=false
+waited=0
+while [ "$waited" -lt 60 ]; do
+  if curl -fsS --max-time 5 "http://127.0.0.1:${HUB_PORT}/api/ping" 2>/dev/null | grep -q '"ready":true'; then
+    ready=true
+    break
+  fi
+  sleep 3
+  waited=$((waited + 3))
+done
+
+echo "HUB_UNIT_ENABLED=$(systemctl is-enabled omni-hub.service 2>/dev/null)"
+echo "HUB_UNIT_ACTIVE=$(systemctl is-active omni-hub.service 2>/dev/null)"
+echo "HUB_PING_READY=$ready"
+echo "HUB_PING_WAIT_SECONDS=$waited"
+
+listeners=$(ss -ltnH "sport = :${HUB_PORT}" 2>/dev/null | awk '{print $4}' | sort -u | tr '\n' ' ')
+echo "HUB_LISTENING_ON=${listeners:-none}"
+case "$listeners" in
+  *0.0.0.0:*|*'[::]:'*|*'*:'*) fail "hub_not_loopback_only" ;;
+esac
+[ -n "$listeners" ] || fail "hub_not_listening"
+echo "HUB_LOOPBACK_ONLY=true"
+
+echo "DB_PERMISSIONS=$(sudo stat -c '%U:%G %a' "$HUB_DATA_DIR/omni-inventory.db")"
+echo "KEY_PERMISSIONS=$(sudo stat -c '%U:%G %a' "$HUB_DATA_DIR/inventory-secret.key")"
+[ "$(sudo stat -c '%a' "$HUB_DATA_DIR/inventory-secret.key")" = 600 ] || fail "key_permissions_not_0600"
+echo "DATA_DIR_PERMISSIONS=$(sudo stat -c '%U:%G %a' "$HUB_DATA_DIR")"
+
+echo "JOURNAL_LINE_COUNT=$(journalctl -u omni-hub.service -n 20 --no-pager -o cat 2>/dev/null | wc -l | tr -d ' ')"
+[ "$ready" = true ] || fail "hub_not_ready"
+echo "INSTALL_HUB_RESULT=ok"
