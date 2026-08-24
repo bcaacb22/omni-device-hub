@@ -1,0 +1,209 @@
+// Schema migrations for the Omni Device Hub inventory store.
+//
+// Rules for this file:
+// - Migrations are append-only. Never edit an applied migration; add a new one.
+// - Each entry runs inside its own transaction and is recorded in schema_migrations.
+// - SQLite is the first-vertical-slice store. Column names deliberately mirror the
+//   unified Postgres schema (db/unified/schema.sql) so this can move later without
+//   renaming the API surface.
+// - Platform-specific extras belong in the `metadata` JSON columns, matching the
+//   "prefer meta over new columns" convention in CHANGE_IMPACT_PLAYBOOK.md.
+
+export const PROVIDERS = ['redroid', 'ldplayer', 'physical', 'duoplus'];
+export const PROTOCOLS = ['http', 'https', 'socks4', 'socks5'];
+export const PLATFORMS = ['instagram', 'facebook', 'tiktok', 'snapchat', 'telegram', 'discord'];
+
+const list = values => values.map(value => `'${value}'`).join(', ');
+
+export const migrations = [
+  {
+    name: '001_initial_inventory',
+    sql: `
+      CREATE TABLE device_hosts (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider          TEXT NOT NULL CHECK (provider IN (${list(PROVIDERS)})),
+        name              TEXT NOT NULL,
+        address           TEXT,
+        status            TEXT NOT NULL DEFAULT 'unknown'
+                            CHECK (status IN ('unknown', 'online', 'offline', 'degraded')),
+        last_heartbeat_at TEXT,
+        metadata          TEXT NOT NULL DEFAULT '{}',
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_device_hosts_identity ON device_hosts(provider, name);
+
+      CREATE TABLE devices (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        host_id            INTEGER REFERENCES device_hosts(id) ON DELETE SET NULL,
+        provider           TEXT NOT NULL CHECK (provider IN (${list(PROVIDERS)})),
+        provider_device_id TEXT NOT NULL,
+        adb_serial         TEXT,
+        display_name       TEXT,
+        android_version    TEXT,
+        status             TEXT NOT NULL DEFAULT 'unknown'
+                             CHECK (status IN ('unknown', 'online', 'offline', 'unauthorized', 'expired', 'retired')),
+        data_path          TEXT,
+        metadata           TEXT NOT NULL DEFAULT '{}',
+        first_seen_at      TEXT,
+        last_seen_at       TEXT,
+        created_at         TEXT NOT NULL,
+        updated_at         TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_devices_identity ON devices(provider, provider_device_id);
+      CREATE UNIQUE INDEX idx_devices_adb_serial ON devices(adb_serial) WHERE adb_serial IS NOT NULL;
+      CREATE INDEX idx_devices_host ON devices(host_id);
+
+      CREATE TABLE proxies (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        protocol          TEXT NOT NULL CHECK (protocol IN (${list(PROTOCOLS)})),
+        host              TEXT NOT NULL,
+        port              INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+        username          TEXT NOT NULL DEFAULT '',
+        secret_ref        TEXT,
+        secret_cipher     TEXT,
+        has_secret        INTEGER NOT NULL DEFAULT 0 CHECK (has_secret IN (0, 1)),
+        label             TEXT,
+        status            TEXT NOT NULL DEFAULT 'unknown'
+                            CHECK (status IN ('unknown', 'active', 'dead', 'disabled')),
+        verified_exit_ip  TEXT,
+        country           TEXT,
+        last_checked_at   TEXT,
+        last_check_result TEXT,
+        last_check_error  TEXT,
+        metadata          TEXT NOT NULL DEFAULT '{}',
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_proxies_identity ON proxies(protocol, host, port, username);
+
+      CREATE TABLE platform_accounts (
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform            TEXT NOT NULL CHECK (platform IN (${list(PLATFORMS)})),
+        username            TEXT NOT NULL,
+        username_normalized TEXT NOT NULL,
+        display_name        TEXT,
+        external_id         TEXT,
+        status              TEXT NOT NULL DEFAULT 'unknown'
+                              CHECK (status IN ('unknown', 'connected', 'disconnected', 'warming', 'error', 'banned')),
+        transport           TEXT,
+        last_login_at       TEXT,
+        metadata            TEXT NOT NULL DEFAULT '{}',
+        created_at          TEXT NOT NULL,
+        updated_at          TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_platform_accounts_identity
+        ON platform_accounts(platform, username_normalized);
+
+      CREATE TABLE device_assignments (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id  INTEGER NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
+        device_id   INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+        proxy_id    INTEGER REFERENCES proxies(id) ON DELETE SET NULL,
+        active      INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        notes       TEXT,
+        created_by  TEXT,
+        released_at TEXT,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        CHECK (device_id IS NOT NULL OR proxy_id IS NOT NULL)
+      );
+      -- One live assignment per account, per device, and per proxy. An explicit
+      -- operator override releases the previous assignment instead of bypassing this.
+      CREATE UNIQUE INDEX idx_assignments_active_account
+        ON device_assignments(account_id) WHERE active = 1;
+      CREATE UNIQUE INDEX idx_assignments_active_device
+        ON device_assignments(device_id) WHERE active = 1 AND device_id IS NOT NULL;
+      CREATE UNIQUE INDEX idx_assignments_active_proxy
+        ON device_assignments(proxy_id) WHERE active = 1 AND proxy_id IS NOT NULL;
+
+      CREATE TABLE device_events (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor      TEXT NOT NULL DEFAULT 'operator',
+        device_id  INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+        account_id INTEGER REFERENCES platform_accounts(id) ON DELETE SET NULL,
+        proxy_id   INTEGER REFERENCES proxies(id) ON DELETE SET NULL,
+        event_type TEXT NOT NULL,
+        result     TEXT NOT NULL DEFAULT 'ok',
+        detail     TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_device_events_created ON device_events(created_at DESC);
+      CREATE INDEX idx_device_events_type ON device_events(event_type, created_at DESC);
+    `
+  },
+  {
+    name: '002_retire_legacy_providers',
+    sql: `
+      ALTER TABLE device_assignments ADD COLUMN archived INTEGER NOT NULL DEFAULT 0
+        CHECK (archived IN (0, 1));
+      CREATE INDEX idx_assignments_archived ON device_assignments(archived);
+    `,
+    after(db) {
+      archiveLegacyInventory(db);
+    }
+  },
+  {
+    name: '003_account_credentials',
+    sql: `
+      ALTER TABLE platform_accounts ADD COLUMN has_credentials INTEGER NOT NULL DEFAULT 0
+        CHECK (has_credentials IN (0, 1));
+      ALTER TABLE platform_accounts ADD COLUMN credential_ref TEXT;
+      ALTER TABLE platform_accounts ADD COLUMN credential_cipher TEXT;
+      ALTER TABLE platform_accounts ADD COLUMN has_totp INTEGER NOT NULL DEFAULT 0
+        CHECK (has_totp IN (0, 1));
+      ALTER TABLE platform_accounts ADD COLUMN totp_ref TEXT;
+      ALTER TABLE platform_accounts ADD COLUMN totp_cipher TEXT;
+      ALTER TABLE platform_accounts ADD COLUMN credentials_updated_at TEXT;
+      ALTER TABLE platform_accounts ADD COLUMN android_session_confirmed INTEGER NOT NULL DEFAULT 0
+        CHECK (android_session_confirmed IN (0, 1));
+      ALTER TABLE platform_accounts ADD COLUMN android_session_confirmed_at TEXT;
+      ALTER TABLE platform_accounts ADD COLUMN login_verification_required INTEGER NOT NULL DEFAULT 0
+        CHECK (login_verification_required IN (0, 1));
+    `
+  }
+];
+
+const LEGACY_PROVIDERS = ['duoplus', 'ldplayer', 'physical'];
+
+// Idempotent data migration. Rows are retired/archived in place; nothing is deleted.
+export function archiveLegacyInventory(db, timestamp = new Date().toISOString()) {
+  const retireDevices = db.prepare(
+    `UPDATE devices
+        SET status = 'retired', updated_at = ?
+      WHERE provider IN ('duoplus', 'ldplayer', 'physical')
+        AND status != 'retired'`
+  );
+  const parkHosts = db.prepare(
+    `UPDATE device_hosts
+        SET status = 'offline', updated_at = ?
+      WHERE provider IN ('duoplus', 'ldplayer', 'physical')`
+  );
+  const archiveById = db.prepare(
+    `UPDATE device_assignments
+        SET archived = 1,
+            active = 0,
+            released_at = COALESCE(released_at, ?),
+            updated_at = ?
+      WHERE id BETWEEN 1 AND 15
+        AND archived = 0`
+  );
+  const archiveBoundToLegacy = db.prepare(
+    `UPDATE device_assignments
+        SET archived = 1,
+            active = 0,
+            released_at = COALESCE(released_at, ?),
+            updated_at = ?
+      WHERE archived = 0
+        AND device_id IN (
+          SELECT id FROM devices
+           WHERE provider IN ('duoplus', 'ldplayer', 'physical')
+              OR status = 'retired'
+        )`
+  );
+  retireDevices.run(timestamp);
+  parkHosts.run(timestamp);
+  archiveById.run(timestamp, timestamp);
+  archiveBoundToLegacy.run(timestamp, timestamp);
+  return { timestamp, legacyProviders: LEGACY_PROVIDERS };
+}

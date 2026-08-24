@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#080b12">
+  <title>RealOmni Operations</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="appShell">
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="brand"><span class="brandMark" aria-hidden="true">R</span><div><strong>RealOmni</strong><span>Operations console</span></div></div>
+      <nav class="navList">
+        <button class="navItem active" data-view="overview" aria-current="page"><span class="navIcon">⌂</span><span>Overview</span></button>
+        <p class="navLabel">Operations</p>
+        <button class="navItem" data-view="devices"><span class="navIcon">▣</span><span>ReDroid Fleet</span></button>
+        <button class="navItem" data-view="assignments"><span class="navIcon">⇄</span><span>Assignments</span></button>
+        <button class="navItem" data-view="accounts"><span class="navIcon">◎</span><span>Accounts</span></button>
+        <button class="navItem" data-view="proxies"><span class="navIcon">◇</span><span>Proxies</span></button>
+        <button class="navItem" data-view="activity"><span class="navIcon">≋</span><span>Activity</span></button>
+        <p class="navLabel">Extensions</p>
+        <button class="navItem" data-view="integrations"><span class="navIcon">✦</span><span>Assistant & integrations</span></button>
+      </nav>
+      <div class="sidebarFoot">
+        <div class="controlPlane"><span class="pulseDot"></span><div><strong>Control plane</strong><span>GCP ReDroid fleet</span></div></div>
+        <small>Hub talks to local ADB on the worker or tunnel.</small>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <button class="mobileMenu" id="mobileMenu" aria-label="Open navigation" aria-expanded="false">☰</button>
+        <div class="crumb"><span>REALOMNI</span><strong id="viewTitle">Overview</strong></div>
+        <div class="topActions">
+          <div class="status"><span id="adbDot" class="dot"></span><span id="statusText">Checking devices…</span></div>
+          <span class="lastRefresh" id="lastRefresh">Not refreshed</span>
+          <button class="ghost iconButton" id="refresh" title="Refresh operations data" aria-label="Refresh operations data">↻</button>
+        </div>
+      </header>
+
+      <main class="mainCanvas" id="inventory">
+        <section class="appView active" data-view-panel="overview" aria-labelledby="overviewHeading">
+          <div class="pageHead"><div><p class="eyebrow">FLEET CONTROL</p><h1 id="overviewHeading">Operational overview</h1><p class="sub">Readiness, exceptions, and the assignment that needs your attention.</p></div><div class="pageActions"><button id="syncDevices" class="ghost">Sync live devices</button><button id="refreshInventory" class="primary">Refresh inventory</button></div></div>
+          <div id="inventoryCounts" class="counts" aria-live="polite"><div class="skeleton wide"></div></div>
+          <div class="overviewGrid">
+            <article class="surface pilotSurface">
+              <div class="sectionHead"><div><p class="eyebrow">SELECTED PILOT</p><h2>Launch safety</h2></div><span id="pilotState" class="tag warn">Loading</span></div>
+              <div id="pilotSummary" class="pilotSummary loadingState">Reading assignment safety evidence…</div>
+              <div id="safetyRail" class="safetyRail" aria-label="Launch safety sequence"></div>
+              <div id="pilotBlockers" class="blockerPanel"></div>
+            </article>
+            <aside class="surface attentionSurface">
+              <div class="sectionHead"><div><p class="eyebrow">EXCEPTIONS</p><h2>Needs attention</h2></div><button class="textButton" data-view-jump="assignments">Review all →</button></div>
+              <div id="attentionList" class="attentionList loadingState">Scanning inventory…</div>
+            </aside>
+          </div>
+          <article class="surface recentSurface">
+            <div class="sectionHead"><div><p class="eyebrow">RECENT ACTIVITY</p><h2>Operations log</h2></div><button class="textButton" data-view-jump="activity">Open activity →</button></div>
+            <div id="recentActivity" class="activityList loadingState">Loading audit events…</div>
+          </article>
+        </section>
+
+        <section class="appView" data-view-panel="devices" aria-labelledby="devicesHeading" hidden>
+          <div class="pageHead"><div><p class="eyebrow">REDROID FLEET</p><h1 id="devicesHeading">ReDroid Fleet</h1><p class="sub">GCP ReDroid workers only: identity, boot, ADB bridge, Super Proxy lockdown, assignment, and launch readiness.</p></div><button id="openAllCommands" class="ghost">Control policy</button></div>
+          <div class="sectionSplit">
+            <article class="surface liveDevices"><div class="sectionHead"><div><p class="eyebrow">LIVE ADB</p><h2>Registered ReDroid</h2></div><span class="metadata">Personal-computer emulators are ignored</span></div><div id="devices" class="items loadingState">Discovering ReDroid devices…</div></article>
+            <article class="surface deviceActions"><div class="sectionHead"><div><p class="eyebrow">ROUTINE CONTROLS</p><h2>Selected device</h2></div></div><label>Device<select id="deviceSelect"><option value="">Choose a device</option></select></label><div class="actionGrid"><button data-action="wake">Wake</button><button data-action="sleep">Lock</button><button data-action="home">Home</button><button data-action="back">Back</button></div><div class="dangerZone"><div><strong>Restart Android</strong><span>Requires explicit confirmation. Does not weaken VPN lockdown.</span></div><button data-action="reboot" class="danger">Restart device</button></div><pre id="output" aria-live="polite">Ready.</pre></article>
+          </div>
+          <article class="surface resourceSurface"><div class="resourceToolbar"><div><h2>ReDroid workspace</h2><span>Retired DuoPlus / LDPlayer records are excluded from this fleet</span></div></div><div id="fleetBoard" class="fleetBoard loadingState">Loading ReDroid fleet…</div><div id="panelDevices" class="panel" role="tabpanel" aria-labelledby="tabDevices"></div></article>
+        </section>
+
+        <section class="appView" data-view-panel="assignments" aria-labelledby="assignmentsHeading" hidden>
+          <div class="pageHead"><div><p class="eyebrow">IDENTITY ROUTING</p><h1 id="assignmentsHeading">Assignments</h1><p class="sub">Conflict-protected account → device → dedicated proxy relationships.</p></div></div>
+          <article class="surface composer"><div class="sectionHead"><div><p class="eyebrow">NEW ASSIGNMENT</p><h2>Compose safely</h2></div><span class="metadata">Normal conflict protection is on</span></div><div class="assignForm"><label>Account<select id="assignAccount"></select></label><label>Android device<select id="assignDevice"></select></label><label>Dedicated proxy<select id="assignProxy"></select></label><div class="overrideReview"><label class="inline check"><input type="checkbox" id="assignOverride"><span><strong>Override conflicts</strong><small>Releases existing links and records the change in audit history.</small></span></label><button id="createAssignment" class="primary">Create assignment</button></div></div></article>
+          <article class="surface resourceSurface"><div class="resourceToolbar"><div><h2>Active ReDroid assignments</h2><span>Authoritative launch state and blockers</span></div></div><div id="panelAssignments" class="panel" role="tabpanel" aria-labelledby="tabAssignments"><div class="panelBody"></div></div></article>
+          <article class="surface resourceSurface" style="margin-top:18px"><div class="resourceToolbar"><div><h2>Historical DuoPlus assignments</h2><span>Archived, excluded from active capacity</span></div></div><div id="panelHistorical" class="panel"><div class="panelBody"></div></div></article>
+        </section>
+
+        <section class="appView" data-view-panel="accounts" aria-labelledby="accountsHeading" hidden>
+          <div class="pageHead"><div><p class="eyebrow">PLATFORM IDENTITIES</p><h1 id="accountsHeading">Accounts</h1><p class="sub">Search connection state, assignment use, and credential presence.</p></div><button id="importAccounts" class="primary">Import accounts</button></div>
+          <article class="surface resourceSurface"><div class="resourceToolbar"><div><h2>Account inventory</h2><span>Secrets are never rendered</span></div></div><div id="panelAccounts" class="panel" role="tabpanel" aria-labelledby="tabAccounts"><div class="panelActions" hidden></div><div class="panelBody"></div></div></article>
+        </section>
+
+        <section class="appView" data-view-panel="proxies" aria-labelledby="proxiesHeading" hidden>
+          <div class="pageHead"><div><p class="eyebrow">EGRESS INVENTORY</p><h1 id="proxiesHeading">Proxies</h1><p class="sub">Health checks, verified exits, assignment use, and secret presence.</p></div><button id="importProxies" class="primary">Import proxies</button></div>
+          <article class="surface resourceSurface"><div class="resourceToolbar"><div><h2>Proxy inventory</h2><span>Passwords stay encrypted and hidden</span></div></div><div id="panelProxies" class="panel" role="tabpanel" aria-labelledby="tabProxies"><div class="panelActions" hidden></div><div class="panelBody"></div></div></article>
+        </section>
+
+        <section class="appView" data-view-panel="activity" aria-labelledby="activityHeading" hidden>
+          <div class="pageHead"><div><p class="eyebrow">AUDIT TRAIL</p><h1 id="activityHeading">Activity</h1><p class="sub">Visible operational history with resource context and results.</p></div></div>
+          <article class="surface activitySurface"><div class="sectionHead"><div><h2>All recorded events</h2><span class="metadata">Newest first</span></div></div><div id="activityFeed" class="activityList loadingState">Loading events…</div></article>
+          <details class="rawFeedback"><summary>Technical operation output</summary><pre id="inventoryOutput" aria-live="polite">Inventory is loading…</pre></details>
+        </section>
+
+        <section class="appView" data-view-panel="integrations" aria-labelledby="integrationsHeading" hidden>
+          <div class="pageHead"><div><p class="eyebrow">EXTENSIONS</p><h1 id="integrationsHeading">Assistant & integrations</h1><p class="sub">Optional support tools, intentionally separate from core ReDroid operations.</p></div></div>
+          <div class="integrationGrid single">
+            <article class="surface assistant"><div class="sectionHead"><div><p class="eyebrow">AGNES ASSISTANT</p><h2>Plan device work</h2></div><button id="connectAgnes" class="ghost">Connect Agnes</button></div><p class="hint">Agnes suggests reviewable steps. Nothing runs until you explicitly choose Run.</p><label>Selected device<select id="agnesDeviceSelect" aria-label="Agnes selected device"><option value="">Choose a device above</option></select></label><label>Request<textarea id="question" placeholder="Example: The phone is frozen. Help me restart it safely."></textarea></label><div class="row"><button id="askAgnes" class="primary">Ask Agnes</button><span id="agnesState" class="muted">Agnes is not connected</span></div><div id="plan" class="plan empty">Suggested steps will appear here.</div></article>
+          </div>
+        </section>
+
+        <div class="globalFilters" aria-label="Inventory filters">
+          <label class="inline">Filter<select id="inventoryFilter"><option value="all">Everything</option><option value="unmatchedAccounts">Accounts with no assignment</option><option value="unusedProxies">Proxies not in use</option><option value="devicesWithoutAccounts">Devices with no account</option><option value="proxyFailures">Proxy failures</option><option value="loggedOutAccounts">Logged-out accounts</option><option value="blockedAssignments">Blocked assignments</option></select></label>
+          <label class="inline searchField">Search<input id="inventorySearch" type="search" placeholder="Search current workspace" autocomplete="off"></label>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Inventory sections">
+          <button role="tab" class="tab on" data-tab="devices" id="tabDevices" aria-selected="true" aria-controls="panelDevices">Devices</button><button role="tab" class="tab" data-tab="accounts" id="tabAccounts" aria-selected="false" aria-controls="panelAccounts">Accounts</button><button role="tab" class="tab" data-tab="proxies" id="tabProxies" aria-selected="false" aria-controls="panelProxies">Proxies</button><button role="tab" class="tab" data-tab="assignments" id="tabAssignments" aria-selected="false" aria-controls="panelAssignments">Assignments</button>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog id="keyDialog"><form method="dialog"><p class="eyebrow">OPTIONAL INTEGRATION</p><h2>Connect Agnes</h2><p>Paste your Agnes access key. It stays only in this running hub and is never saved to disk.</p><label>Access key<input id="agnesKey" type="password" autocomplete="off" placeholder="Agnes access key"></label><div class="row end"><button value="cancel">Cancel</button><button id="saveKey" value="default" class="primary">Connect</button></div></form></dialog>
+  <dialog id="importDialog" class="importer"><div class="sectionHead"><div><p class="eyebrow">PREVIEW-FIRST IMPORT</p><h2 id="importTitle">Import</h2></div><button id="closeImport" class="ghost" aria-label="Close import">×</button></div><p class="hint" id="importHint">Paste rows or choose a CSV file. Nothing is saved until review.</p><div class="importOptions"><label class="inline">CSV file<input type="file" id="importFile" accept=".csv,.tsv,.txt"></label><label class="inline" id="protocolField">Default protocol<select id="importProtocol"><option value="http">http</option><option value="https">https</option><option value="socks5">socks5</option><option value="socks4">socks4</option></select></label><label class="inline" id="platformField" hidden>Platform<select id="importPlatform"><option value="">From the file</option><option value="instagram">instagram</option><option value="facebook">facebook</option><option value="tiktok">tiktok</option><option value="snapchat">snapchat</option><option value="telegram">telegram</option><option value="discord">discord</option></select></label></div><textarea id="importText" spellcheck="false" placeholder="host:port:user:pass&#10;protocol://user:pass@host:port&#10;host:port"></textarea><div class="row"><button id="previewImport" class="ghost">Preview</button><button id="commitImport" class="primary" disabled>Import</button></div><div id="importResult" class="plan empty">Preview results will appear here.</div></dialog>
+  <dialog id="commandsDialog" class="commands"><button id="closeCommands" class="ghost close">Close</button><p class="eyebrow">CONTROL POLICY</p><h2>Server-enforced device controls</h2><p>Generic ADB launch commands are blocked. Social applications can start only through the assignment-bound server gate after fresh VPN, lockdown, proxy-health, and Android-egress evidence passes.</p><div class="policyList"><span>✓ Routine device actions remain available</span><span>✓ Launch-capable generic commands are denied</span><span>✓ Destructive actions require confirmation</span></div></dialog>
+  <script src="/app.js"></script><script src="/inventory.js"></script>
+</body>
+</html>

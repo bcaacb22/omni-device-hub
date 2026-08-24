@@ -1,0 +1,29 @@
+[Unit]
+Description=Omni Device Hub control plane (loopback only)
+After=network.target docker.service omni-pilot-adb-bridge.service
+Wants=docker.service omni-pilot-adb-bridge.service
+
+[Service]
+Type=simple
+User=omni-hub
+Group=omni-hub
+SupplementaryGroups=docker
+WorkingDirectory=/opt/omni-device-hub/hub
+Environment=HOME=/var/lib/omni-hub
+Environment=PORT=3036
+Environment=OMNI_HUB_DIR=/opt/omni-device-hub/hub
+Environment=OMNI_DB_PATH=/var/lib/omni-hub/omni-inventory.db
+Environment=OMNI_SECRET_KEY_PATH=/var/lib/omni-hub/inventory-secret.key
+Environment=OMNI_ADB_ENDPOINTS=127.0.0.1:5556,127.0.0.1:5555
+Environment=OMNI_CONTAINER=omni-device-1
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/omni-hub-start.sh
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

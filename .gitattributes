@@ -1,0 +1,13 @@
+# The worker assets are executed on Linux (systemd units, shell, Python).
+# Without this, a Windows checkout rewrites them with CRLF and they fail on the VM.
+*.sh      text eol=lf
+*.py      text eol=lf
+*.service text eol=lf
+*.mjs     text eol=lf
+
+# Windows-side helpers stay CRLF.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+
+*.png binary
+*.xlsx binary

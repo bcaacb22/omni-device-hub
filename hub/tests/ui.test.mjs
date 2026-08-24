@@ -1,0 +1,131 @@
+// Static checks on the Device Hub UI.
+//
+// These catch the failure modes that a headless browser would otherwise be needed for:
+// a selector pointing at an element that does not exist, a global collision with the
+// existing app.js, or a template that renders a credential.
+
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const publicDir = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
+const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
+const inventoryJs = readFileSync(join(publicDir, 'inventory.js'), 'utf8');
+const appJs = readFileSync(join(publicDir, 'app.js'), 'utf8');
+const css = readFileSync(join(publicDir, 'styles.css'), 'utf8');
+
+const idsInHtml = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]));
+
+describe('inventory UI wiring', () => {
+  test('every element the script targets by id exists in the page', () => {
+    const selectors = [...inventoryJs.matchAll(/pick\('#([A-Za-z0-9_-]+)'/g)].map(match => match[1]);
+    assert.ok(selectors.length > 15, `expected many id selectors, found ${selectors.length}`);
+    const missing = [...new Set(selectors)].filter(id => !idsInHtml.has(id));
+    assert.deepEqual(missing, [], `these ids are used by inventory.js but absent from index.html: ${missing.join(', ')}`);
+  });
+
+  test('panel ids derived at runtime exist', () => {
+    for (const name of ['devices', 'accounts', 'proxies', 'assignments']) {
+      const id = `panel${name[0].toUpperCase()}${name.slice(1)}`;
+      assert.ok(idsInHtml.has(id), `${id} is missing from index.html`);
+    }
+  });
+
+  test('the page has no duplicate element ids', () => {
+    const all = [...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
+    const duplicates = all.filter((id, index) => all.indexOf(id) !== index);
+    assert.deepEqual([...new Set(duplicates)], []);
+  });
+
+  test('both scripts are loaded, inventory last', () => {
+    const appIndex = html.indexOf('/app.js');
+    const inventoryIndex = html.indexOf('/inventory.js');
+    assert.ok(appIndex > -1, 'app.js is no longer loaded');
+    assert.ok(inventoryIndex > appIndex, 'inventory.js must load after app.js');
+  });
+
+  test('inventory.js cannot collide with app.js globals', () => {
+    // app.js declares a top-level `const $`; a second top-level declaration would
+    // throw and break both files.
+    assert.match(appJs, /^const \$ = s => document\.querySelector/m);
+    assert.ok(inventoryJs.trimStart().startsWith('//') || inventoryJs.includes('(() => {'),
+      'inventory.js should be wrapped');
+    assert.ok(inventoryJs.includes('(() => {') && inventoryJs.trimEnd().endsWith('})();'),
+      'inventory.js must be wrapped in an IIFE');
+    assert.equal(/^const \$\s*=/m.test(inventoryJs), false, 'inventory.js must not redeclare $');
+    assert.equal(/^let devices\b/m.test(inventoryJs), false, 'inventory.js must not redeclare devices');
+  });
+
+  test('the existing device controls are untouched', () => {
+    for (const id of ['devices', 'fleetBoard', 'deviceSelect', 'question', 'plan', 'output',
+      'refresh', 'connectAgnes', 'askAgnes', 'openAllCommands', 'keyDialog', 'commandsDialog', 'panelHistorical']) {
+      assert.ok(idsInHtml.has(id), `existing control #${id} disappeared from index.html`);
+    }
+    for (const action of ['wake', 'sleep', 'home', 'back', 'reboot']) {
+      assert.ok(html.includes(`data-action="${action}"`), `quick action ${action} disappeared`);
+    }
+  });
+
+  test('the UI never renders a password', () => {
+    // The API does not return one; this guards against a template being added later.
+    assert.equal(/\.password\b/.test(inventoryJs), false, 'inventory.js references a password field');
+    assert.ok(inventoryJs.includes('password stored'), 'expected the presence-only password indicator');
+    assert.ok(inventoryJs.includes('no password stored'));
+  });
+
+  test('escapes interpolated values', () => {
+    assert.ok(inventoryJs.includes('const escape = value =>'), 'no escaping helper found');
+    // Spot-check that user-supplied strings go through escape() in record templates.
+    assert.ok(inventoryJs.includes('escape(proxy.display)'));
+    assert.ok(inventoryJs.includes('escape(account.username)'));
+    assert.ok(inventoryJs.includes('escape(device.displayName || device.providerDeviceId)'));
+  });
+
+  test('shows the required counts and filters', () => {
+    for (const label of ['Active ReDroid devices', 'Retired legacy devices', 'Active ReDroid assignments',
+      'Historical DuoPlus assignments', 'TikTok assignments', 'Instagram assignments',
+      'READY assignments', 'BLOCKED assignments', 'proxy failures', 'never checked']) {
+      assert.ok(inventoryJs.includes(`'${label}'`), `count "${label}" is not rendered`);
+    }
+    for (const filter of ['unmatchedAccounts', 'unusedProxies', 'devicesWithoutAccounts',
+      'proxyFailures', 'loggedOutAccounts', 'blockedAssignments']) {
+      assert.ok(html.includes(`value="${filter}"`), `filter ${filter} is missing from the page`);
+    }
+  });
+
+  test('import flow requires a preview before it can commit', () => {
+    assert.ok(inventoryJs.includes("pick('#commitImport').disabled = true"));
+    assert.ok(inventoryJs.includes('if (!previewReady) return;'),
+      'commit must refuse to run without a successful preview');
+    assert.ok(inventoryJs.includes('importPayload(false)') && inventoryJs.includes('importPayload(true)'));
+  });
+
+  test('assignment conflicts are surfaced with the override hint', () => {
+    assert.ok(inventoryJs.includes('error.status === 409'));
+    assert.ok(inventoryJs.includes('Override an existing assignment'));
+    assert.ok(html.includes('id="assignOverride"'));
+  });
+
+  test('styles cover the new markup and stay responsive', () => {
+    for (const selector of ['.counts', '.chip', '.tabs', '.tab', '.record', '.recordMain',
+      '.recordSide', '.tag', '.blockers', '.assignForm', '.previewRow', 'dialog.importer']) {
+      assert.ok(css.includes(selector), `stylesheet is missing ${selector}`);
+    }
+    const mobileBlocks = css.match(/@media\(max-width:820px\)/g) || [];
+    assert.ok(mobileBlocks.length >= 2, 'the new markup has no mobile layout rules');
+    assert.ok(css.includes('.assignForm{grid-template-columns:1fr}'),
+      'the assignment form should collapse to one column on small screens');
+  });
+});
+
+describe('GCP cutover UI copy', () => {
+  test('the workspace is ReDroid Fleet, not Cloud Phones', () => {
+    assert.match(html, /ReDroid Fleet/);
+    assert.equal(/Cloud phones/i.test(html), false);
+    assert.equal(/startCloud/.test(html), false);
+    assert.equal(/DUOPLUS/.test(html), false);
+    assert.equal(/\/api\/cloud\/(start|power)/.test(appJs), false);
+  });
+});

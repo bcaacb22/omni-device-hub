@@ -1,0 +1,176 @@
+// In-process ADB control for the GCP ReDroid worker.
+//
+// Hub talks to ADB on this host: worker loopback bridge, container adbd, or an
+// operator SSH tunnel. Live discovery never includes personal-computer emulator serials.
+
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import {
+  DEFAULT_ADB_ENDPOINTS, PILOT_CONTAINER, classifyAdbDevice,
+  acceptLiveAdbDevice, isEmulatorSerial, preferredWorkerDevice
+} from './redroid-policy.mjs';
+
+const ACTIONS = {
+  wake: ['shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'],
+  sleep: ['shell', 'input', 'keyevent', 'KEYCODE_SLEEP'],
+  home: ['shell', 'input', 'keyevent', 'KEYCODE_HOME'],
+  back: ['shell', 'input', 'keyevent', 'KEYCODE_BACK'],
+  reboot: ['reboot']
+};
+
+export function parseAdbDevices(output) {
+  return String(output || '').split(/\r?\n/).slice(1).filter(Boolean).map(line => {
+    const [serial, state, ...rest] = line.trim().split(/\s+/);
+    const details = Object.fromEntries(rest.map(part => {
+      const match = part.match(/^([^:=]+)[:=](.*)$/s);
+      return match ? [match[1], match[2]] : [part, true];
+    }));
+    return { serial, state, details, label: details.model ? `${details.model} · ${serial}` : serial };
+  }).filter(device => device.serial);
+}
+
+function spawnProgram(program, args, { timeout = 30000, binary = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(program, args, { windowsHide: true });
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on('data', chunk => stdout.push(chunk));
+    child.stderr.on('data', chunk => stderr.push(chunk));
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`${program} did not finish in time.`));
+    }, timeout);
+    child.on('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      const out = Buffer.concat(stdout);
+      const err = Buffer.concat(stderr).toString().trim();
+      if (code !== 0) return reject(new Error(err || `${program} exited with code ${code}.`));
+      resolve(binary ? out : { output: out.toString().trim(), warning: err });
+    });
+  });
+}
+
+function resolveScrcpy(adbPath) {
+  const dir = dirname(adbPath);
+  for (const name of ['scrcpy.exe', 'scrcpy']) {
+    const candidate = join(dir, name);
+    if (existsSync(candidate)) return candidate;
+  }
+  return 'scrcpy';
+}
+
+export function createAdbControl({
+  adbPath = process.env.ADB_PATH || 'adb',
+  endpoints = DEFAULT_ADB_ENDPOINTS,
+  run = null,
+  containerName = PILOT_CONTAINER
+} = {}) {
+  const execute = (args, options) => (run ? run(args, options) : spawnProgram(adbPath, args, options));
+
+  async function status() {
+    try {
+      const { output } = await execute(['version'], { timeout: 8000 });
+      return { ready: true, version: String(output || '').split(/\r?\n/)[0], transport: 'local-adb' };
+    } catch (error) {
+      return { ready: false, error: `ADB is not available: ${error.message}`, transport: 'local-adb' };
+    }
+  }
+
+  async function connectKnownEndpoints() {
+    const connected = [];
+    for (const endpoint of endpoints) {
+      try {
+        await execute(['connect', endpoint], { timeout: 4000 });
+        connected.push(endpoint);
+      } catch {
+        // Endpoint is absent on this host (Windows vs worker). That is expected.
+      }
+    }
+    return connected;
+  }
+
+  async function listDevices({ registeredSerials = [], connect = true } = {}) {
+    if (connect) await connectKnownEndpoints();
+    let listed = [];
+    try {
+      const { output } = await execute(['devices', '-l'], { timeout: 12000 });
+      listed = parseAdbDevices(output);
+    } catch (error) {
+      throw new Error(`ADB device list failed: ${error.message}`);
+    }
+    const accepted = listed.filter(device => acceptLiveAdbDevice(device, registeredSerials));
+    return preferredWorkerDevice(accepted);
+  }
+
+  async function shell(serial, command, { timeout = 45000 } = {}) {
+    const target = String(serial || '').trim();
+    const text = String(command || '').trim();
+    if (!target) throw new Error('Choose a device first.');
+    if (isEmulatorSerial(target)) throw new Error('Personal-computer emulators are not part of the ReDroid fleet.');
+    if (!text) throw new Error('Enter a command.');
+    return execute(['-s', target, 'shell', text], { timeout });
+  }
+
+  async function command(serial, args, { timeout = 45000 } = {}) {
+    const target = String(serial || '').trim();
+    const argv = Array.isArray(args) ? args.map(value => String(value).trim()).filter(Boolean) : [];
+    if (!argv.length) throw new Error('Choose an ADB command first.');
+    if (argv.some(arg => arg.length > 4096) || argv.length > 32) throw new Error('That command is too large.');
+    if (target && isEmulatorSerial(target)) throw new Error('Personal-computer emulators are not part of the ReDroid fleet.');
+    return execute(target ? ['-s', target, ...argv] : argv, { timeout });
+  }
+
+  async function action(serial, name) {
+    const argv = ACTIONS[String(name || '').trim()];
+    if (!argv) throw new Error('Unknown device action.');
+    return command(serial, argv, { timeout: name === 'reboot' ? 20000 : 15000 });
+  }
+
+  async function containerStatus(name = containerName) {
+    try {
+      const result = await spawnProgram('docker', ['inspect', '-f', '{{.State.Status}}|{{.State.Running}}|{{.Name}}', name], { timeout: 4000 });
+      const [state, running, dockerName] = String(result.output || '').split('|');
+      return {
+        name,
+        status: state || 'unknown',
+        running: running === 'true',
+        dockerName: dockerName || name
+      };
+    } catch {
+      return { name, status: 'unknown', running: null, note: 'Container inspect is only available on the GCP worker.' };
+    }
+  }
+
+  async function openDevice(serial) {
+    const target = String(serial || '').trim();
+    if (!target) throw new Error('Choose a device first.');
+    if (isEmulatorSerial(target)) throw new Error('Personal-computer emulators are not part of the ReDroid fleet.');
+    const viewer = resolveScrcpy(adbPath);
+    try {
+      const child = spawn(viewer, ['-s', target, '--window-title', `RealOmni ${target}`], {
+        detached: true, stdio: 'ignore', windowsHide: false
+      });
+      child.unref();
+      return { opened: true, message: `Opening device ${target}.` };
+    } catch {
+      return { opened: false, message: 'A device viewer is not installed on this host. The device is still selected for ADB controls.' };
+    }
+  }
+
+  return {
+    status,
+    listDevices,
+    shell,
+    command,
+    action,
+    containerStatus,
+    openDevice,
+    connectKnownEndpoints,
+    classifyAdbDevice
+  };
+}

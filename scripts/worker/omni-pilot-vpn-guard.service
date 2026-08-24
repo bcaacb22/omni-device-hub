@@ -1,0 +1,16 @@
+[Unit]
+Description=RealOmni pilot Super Proxy VPN guard for omni-device-1
+Documentation=https://github.com/remote-android/redroid-doc
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/omni-pilot-vpn-guard.sh
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

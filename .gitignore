@@ -16,6 +16,10 @@ build/
 *.pem
 *.key
 
+# Device Hub inventory store (local SQLite + its encryption key).
+# Contains proxy credentials; never commit it.
+hub/data/
+
 # Logs
 *.log
 npm-debug.log*

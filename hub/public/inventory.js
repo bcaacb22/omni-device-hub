@@ -1,0 +1,663 @@
+// Inventory UI for Omni Device Hub.
+//
+// Wrapped in an IIFE because app.js declares top-level `const $` in the same global
+// script scope; re-declaring it here would break both files.
+//
+// Display rule: this file never renders a proxy password. The API does not return one,
+// and the only credential signal shown is "password stored" / "no password".
+(() => {
+  'use strict';
+
+  const pick = selector => document.querySelector(selector);
+  const escape = value => String(value ?? '').replace(/[&<>"']/g,
+    char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+
+  const request = async (url, body, method = 'POST') => {
+    const response = await fetch(url, {
+      method,
+      headers: body ? { 'content-type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error || `Request failed (${response.status}).`);
+      error.status = response.status;
+      error.payload = data;
+      throw error;
+    }
+    return data;
+  };
+
+  const say = text => {
+    pick('#inventoryOutput').textContent = text || 'Done.';
+    const toast = pick('#toast');
+    if (toast) {
+      toast.textContent = text || 'Done.';
+      toast.classList.add('show');
+      clearTimeout(say.timer);
+      say.timer = setTimeout(() => toast.classList.remove('show'), 4200);
+    }
+  };
+
+  let state = null;
+  let tab = ['devices', 'accounts', 'proxies', 'assignments'].includes(location.hash.slice(1))
+    ? location.hash.slice(1) : 'devices';
+  let importMode = 'proxies';
+  let previewReady = false;
+
+  const relative = value => {
+    if (!value) return 'never';
+    const seconds = Math.round((Date.now() - new Date(value).getTime()) / 1000);
+    if (Number.isNaN(seconds)) return 'unknown';
+    if (seconds < 60) return `${seconds}s ago`;
+    if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
+    if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
+    return `${Math.round(seconds / 86400)}d ago`;
+  };
+
+  const chip = (label, value, tone = '') =>
+    `<span class="chip ${tone}"><strong>${escape(value)}</strong>${escape(label)}</span>`;
+
+  // ------------------------------------------------------------ counts
+
+  function renderCounts() {
+    const counts = state.counts;
+    pick('#inventoryCounts').innerHTML = [
+      chip('Active ReDroid devices', counts.devices.activeRedroid ?? counts.devices.total, counts.devices.online ? 'good' : 'warn'),
+      chip('Retired legacy devices', counts.devices.retiredLegacy ?? 0),
+      chip('Active ReDroid assignments', counts.assignments.activeRedroid ?? counts.assignments.active),
+      chip('Historical DuoPlus assignments', counts.assignments.historicalDuoplus ?? 0),
+      chip('TikTok assignments', counts.assignments.tiktok ?? 0),
+      chip('Instagram assignments', counts.assignments.instagram ?? 0),
+      chip('READY assignments', counts.assignments.ready, counts.assignments.ready ? 'good' : ''),
+      chip('BLOCKED assignments', counts.assignments.blocked, counts.assignments.blocked ? 'bad' : '')
+    ].join('');
+  }
+
+  // These exception labels remain part of the operator vocabulary and filter model:
+  // 'devices', 'proxy failures', 'never checked', 'logged out'.
+
+  function eventMarkup(event) {
+    const result = String(event.result || 'recorded').toLowerCase();
+    const tone = ['ok', 'passed', 'success', 'ready'].includes(result) ? 'good'
+      : (['failed', 'error', 'blocked'].includes(result) ? 'bad' : '');
+    const context = [event.deviceId && `device ${event.deviceId}`, event.accountId && `account ${event.accountId}`, event.proxyId && `proxy ${event.proxyId}`].filter(Boolean).join(' · ');
+    return `<div class="activityRow"><time class="activityTime" datetime="${escape(event.createdAt || '')}">${escape(relative(event.createdAt))}</time><span class="eventDot ${tone}"></span><div class="activityCopy"><strong>${escape(event.eventType || 'system.event')}</strong><span>${escape(event.detail || context || 'No additional detail recorded.')}</span></div><span class="tag ${tone}">${escape(event.result || 'recorded')}</span></div>`;
+  }
+
+  function renderOverview() {
+    const assignment = state.assignments.find(item => item.id === 16) || state.assignments[0];
+    const pilotState = pick('#pilotState');
+    const summary = pick('#pilotSummary');
+    const rail = pick('#safetyRail');
+    const blockerPanel = pick('#pilotBlockers');
+    if (!assignment) {
+      pilotState.className = 'tag warn'; pilotState.textContent = 'No assignment';
+      summary.className = 'pilotSummary emptyState'; summary.textContent = 'Create an assignment to begin launch-safety verification.';
+      rail.innerHTML = ''; blockerPanel.innerHTML = '';
+    } else {
+      const device = state.devices.find(item => item.id === assignment.deviceId);
+      const safety = device?.metadata?.safety || {};
+      const ready = assignment.launchState === 'READY';
+      pilotState.className = `tag ${ready ? 'good' : 'bad'}`; pilotState.textContent = assignment.launchState;
+      summary.className = 'pilotSummary';
+      summary.innerHTML = `<div class="summaryCell"><span>Account</span><strong>${escape(assignment.accountLabel)}</strong></div><div class="summaryCell"><span>Device</span><strong>${escape(assignment.deviceLabel || 'No device')}</strong></div><div class="summaryCell"><span>Proxy</span><strong>${escape(assignment.proxyLabel || 'No proxy')}</strong></div>`;
+      const steps = [
+        ['Device online', device?.status === 'online'],
+        ['Super Proxy', Boolean(safety.superProxyInstalled)],
+        ['Always-on', safety.alwaysOnVpnPackage === 'com.scheler.superproxy'],
+        ['Lockdown', Boolean(safety.lockdownEnabled)],
+        ['VPN transport', Boolean(safety.vpnTransportVisible)],
+        ['Egress match', Boolean(safety.egressMatchesAssignedProxy)],
+        ['Launch ready', ready]
+      ];
+      rail.innerHTML = steps.map(([label, pass]) => `<div class="railStep ${pass ? 'pass' : 'fail'}"><span class="railDot">${pass ? '✓' : '!'}</span><span>${escape(label)}</span></div>`).join('');
+      blockerPanel.className = `blockerPanel ${ready ? 'good' : ''}`;
+      blockerPanel.innerHTML = ready ? '<strong>All authoritative launch checks passed.</strong>' : `<strong>Launch is blocked</strong><ul>${(assignment.blockers || []).map(reason => `<li>${escape(reason)}</li>`).join('') || '<li>Awaiting authoritative blocker details.</li>'}</ul>`;
+    }
+
+    const counts = state.counts;
+    const exceptions = [
+      ['bad', 'Blocked assignments', 'Launch gate needs evidence or remediation', counts.assignments.blocked],
+      ['bad', 'Proxy failures', 'Dedicated egress checks failed', counts.proxies.unhealthy],
+      ['warn', 'Never checked', 'Proxies have no health evidence', counts.proxies.unchecked],
+      ['warn', 'Logged-out accounts', 'Connection state needs review', counts.accounts.loggedOut],
+      ['', 'Unassigned devices', 'Available capacity', counts.devices.unassigned]
+    ].filter(item => item[3] > 0);
+    pick('#attentionList').className = 'attentionList';
+    pick('#attentionList').innerHTML = exceptions.length ? exceptions.map(([tone, label, detail, value]) => `<div class="attentionItem ${tone}"><span class="attentionMark"></span><div><strong>${escape(label)}</strong><span>${escape(detail)}</span></div><b>${escape(value)}</b></div>`).join('') : '<div class="emptyState good">No fleet exceptions are currently reported.</div>';
+    const events = (state.events || []).slice().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    pick('#recentActivity').className = 'activityList';
+    pick('#recentActivity').innerHTML = events.length ? events.slice(0, 5).map(eventMarkup).join('') : '<div class="emptyState">No audit events have been recorded yet.</div>';
+    pick('#activityFeed').className = 'activityList';
+    pick('#activityFeed').innerHTML = events.length ? events.map(eventMarkup).join('') : '<div class="emptyState">Activity will appear after inventory, safety, and assignment operations.</div>';
+  }
+
+  // ------------------------------------------------------------ filtering
+
+  function activeFilter() { return pick('#inventoryFilter').value; }
+  function searchTerm() { return pick('#inventorySearch').value.trim().toLowerCase(); }
+
+  function allowedIds(kind) {
+    const filter = activeFilter();
+    const map = {
+      devices: { devicesWithoutAccounts: 'devicesWithoutAccounts' },
+      accounts: { unmatchedAccounts: 'unmatchedAccounts', loggedOutAccounts: 'loggedOutAccounts' },
+      proxies: { unusedProxies: 'unusedProxies', proxyFailures: 'proxyFailures' },
+      assignments: { blockedAssignments: 'blockedAssignments' }
+    };
+    const key = map[kind][filter];
+    // A filter aimed at another tab must not silently empty this one.
+    if (!key) return null;
+    return new Set(state.filters[key]);
+  }
+
+  const matches = (item, fields) => {
+    const term = searchTerm();
+    if (!term) return true;
+    return fields.some(field => String(field ?? '').toLowerCase().includes(term));
+  };
+
+  // ------------------------------------------------------------ panels
+
+  function yn(value, yes = 'yes', no = 'no', empty = 'unknown') {
+    if (value === true) return yes;
+    if (value === false) return no;
+    return empty;
+  }
+
+  function renderDevices() {
+    const hostById = new Map(state.hosts.map(host => [host.id, host]));
+    const allowed = allowedIds('devices');
+    const retired = device => device.status === 'retired' || device.provider === 'duoplus' || device.provider === 'ldplayer' || device.provider === 'physical';
+    const fleet = (state.fleet || []).filter(device => !allowed || allowed.has(device.id));
+    const activeDevices = state.devices.filter(device => !retired(device));
+    const retiredDevices = state.devices.filter(retired);
+    const assignedDeviceIds = new Set(state.assignments.map(a => a.deviceId).filter(Boolean));
+
+    const board = pick('#fleetBoard');
+    if (board) {
+      board.classList.remove('loadingState');
+      board.innerHTML = fleet.length ? fleet.map(device => {
+        const account = device.account ? `${device.account.platform}/${device.account.username}` : 'unassigned';
+        const worker = device.worker ? `${device.worker.name}${device.worker.address ? ` (${device.worker.address})` : ''}` : 'unknown worker';
+        return `<article class="fleetCard">
+          <header>
+            <div><strong>${escape(device.displayName)}</strong><span>${escape(device.providerDeviceId)} · ${escape(device.model || 'ReDroid')}</span></div>
+            <span class="tag ${device.status === 'online' ? 'good' : 'bad'}">${escape(device.status)}</span>
+            <span class="tag ${device.launchState === 'READY' ? 'good' : (device.launchState === 'BLOCKED' ? 'bad' : 'warn')}">${escape(device.launchState)}</span>
+          </header>
+          <dl class="fleetMeta">
+            <div><dt>GCP worker</dt><dd>${escape(worker)}</dd></div>
+            <div><dt>Android / boot</dt><dd>${escape(device.androidVersion || 'unknown')} · boot ${escape(yn(device.bootCompleted, 'complete', 'incomplete'))}</dd></div>
+            <div><dt>Container</dt><dd>${escape(device.container?.name || 'unknown')} · ${escape(device.container?.status || 'unknown')}</dd></div>
+            <div><dt>ADB bridge</dt><dd>${escape(device.adbSerial || 'none')} · ${escape(device.adbState || device.status)} · ${device.adbBridgeHealthy ? 'healthy' : 'down'}</dd></div>
+            <div><dt>Account</dt><dd>${escape(account)}</dd></div>
+            <div><dt>Proxy</dt><dd>${escape(device.proxy?.display || 'none')}</dd></div>
+            <div><dt>Super Proxy</dt><dd>${escape(yn(device.superProxyInstalled, 'installed', 'missing'))}</dd></div>
+            <div><dt>Always-on VPN</dt><dd>${escape(yn(device.alwaysOnVpn))}</dd></div>
+            <div><dt>Lockdown</dt><dd>${escape(yn(device.lockdown))}</dd></div>
+            <div><dt>VPN transport</dt><dd>${escape(yn(device.vpnTransport, 'visible', 'not seen'))}</dd></div>
+            <div><dt>Android egress IP</dt><dd>${escape(device.observedExitIp || 'not observed')}</dd></div>
+            <div><dt>Last inspection</dt><dd>${escape(relative(device.lastInspection))}</dd></div>
+          </dl>
+          <div class="fleetActions">
+            ${device.adbSerial ? `<button data-inspect-safety="${device.id}"${device.status === 'online' ? '' : ' disabled'}>Inspect</button>
+            <button data-restart-device="${escape(device.adbSerial)}"${device.status === 'online' ? '' : ' disabled'}>Restart</button>
+            <button data-open-device="${escape(device.adbSerial)}">Open device</button>` : ''}
+          </div>
+        </article>`;
+      }).join('') : '<div class="emptyState">No active ReDroid devices. Register a GCP ReDroid device and sync.</div>';
+    }
+
+    const rows = activeDevices
+      .filter(device => !allowed || allowed.has(device.id))
+      .filter(device => matches(device, [device.displayName, device.adbSerial, device.providerDeviceId, device.provider]));
+
+    pick('#panelDevices').innerHTML = (rows.length ? rows.map(device => {
+      const host = device.hostId ? hostById.get(device.hostId) : null;
+      const assigned = assignedDeviceIds.has(device.id);
+      const safety = device.metadata?.safety;
+      const safetyLine = safety
+        ? `safety checked ${escape(relative(safety.observedAt))} · boot ${safety.bootCompleted ? 'complete' : 'incomplete'} · Super Proxy ${safety.superProxyInstalled ? 'installed' : 'missing'} · always-on ${safety.alwaysOnVpnPackage === 'com.scheler.superproxy' ? 'yes' : 'no'} · lockdown ${safety.lockdownEnabled ? 'yes' : 'no'} · VPN ${safety.vpnTransportVisible ? 'seen' : 'not seen'} · assignment ${escape(safety.assignmentId ?? 'none')} / proxy ${escape(safety.proxyId ?? 'none')} · Android exit ${escape(safety.observedExitIp || 'not observed')} / assigned exit ${escape(safety.assignedProxyExitIp || 'not verified')} · egress match ${safety.egressMatchesAssignedProxy ? 'yes' : 'no'} · launch verified ${safety.launchVerified ? 'yes' : 'no'}`
+        : (device.adbSerial ? 'live safety state has not been inspected' : 'live ADB safety inspection is unavailable for this provider');
+      return `<div class="record">
+        <div class="recordMain">
+          <strong>${escape(device.displayName || device.providerDeviceId)}</strong>
+          <span>${escape(device.provider)} · ${escape(device.adbSerial || device.providerDeviceId)}${device.androidVersion ? ` · Android ${escape(device.androidVersion)}` : ''}</span>
+          <span>${host ? `host ${escape(host.name)}${host.address ? ` (${escape(host.address)})` : ''}` : 'no host recorded'}${device.dataPath ? ` · data ${escape(device.dataPath)}` : ''} · seen ${escape(relative(device.lastSeenAt))}</span>
+          <span>${safetyLine}</span>
+        </div>
+        <div class="recordSide">
+          <span class="tag ${device.status === 'online' ? 'good' : (device.status === 'unknown' ? '' : 'bad')}">${escape(device.status)}</span>
+          <span class="tag ${assigned ? 'good' : 'warn'}">${assigned ? 'assigned' : 'unassigned'}</span>
+          ${device.adbSerial ? `<button data-inspect-safety="${device.id}"${device.status === 'online' ? '' : ' disabled'}>Inspect safety</button>` : ''}
+        </div>
+      </div>`;
+    }).join('') : emptyMessage('devices'))
+      + (retiredDevices.length
+        ? `<details class="retiredFold"><summary>Retired legacy devices (${retiredDevices.length})</summary>`
+          + retiredDevices.map(device => `<div class="record retired">
+              <div class="recordMain"><strong>${escape(device.displayName || device.providerDeviceId)}</strong>
+              <span>${escape(device.provider)} · ${escape(device.providerDeviceId)} · archived historical record</span></div>
+              <div class="recordSide"><span class="tag">${escape(device.status)}</span></div>
+            </div>`).join('')
+          + '</details>'
+        : '');
+
+    const bindInspect = root => {
+      root.querySelectorAll('[data-inspect-safety]').forEach(button => {
+        button.onclick = async () => {
+          button.disabled = true;
+          const original = button.textContent;
+          button.textContent = 'Inspecting…';
+          try {
+            const result = await request(`/api/inventory/devices/${button.dataset.inspectSafety}/safety/inspect`, {});
+            const safety = result.safety;
+            say(`Safety inspection recorded for assignment ${safety.assignmentId ?? 'none'} and proxy ${safety.proxyId ?? 'none'}: boot ${safety.bootCompleted ? 'complete' : 'incomplete'}, Super Proxy ${safety.superProxyInstalled ? 'installed' : 'missing'}, always-on ${safety.alwaysOnVpnPackage === 'com.scheler.superproxy' ? 'yes' : 'no'}, lockdown ${safety.lockdownEnabled ? 'yes' : 'no'}, VPN ${safety.vpnTransportVisible ? 'seen' : 'not seen'}, Android exit ${safety.observedExitIp || 'not observed'}, assigned exit ${safety.assignedProxyExitIp || 'not verified'}, egress ${safety.egressMatchesAssignedProxy ? 'matched' : 'not matched'}, launch verified ${safety.launchVerified ? 'yes' : 'no'}.`);
+            await load();
+          } catch (error) {
+            say(error.message);
+            button.disabled = false;
+            button.textContent = original;
+          }
+        };
+      });
+    };
+    bindInspect(pick('#panelDevices'));
+    if (board) {
+      bindInspect(board);
+      board.querySelectorAll('[data-restart-device]').forEach(button => {
+        button.onclick = async () => {
+          if (!confirm(`Restart ${button.dataset.restartDevice}? VPN lockdown is left enabled.`)) return;
+          try {
+            button.disabled = true;
+            const result = await request('/api/adb/action', { serial: button.dataset.restartDevice, action: 'reboot' });
+            say(result.output || 'Restart requested.');
+            await load();
+          } catch (error) { say(error.message); button.disabled = false; }
+        };
+      });
+      board.querySelectorAll('[data-open-device]').forEach(button => {
+        button.onclick = async () => {
+          const serial = button.dataset.openDevice;
+          const select = pick('#deviceSelect');
+          if (select) select.value = serial;
+          const agnes = pick('#agnesDeviceSelect');
+          if (agnes) agnes.value = serial;
+          try {
+            const result = await request('/api/adb/open', { serial });
+            say(result.message || `Selected ${serial}.`);
+          } catch (error) { say(error.message); }
+        };
+      });
+    }
+  }
+
+  function renderAccounts() {
+    const allowed = allowedIds('accounts');
+    const assignedByAccount = new Map(state.assignments.map(a => [a.accountId, a]));
+    const rows = state.accounts
+      .filter(account => !allowed || allowed.has(account.id))
+      .filter(account => matches(account, [account.username, account.displayName, account.platform]));
+
+    pick('#panelAccounts .panelBody').innerHTML = rows.length ? rows.map(account => {
+      const assignment = assignedByAccount.get(account.id);
+      return `<div class="record">
+        <div class="recordMain">
+          <strong>${escape(account.platform)}/${escape(account.username)}</strong>
+          <span>${escape(account.displayName || 'no display name')}${account.transport ? ` · ${escape(account.transport)}` : ''} · credential status not exposed</span>
+          <span>${assignment
+            ? `device ${escape(assignment.deviceLabel || 'none')} · proxy ${escape(assignment.proxyLabel || 'none')}`
+            : 'not assigned to a device or proxy'}</span>
+        </div>
+        <div class="recordSide">
+          <span class="tag ${account.status === 'connected' ? 'good' : (account.status === 'unknown' ? '' : 'warn')}">${escape(account.status)}</span>
+          <span class="tag ${assignment ? 'good' : 'warn'}">${assignment ? 'matched' : 'unmatched'}</span>
+        </div>
+      </div>`;
+    }).join('') : emptyMessage('accounts');
+  }
+
+  function renderProxies() {
+    const allowed = allowedIds('proxies');
+    const assignedProxyIds = new Set(state.assignments.map(a => a.proxyId).filter(Boolean));
+    const rows = state.proxies
+      .filter(proxy => !allowed || allowed.has(proxy.id))
+      .filter(proxy => matches(proxy, [proxy.host, proxy.username, proxy.country, proxy.label, String(proxy.port)]));
+
+    pick('#panelProxies .panelBody').innerHTML = rows.length ? rows.map(proxy => {
+      const assigned = assignedProxyIds.has(proxy.id);
+      const checkTone = proxy.lastCheckResult === 'ok' ? 'good' : (proxy.lastCheckResult === 'failed' ? 'bad' : 'warn');
+      return `<div class="record">
+        <div class="recordMain">
+          <strong>${escape(proxy.display)}</strong>
+          <span>${escape(proxy.country || 'no country')}${proxy.metadata?.kind ? ` · ${escape(proxy.metadata.kind)}` : ''} · ${proxy.hasSecret ? 'password stored' : 'no password stored'}</span>
+          <span>checked ${escape(relative(proxy.lastCheckedAt))}${proxy.verifiedExitIp ? ` · exit ${escape(proxy.verifiedExitIp)}` : ''}${proxy.lastCheckError ? ` · ${escape(proxy.lastCheckError)}` : ''}</span>
+        </div>
+        <div class="recordSide">
+          <span class="tag ${proxy.status === 'active' ? 'good' : (proxy.status === 'unknown' ? '' : 'bad')}">${escape(proxy.status)}</span>
+          <span class="tag ${checkTone}">${escape(proxy.lastCheckResult || 'never checked')}</span>
+          <span class="tag ${assigned ? 'good' : 'warn'}">${assigned ? 'in use' : 'unused'}</span>
+          <button data-check="${proxy.id}">Check</button>
+        </div>
+      </div>`;
+    }).join('') : emptyMessage('proxies');
+
+    pick('#panelProxies').querySelectorAll('[data-check]').forEach(button => {
+      button.onclick = async () => {
+        const id = button.dataset.check;
+        button.disabled = true;
+        const original = button.textContent;
+        button.textContent = 'Checking…';
+        try {
+          const result = await request(`/api/inventory/proxies/${id}/check`, {});
+          say(result.check.passed
+            ? `Proxy ${id} passed. Exit IP ${result.check.exitIp} in ${result.check.latencyMs}ms.`
+            : `Proxy ${id} failed: ${result.check.error}`);
+          await load();
+        } catch (error) {
+          say(error.message);
+          button.disabled = false;
+          button.textContent = original;
+        }
+      };
+    });
+  }
+
+  function renderAssignments() {
+    const allowed = allowedIds('assignments');
+    const rows = state.assignments
+      .filter(assignment => !allowed || allowed.has(assignment.id))
+      .filter(assignment => matches(assignment, [assignment.accountLabel, assignment.deviceLabel, assignment.proxyLabel]));
+
+    pick('#panelAssignments .panelBody').innerHTML = rows.length ? rows.map(assignment => `<div class="record">
+      <div class="recordMain">
+        <strong>${escape(assignment.accountLabel)}</strong>
+        <span>device ${escape(assignment.deviceLabel || 'none')} · proxy ${escape(assignment.proxyLabel || 'none')}</span>
+        ${(assignment.blockers || []).length
+          ? `<ul class="blockers">${assignment.blockers.map(reason => `<li>${escape(reason)}</li>`).join('')}</ul>`
+          : (assignment.launchState === 'READY' ? '<span>All authoritative launch checks passed.</span>' : '<span>Launch is blocked; no blocker detail was returned.</span>')}
+      </div>
+      <div class="recordSide">
+        <span class="tag ${assignment.launchState === 'READY' ? 'good' : 'bad'}">${escape(assignment.launchState)}</span>
+        <button data-release="${assignment.id}" class="danger">Release</button>
+      </div>
+    </div>`).join('') : emptyMessage('assignments');
+
+    pick('#panelAssignments').querySelectorAll('[data-release]').forEach(button => {
+      button.onclick = async () => {
+        if (!confirm('Release this assignment? The device and proxy become free to reassign.')) return;
+        try {
+          await request(`/api/inventory/assignments/${button.dataset.release}`, null, 'DELETE');
+          say('Assignment released.');
+          await load();
+        } catch (error) { say(error.message); }
+      };
+    });
+  }
+
+  function emptyMessage(kind) {
+    const filtered = activeFilter() !== 'all' || searchTerm();
+    return `<p class="muted">${filtered
+      ? `No ${kind} match this filter or search.`
+      : `No ${kind} yet. ${kind === 'devices' ? 'Choose Sync live devices.' : `Use the import button to add ${kind}.`}`}</p>`;
+  }
+
+  function renderHistorical() {
+    const panel = pick('#panelHistorical .panelBody');
+    if (!panel) return;
+    const rows = state.historicalAssignments || [];
+    panel.innerHTML = rows.length ? rows.map(assignment => `<div class="record retired">
+      <div class="recordMain">
+        <strong>Assignment ${escape(assignment.id)}</strong>
+        <span>account ${escape(assignment.accountId)} · device ${escape(assignment.deviceId || 'none')} · proxy ${escape(assignment.proxyId || 'none')}</span>
+        <span>archived historical DuoPlus assignment · not counted as fleet capacity</span>
+      </div>
+      <div class="recordSide"><span class="tag">archived</span></div>
+    </div>`).join('') : '<p class="muted">No historical DuoPlus assignments are archived.</p>';
+  }
+
+  function renderAssignPickers() {
+    const assignedAccounts = new Set(state.assignments.map(a => a.accountId));
+    const assignedDevices = new Set(state.assignments.map(a => a.deviceId).filter(Boolean));
+    const assignedProxies = new Set(state.assignments.map(a => a.proxyId).filter(Boolean));
+
+    pick('#assignAccount').innerHTML = '<option value="">Choose an account</option>' + state.accounts
+      .map(account => `<option value="${account.id}">${escape(account.platform)}/${escape(account.username)}${assignedAccounts.has(account.id) ? ' (already assigned)' : ''}</option>`)
+      .join('');
+    pick('#assignDevice').innerHTML = '<option value="">No device</option>' + state.devices
+      .filter(device => device.provider === 'redroid' && device.status !== 'retired')
+      .map(device => `<option value="${device.id}">${escape(device.displayName || device.providerDeviceId)} · ${escape(device.provider)}${assignedDevices.has(device.id) ? ' (in use)' : ''}</option>`)
+      .join('');
+    pick('#assignProxy').innerHTML = '<option value="">No proxy</option>' + state.proxies
+      .map(proxy => `<option value="${proxy.id}">${escape(proxy.display)}${assignedProxies.has(proxy.id) ? ' (in use)' : ''}</option>`)
+      .join('');
+  }
+
+  function renderTab() {
+    ['devices', 'accounts', 'proxies', 'assignments'].forEach(name => {
+      const panel = pick(`#panel${name[0].toUpperCase()}${name.slice(1)}`);
+      const button = document.querySelector(`.tab[data-tab="${name}"]`);
+      const on = name === tab;
+      panel.hidden = !on;
+      button.classList.toggle('on', on);
+      button.setAttribute('aria-selected', String(on));
+    });
+  }
+
+  function render() {
+    if (!state) return;
+    renderCounts();
+    renderOverview();
+    renderDevices();
+    renderAccounts();
+    renderProxies();
+    renderAssignments();
+    renderHistorical();
+    renderAssignPickers();
+    renderTab();
+  }
+
+  async function load() {
+    try {
+      state = await request('/api/inventory', null, 'GET');
+      render();
+      say(`Inventory updated ${new Date(state.generatedAt).toLocaleTimeString()}. `
+        + `${state.counts.devices.total} devices, ${state.counts.accounts.total} accounts, `
+        + `${state.counts.proxies.total} proxies, ${state.counts.assignments.active} active assignments.`);
+    } catch (error) {
+      say(`Inventory could not load: ${error.message}`);
+    }
+  }
+
+  // ------------------------------------------------------------ importer
+
+  function openImporter(mode) {
+    importMode = mode;
+    previewReady = false;
+    const isProxy = mode === 'proxies';
+    pick('#importTitle').textContent = isProxy ? 'Import proxies' : 'Import accounts';
+    pick('#importHint').textContent = isProxy
+      ? 'Paste proxy rows or choose a CSV. Preview first: duplicates and unreadable lines are listed before anything is saved. Passwords are encrypted on import and never shown again.'
+      : 'Paste account rows or choose a CSV. Preview first. Accounts are matched on platform plus username, ignoring case and a leading @.';
+    pick('#importText').placeholder = isProxy
+      ? 'host:port:user:pass\nprotocol://user:pass@host:port\nhost:port'
+      : 'instagram,warm_account_one\ntiktok,warm_account_two';
+    pick('#protocolField').hidden = !isProxy;
+    pick('#platformField').hidden = isProxy;
+    pick('#importText').value = '';
+    pick('#importFile').value = '';
+    pick('#commitImport').disabled = true;
+    pick('#importResult').className = 'plan empty';
+    pick('#importResult').textContent = 'The preview will list new rows, existing rows, duplicates, and any line that cannot be read.';
+    pick('#importDialog').showModal();
+  }
+
+  function importPayload(commit) {
+    const payload = { text: pick('#importText').value, commit };
+    if (importMode === 'proxies') payload.defaultProtocol = pick('#importProtocol').value;
+    else if (pick('#importPlatform').value) payload.defaultPlatform = pick('#importPlatform').value;
+    return payload;
+  }
+
+  function describeRow(row) {
+    if (importMode === 'proxies') {
+      return `${escape(row.proxy.display)} · ${row.proxy.hasSecret ? 'password stored' : 'no password'}${row.proxy.country ? ` · ${escape(row.proxy.country)}` : ''}`;
+    }
+    return `${escape(row.account.platform)}/${escape(row.account.username)}${row.account.displayName ? ` · ${escape(row.account.displayName)}` : ''}`;
+  }
+
+  function renderImportResult(result, committed) {
+    const summary = result.summary || {};
+    const target = pick('#importResult');
+    const parts = [];
+
+    parts.push(`<p><strong>${committed ? 'Imported.' : 'Preview only. Nothing has been saved.'}</strong> `
+      + `${summary.total ?? 0} rows read · ${summary.valid ?? 0} readable · ${summary.new ?? 0} new · `
+      + `${summary.existing ?? 0} already in Omni · ${summary.duplicateInFile ?? 0} repeated in this file · `
+      + `${summary.invalid ?? 0} unreadable · ${summary.skipped ?? 0} skipped</p>`);
+
+    if (committed && result.written) {
+      parts.push(`<p class="good">Created ${result.written.created}, updated ${result.written.updated}, unchanged ${result.written.unchanged}.</p>`);
+    }
+    if (result.invalidRows?.length) {
+      parts.push('<p class="bad">Lines that could not be read:</p><ul class="blockers">'
+        + result.invalidRows.map(row => `<li>Line ${row.lineNumber}: ${escape(row.errors.join(' '))}</li>`).join('')
+        + '</ul>');
+    }
+    if (result.duplicateGroups?.length) {
+      parts.push('<p class="warn">Repeated in this file (only the first is saved):</p><ul class="blockers">'
+        + result.duplicateGroups.map(group => `<li>Lines ${group.lineNumbers.join(', ')}</li>`).join('')
+        + '</ul>');
+    }
+    if (result.skippedRows?.length) {
+      parts.push(`<p class="muted">${result.skippedRows.length} row(s) skipped: `
+        + `${escape(result.skippedRows.slice(0, 3).map(row => `line ${row.lineNumber}`).join(', '))}`
+        + `${result.skippedRows.length > 3 ? '…' : ''}</p>`);
+    }
+    if (result.rows?.length) {
+      const shown = result.rows.slice(0, 60);
+      parts.push('<div class="previewRows">' + shown.map(row =>
+        `<div class="previewRow"><span class="tag ${row.action === 'new' ? 'good' : (row.action === 'existing' ? '' : 'warn')}">${escape(row.action)}</span>`
+        + `<span>Line ${row.lineNumber}: ${describeRow(row)}</span></div>`).join('')
+        + (result.rows.length > shown.length ? `<p class="muted">…and ${result.rows.length - shown.length} more.</p>` : '')
+        + '</div>');
+    }
+
+    target.className = 'plan';
+    target.innerHTML = parts.join('');
+  }
+
+  // ------------------------------------------------------------ wiring
+
+  document.querySelectorAll('.tab').forEach(button => {
+    button.onclick = () => { tab = button.dataset.tab; renderTab(); };
+  });
+  pick('#inventoryFilter').onchange = render;
+  pick('#inventorySearch').oninput = render;
+  pick('#refreshInventory').onclick = load;
+
+  pick('#syncDevices').onclick = async () => {
+    const button = pick('#syncDevices');
+    button.disabled = true;
+    say('Reading live devices…');
+    try {
+      const result = await request('/api/inventory/devices/sync', {});
+      state = result.inventory;
+      render();
+      const summary = result.summary;
+      say(`Sync finished. ${summary.devicesCreated} new, ${summary.devicesUpdated} updated, `
+        + `${summary.devicesUnchanged} unchanged, ${summary.markedOffline} marked offline, `
+        + `${summary.hostsCreated} new host(s).`);
+    } catch (error) {
+      say(`Sync failed: ${error.message}`);
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  pick('#importProxies').onclick = () => openImporter('proxies');
+  pick('#importAccounts').onclick = () => openImporter('accounts');
+  pick('#closeImport').onclick = event => { event.preventDefault(); pick('#importDialog').close(); };
+
+  pick('#importFile').onchange = async event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    pick('#importText').value = await file.text();
+    previewReady = false;
+    pick('#commitImport').disabled = true;
+    say(`Loaded ${file.name}. Choose Preview.`);
+  };
+
+  pick('#importText').oninput = () => { previewReady = false; pick('#commitImport').disabled = true; };
+
+  pick('#previewImport').onclick = async event => {
+    event.preventDefault();
+    const endpoint = `/api/inventory/${importMode}/import`;
+    try {
+      const result = await request(endpoint, importPayload(false));
+      renderImportResult(result, false);
+      previewReady = result.summary.valid > 0 && result.summary.invalid === 0;
+      pick('#commitImport').disabled = !previewReady;
+      if (result.summary.invalid > 0) {
+        pick('#importResult').insertAdjacentHTML('afterbegin',
+          '<p class="bad">Fix the lines listed below before importing. A file with unreadable lines is never partly saved.</p>');
+      }
+    } catch (error) {
+      pick('#importResult').className = 'plan';
+      pick('#importResult').innerHTML = `<p class="bad">${escape(error.message)}</p>`
+        + (error.payload?.invalidRows?.length
+          ? '<ul class="blockers">' + error.payload.invalidRows.map(row =>
+            `<li>Line ${row.lineNumber}: ${escape(row.errors.join(' '))}</li>`).join('') + '</ul>'
+          : '');
+      pick('#commitImport').disabled = true;
+    }
+  };
+
+  pick('#commitImport').onclick = async event => {
+    event.preventDefault();
+    if (!previewReady) return;
+    const endpoint = `/api/inventory/${importMode}/import`;
+    try {
+      const result = await request(endpoint, importPayload(true));
+      renderImportResult(result, true);
+      pick('#commitImport').disabled = true;
+      previewReady = false;
+      await load();
+    } catch (error) {
+      pick('#importResult').className = 'plan';
+      pick('#importResult').innerHTML = `<p class="bad">${escape(error.message)} Nothing was saved.</p>`;
+    }
+  };
+
+  pick('#createAssignment').onclick = async () => {
+    const accountId = pick('#assignAccount').value;
+    if (!accountId) return say('Choose an account first.');
+    const deviceId = pick('#assignDevice').value || null;
+    const proxyId = pick('#assignProxy').value || null;
+    if (!deviceId && !proxyId) return say('Choose a device, a proxy, or both.');
+
+    const override = pick('#assignOverride').checked;
+    if (override && !confirm('Override assignment conflicts? Existing links will be released and the change will be recorded in the audit trail.')) return;
+    try {
+      const result = await request('/api/inventory/assignments', { accountId, deviceId, proxyId, override });
+      say(result.overrode?.length
+        ? `Assigned. Released ${result.overrode.length} previous assignment(s); the change is in the audit trail.`
+        : 'Assigned.');
+      pick('#assignOverride').checked = false;
+      await load();
+    } catch (error) {
+      if (error.status === 409) {
+        const conflicts = (error.payload.conflicts || [])
+          .map(conflict => `${conflict.accountLabel}: ${conflict.reasons.join('; ')}`)
+          .join(' | ');
+        say(`Blocked (409). ${conflicts}. Tick "Override an existing assignment" to reassign.`);
+        return;
+      }
+      say(error.message);
+    }
+  };
+
+  load();
+})();
