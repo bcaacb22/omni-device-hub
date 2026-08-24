@@ -870,7 +870,15 @@ export function createInventoryService({
           total: accounts.length,
           assigned: assignedAccountIds.size,
           unassigned: accounts.filter(account => !assignedAccountIds.has(account.id)).length,
-          loggedOut: loggedOutAccounts.length
+          loggedOut: loggedOutAccounts.length,
+          tiktok: accounts.filter(account => account.platform === 'tiktok').length,
+          instagram: accounts.filter(account => account.platform === 'instagram').length,
+          // Credential readiness is independent of the imported status value.
+          credentialsAvailable: accounts.filter(account => account.hasCredentials).length,
+          credentialsMissing: accounts.filter(account => !account.hasCredentials).length,
+          withTotp: accounts.filter(account => account.hasTotp).length,
+          loginVerificationRequired: accounts.filter(account => account.loginVerificationRequired).length,
+          androidSessionConfirmed: accounts.filter(account => account.androidSessionConfirmed).length
         },
         assignments: {
           active: redroidAssignments.length,

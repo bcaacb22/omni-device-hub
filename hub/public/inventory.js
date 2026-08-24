@@ -39,6 +39,22 @@
     }
   };
 
+  // Credential presence states come from the server (repository.deriveCredentialState).
+  // Only "Authenticated Android session confirmed" is treated as success, because an
+  // imported "connected" row proves nothing about an Android login.
+  const CREDENTIAL_TONES = {
+    credentials_missing: 'warn',
+    credentials_available: '',
+    login_verification_required: 'warn',
+    android_session_confirmed: 'good'
+  };
+  const CREDENTIAL_FALLBACK_LABELS = {
+    credentials_missing: 'Credentials missing',
+    credentials_available: 'Credentials available',
+    login_verification_required: 'Login verification required',
+    android_session_confirmed: 'Authenticated Android session confirmed'
+  };
+
   let state = null;
   let tab = ['devices', 'accounts', 'proxies', 'assignments'].includes(location.hash.slice(1))
     ? location.hash.slice(1) : 'devices';
@@ -121,7 +137,9 @@
       ['bad', 'Blocked assignments', 'Launch gate needs evidence or remediation', counts.assignments.blocked],
       ['bad', 'Proxy failures', 'Dedicated egress checks failed', counts.proxies.unhealthy],
       ['warn', 'Never checked', 'Proxies have no health evidence', counts.proxies.unchecked],
-      ['warn', 'Logged-out accounts', 'Connection state needs review', counts.accounts.loggedOut],
+      ['warn', 'Logged-out accounts', 'Imported connection state needs review', counts.accounts.loggedOut],
+      ['warn', 'Credentials missing', 'Supervised login cannot start without stored credentials', counts.accounts.credentialsMissing],
+      ['warn', 'Login verification required', 'Stored credentials exist but no Android session is confirmed', counts.accounts.loginVerificationRequired],
       ['', 'Unassigned devices', 'Available capacity', counts.devices.unassigned]
     ].filter(item => item[3] > 0);
     pick('#attentionList').className = 'attentionList';
@@ -303,16 +321,33 @@
 
     pick('#panelAccounts .panelBody').innerHTML = rows.length ? rows.map(account => {
       const assignment = assignedByAccount.get(account.id);
+      // Presence and state only. The API never returns a password or a 2FA seed.
+      const credentialTone = CREDENTIAL_TONES[account.credentialState] ?? 'warn';
+      const credentialLabel = account.credentialStateLabel
+        || CREDENTIAL_FALLBACK_LABELS[account.credentialState]
+        || 'Credentials missing';
+      const secretDetail = [
+        account.hasCredentials ? 'password stored' : 'no password stored',
+        account.hasTotp ? '2FA seed stored' : null,
+        account.credentialsUpdatedAt ? `updated ${escape(relative(account.credentialsUpdatedAt))}` : null
+      ].filter(Boolean).join(' · ');
+      // An imported "connected" value is inventory metadata, not proof of an Android
+      // login, so it is never styled as success on its own.
+      const importedTone = account.androidSessionConfirmed ? 'good' : '';
       return `<div class="record">
         <div class="recordMain">
           <strong>${escape(account.platform)}/${escape(account.username)}</strong>
-          <span>${escape(account.displayName || 'no display name')}${account.transport ? ` · ${escape(account.transport)}` : ''} · credential status not exposed</span>
+          <span>${escape(account.displayName || 'no display name')}${account.transport ? ` · ${escape(account.transport)}` : ''} · ${secretDetail}</span>
           <span>${assignment
             ? `device ${escape(assignment.deviceLabel || 'none')} · proxy ${escape(assignment.proxyLabel || 'none')}`
             : 'not assigned to a device or proxy'}</span>
+          <span>${account.androidSessionConfirmed
+            ? `Android session confirmed ${escape(relative(account.androidSessionConfirmedAt))}`
+            : 'no confirmed Android session'}</span>
         </div>
         <div class="recordSide">
-          <span class="tag ${account.status === 'connected' ? 'good' : (account.status === 'unknown' ? '' : 'warn')}">${escape(account.status)}</span>
+          <span class="tag ${credentialTone}">${escape(credentialLabel)}</span>
+          <span class="tag ${importedTone}" title="Imported inventory status. Not proof of an Android login.">imported ${escape(account.status)}</span>
           <span class="tag ${assignment ? 'good' : 'warn'}">${assignment ? 'matched' : 'unmatched'}</span>
         </div>
       </div>`;

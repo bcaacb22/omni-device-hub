@@ -111,16 +111,28 @@ echo "HUB_CODE_FILE_COUNT=$(sudo find "$HUB_CODE_DIR" -type f | wc -l | tr -d ' 
 [ -d "$HUB_CODE_DIR/data" ] && fail "code_dir_contains_data"
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
+database_replaced=false
+
+# Replacing data underneath a live process risks losing WAL-resident commits, so the
+# service is stopped first whenever the payload actually carries data files.
+if [ -f "$PAYLOAD_DIR/data/omni-inventory.db" ] || [ -f "$PAYLOAD_DIR/data/inventory-secret.key" ]; then
+  if systemctl is-active --quiet omni-hub.service; then
+    sudo systemctl stop omni-hub.service
+    echo "HUB_STOPPED_FOR_DATA_INSTALL=true"
+  fi
+fi
+
 install_data_file() {
   local source=$1 target=$2 mode=$3 label=$4
+  # The data directory is 0750 omni-hub, so existence checks need root.
   if [ ! -f "$source" ]; then
-    if [ -f "$target" ]; then
+    if sudo test -f "$target"; then
       echo "${label}=kept-existing"
       return 0
     fi
     fail "missing_${label}"
   fi
-  if [ -f "$target" ]; then
+  if sudo test -f "$target"; then
     sudo cp -p "$target" "$HUB_DATA_DIR/backups/$(basename "$target").$stamp"
     echo "${label}_BACKED_UP=true"
   fi
@@ -129,10 +141,17 @@ install_data_file() {
 }
 
 install_data_file "$PAYLOAD_DIR/data/omni-inventory.db" "$HUB_DATA_DIR/omni-inventory.db" 0640 DATABASE
+[ -f "$PAYLOAD_DIR/data/omni-inventory.db" ] && database_replaced=true
 install_data_file "$PAYLOAD_DIR/data/inventory-secret.key" "$HUB_DATA_DIR/inventory-secret.key" 0600 SECRET_KEY
 
-# A stale WAL/SHM pair from another host must not shadow the copied database.
-sudo rm -f "$HUB_DATA_DIR/omni-inventory.db-wal" "$HUB_DATA_DIR/omni-inventory.db-shm"
+# Only a freshly copied database can have stale sidecars from another host. Deleting
+# them for a code-only deploy would discard commits the running Hub holds in its WAL.
+if [ "$database_replaced" = true ]; then
+  sudo rm -f "$HUB_DATA_DIR/omni-inventory.db-wal" "$HUB_DATA_DIR/omni-inventory.db-shm"
+  echo "DATABASE_SIDECARS_RESET=true"
+else
+  echo "DATABASE_SIDECARS_PRESERVED=true"
+fi
 sudo chown -R "$HUB_USER:$HUB_USER" "$HUB_DATA_DIR"
 sudo chmod 0750 "$HUB_DATA_DIR"
 sudo chmod 0600 "$HUB_DATA_DIR/inventory-secret.key"

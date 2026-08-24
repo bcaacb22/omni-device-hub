@@ -1,0 +1,44 @@
+# Deploys Hub code to the GCP worker without touching the database or the key.
+#
+# install-hub.sh keeps the existing /var/lib/omni-hub data when the payload has no
+# data/ directory, so this path never copies the inventory encryption key again.
+
+$ErrorActionPreference = 'Stop'
+
+$repo = Split-Path -Parent $PSScriptRoot
+# pscp --recurse names the remote directory after the local one and needs the parent
+# to exist, so stage under a fixed folder name and copy into /tmp/.
+$staging = Join-Path $env:TEMP 'omni-hub-code'
+$zone = 'us-east1-b'
+$project = 'project-23e647c6-9f3e-44dd-bd5'
+$instance = 'omni-android-worker-1'
+
+if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+New-Item -ItemType Directory -Path $staging | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $staging 'scripts') | Out-Null
+
+Copy-Item (Join-Path $repo 'hub') (Join-Path $staging 'hub') -Recurse -Force
+$stagedData = Join-Path $staging 'hub\data'
+if (Test-Path $stagedData) { Remove-Item $stagedData -Recurse -Force }
+Copy-Item (Join-Path $repo 'scripts\worker') (Join-Path $staging 'scripts\worker') -Recurse -Force
+
+$leaked = Get-ChildItem $staging -Recurse -File |
+    Where-Object { $_.Name -match '\.key$' -or $_.Name -match '\.db(-wal|-shm)?$' }
+if ($leaked) {
+    $leaked | ForEach-Object { Write-Output ("REFUSED_SECRET_IN_PAYLOAD={0}" -f $_.Name) }
+    throw 'Deployment payload must not contain database or key material.'
+}
+Write-Output ("PAYLOAD_FILES={0}" -f (Get-ChildItem $staging -Recurse -File).Count)
+Write-Output 'PAYLOAD_CONTAINS_SECRETS=false'
+
+& gcloud compute ssh $instance --zone $zone --project $project --command 'rm -rf /tmp/omni-hub-code' | Out-Null
+& gcloud compute scp --recurse $staging "${instance}:/tmp/" --zone $zone --project $project | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'scp of Hub code failed.' }
+
+# Keep the installer's exit status: cleanup must not mask a failed install.
+& gcloud compute ssh $instance --zone $zone --project $project `
+    --command 'bash /tmp/omni-hub-code/scripts/worker/install-hub.sh; status=$?; rm -rf /tmp/omni-hub-code; exit $status'
+if ($LASTEXITCODE -ne 0) { throw "Remote Hub install failed (exit $LASTEXITCODE)." }
+
+Remove-Item $staging -Recurse -Force
+Write-Output 'DEPLOY_RESULT=ok'
