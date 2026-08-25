@@ -491,6 +491,27 @@ export function createRepository(db) {
       return { credentialCipher: row.credential_cipher || null, totpCipher: row.totp_cipher || null };
     },
 
+    setAccountCredentials(id, { password, totp = '' }) {
+      const credentials = sealSecret(password);
+      const secondFactor = sealSecret(totp);
+      const timestamp = nowIso();
+      run(
+        `UPDATE platform_accounts
+            SET has_credentials = ?, credential_ref = ?, credential_cipher = ?,
+                has_totp = ?, totp_ref = ?, totp_cipher = ?,
+                credentials_updated_at = ?,
+                android_session_confirmed = 0,
+                android_session_confirmed_at = NULL,
+                login_verification_required = 1,
+                updated_at = ?
+          WHERE id = ?`,
+        credentials.hasSecret, credentials.ref, credentials.cipher,
+        secondFactor.hasSecret, secondFactor.ref, secondFactor.cipher,
+        timestamp, timestamp, id
+      );
+      return repository.findAccountById(id);
+    },
+
     markLoginVerificationRequired(id) {
       run(
         'UPDATE platform_accounts SET login_verification_required = 1, updated_at = ? WHERE id = ?',
@@ -510,6 +531,19 @@ export function createRepository(db) {
                 updated_at = ?
           WHERE id = ?`,
         timestamp, timestamp, timestamp, id
+      );
+      return repository.findAccountById(id);
+    },
+
+    clearAndroidSession(id) {
+      run(
+        `UPDATE platform_accounts
+            SET android_session_confirmed = 0,
+                android_session_confirmed_at = NULL,
+                login_verification_required = CASE WHEN has_credentials = 1 THEN 1 ELSE 0 END,
+                updated_at = ?
+          WHERE id = ?`,
+        nowIso(), id
       );
       return repository.findAccountById(id);
     },

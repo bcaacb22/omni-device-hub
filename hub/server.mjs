@@ -183,7 +183,13 @@ async function inspectDevicePackage(serial, packageName) {
 }
 
 const inventory = createInventoryRouter({
-  db: inventoryDb, liveDevices, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp
+  db: inventoryDb,
+  liveDevices,
+  inspectDeviceSafety,
+  inspectDevicePackage,
+  launchDeviceApp,
+  captureDeviceScreen: serial => adbControl.screenshot(serial),
+  controlDeviceInput: (serial, input) => adbControl.input(serial, input)
 });
 
 async function handleApi(req, res, path) {

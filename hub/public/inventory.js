@@ -64,6 +64,11 @@
     ? location.hash.slice(1) : 'devices';
   let importMode = 'proxies';
   let previewReady = false;
+  let loginAssignmentId = null;
+  let screenDimensions = null;
+  let screenRefreshTimer = null;
+  let screenCaptureBinding = null;
+  let screenCaptureExpiryTimer = null;
 
   const relative = value => {
     if (!value) return 'never';
@@ -529,8 +534,222 @@
     renderAssignments();
     renderHistorical();
     renderAssignPickers();
+    renderSupervisedLogin();
     renderTab();
   }
+
+  // ------------------------------------------------------------ supervised login
+
+  const selectedLoginAssignment = () => state?.assignments.find(item => item.id === loginAssignmentId) || null;
+  const loginAccount = assignment => state?.accounts.find(item => item.id === assignment?.accountId) || null;
+  const loginDevice = assignment => state?.devices.find(item => item.id === assignment?.deviceId) || null;
+  const loginProxy = assignment => state?.proxies.find(item => item.id === assignment?.proxyId) || null;
+  const loginPackage = assignment => SOCIAL_LAUNCH[assignment?.accountPlatform]?.packageName || null;
+
+  function setLoginStatus(title, detail, tone = '') {
+    const node = pick('#loginWorkflowStatus');
+    node.className = `workflowStatus ${tone}`;
+    node.innerHTML = `<span class="eventDot ${tone === 'good' ? 'good' : tone === 'bad' ? 'bad' : ''}"></span><div><strong>${escape(title)}</strong><span>${escape(detail)}</span></div>`;
+  }
+
+  function setLoginBusy(button, busy, label) {
+    button.disabled = busy;
+    if (label) button.textContent = busy ? 'Working…' : label;
+  }
+
+  function renderSupervisedLogin() {
+    const select = pick('#loginAssignment');
+    const eligible = (state?.assignments || []).filter(item => SOCIAL_LAUNCH[item.accountPlatform] && item.active !== false);
+    select.innerHTML = '<option value="">Choose an assignment</option>' + eligible.map(assignment =>
+      `<option value="${assignment.id}">${escape(assignment.accountPlatform)} · ${escape(assignment.accountUsername || `account ${assignment.accountId}`)} · device ${escape(assignment.deviceId)}</option>`).join('');
+    if (loginAssignmentId && eligible.some(item => item.id === loginAssignmentId)) select.value = String(loginAssignmentId);
+    else if (loginAssignmentId) loginAssignmentId = null;
+
+    const assignment = selectedLoginAssignment();
+    const account = loginAccount(assignment);
+    const device = loginDevice(assignment);
+    const proxy = loginProxy(assignment);
+    const hasSelection = Boolean(assignment && account && device);
+    const credentialState = account?.credentialState || 'credentials_missing';
+    const confirmed = credentialState === 'android_session_confirmed' || Boolean(account?.androidSessionConfirmedAt);
+    const hasCredentials = Boolean(account?.hasCredentials || account?.hasPassword || credentialState !== 'credentials_missing');
+    const proxyOk = proxy?.lastCheckResult === 'ok';
+    const safety = device?.safety || {};
+    const safetyOk = Boolean(safety.launchVerified || (safety.lockdownEnabled && safety.vpnTransportVisible && safety.egressMatchesAssignedProxy));
+    const blockers = assignment?.blockers || [];
+    const packageMissing = blockers.some(reason => /not installed|package.*missing/i.test(reason));
+    const packageOk = hasSelection && !packageMissing;
+    const ready = assignment?.launchState === 'READY';
+    const freshScreen = Boolean(screenCaptureBinding
+      && screenCaptureBinding.assignmentId === assignment?.id
+      && screenCaptureBinding.deviceId === assignment?.deviceId
+      && Date.now() - screenCaptureBinding.capturedAt < 60000);
+
+    pick('#loginAssignmentSummary').innerHTML = hasSelection
+      ? `<strong>${escape(account.platform)}/${escape(account.username)}</strong><span>Device ${escape(device.displayName || device.providerDeviceId)} · Proxy ${escape(proxy?.display || proxy?.id || 'not assigned')}</span>`
+      : 'Select an assignment to bind every action to one account, device, and proxy.';
+
+    const steps = [
+      ['Assigned account', Boolean(account), account ? `${account.platform}/${account.username}` : 'Missing'],
+      ['Proxy check', proxyOk, proxyOk ? `exit ${proxy.verifiedExitIp || 'verified'}` : 'Run proxy check'],
+      ['Android safety', safetyOk, safetyOk ? 'lockdown and egress verified' : 'Inspect safety'],
+      ['Package installed', packageOk, packageOk ? `${assignment.accountPlatform} available` : 'App unavailable'],
+      ['Credentials stored', hasCredentials, hasCredentials ? 'write-only secret present' : 'Add credentials'],
+      ['Android session', confirmed, confirmed ? 'operator confirmed' : 'Not confirmed']
+    ];
+    pick('#loginReadinessRail').innerHTML = hasSelection ? steps.map(([label, pass, detail], index) =>
+      `<div class="loginRailStep ${pass ? 'pass' : 'fail'}"><span class="loginRailIndex">${pass ? '✓' : index + 1}</span><div><strong>${escape(label)}</strong><span>${escape(detail)}</span></div></div>`).join('')
+      : '<div class="emptyState">Choose an assignment to inspect readiness.</div>';
+    pick('#loginBlockers').className = `loginBlockers ${ready ? 'good' : 'bad'}`;
+    pick('#loginBlockers').innerHTML = ready
+      ? '<strong>Launch gate ready.</strong><span>The server will re-check every condition before launch.</span>'
+      : `<strong>${hasSelection ? 'Launch remains blocked.' : 'No assignment selected.'}</strong>${hasSelection ? `<ul>${blockers.map(reason => `<li>${escape(reason)}</li>`).join('') || '<li>Complete the unfinished readiness steps.</li>'}</ul>` : ''}`;
+
+    for (const id of ['loginPassword', 'loginTotp', 'clearCredentialsForm', 'saveCredentials', 'refreshScreen', 'autoRefreshScreen', 'loginWake', 'loginBack', 'loginHome', 'loginTextInput', 'sendLoginText', 'loginProxyCheck', 'loginSafetyInspect', 'markVerificationRequired', 'rejectAndroidSession']) pick(`#${id}`).disabled = !hasSelection;
+    pick('#confirmAndroidSession').disabled = !hasSelection || !freshScreen;
+    pick('#confirmAndroidSession').title = freshScreen ? 'Confirm only after visually verifying the logged-in Android session.' : 'Refresh the live screen before confirming an authenticated session.';
+    pick('#fillLoginUsername').disabled = !hasSelection;
+    pick('#fillLoginPassword').disabled = !hasSelection || !account?.hasCredentials;
+    pick('#fillLoginTotp').disabled = !hasSelection || !account?.hasTotp;
+    pick('#loginGatedLaunch').disabled = !hasSelection;
+    pick('#deviceViewport').disabled = !hasSelection || !screenDimensions;
+    pick('#credentialState').className = `tag ${CREDENTIAL_TONES[credentialState] || ''}`;
+    pick('#credentialState').textContent = account?.credentialStateLabel || CREDENTIAL_FALLBACK_LABELS[credentialState] || 'Credentials missing';
+    pick('#loginGateState').className = `tag ${ready ? 'good' : 'bad'}`;
+    pick('#loginGateState').textContent = ready ? 'READY' : hasSelection ? 'BLOCKED' : 'WAITING';
+    pick('#loginOverallState').className = `tag ${ready ? 'good' : hasSelection ? 'bad' : 'warn'}`;
+    pick('#loginOverallState').textContent = ready ? 'Session ready' : hasSelection ? 'Operator action required' : 'Choose assignment';
+    pick('#loginGatedLaunch').textContent = `3. ${SOCIAL_LAUNCH[assignment?.accountPlatform]?.label || 'Gated launch'}`;
+    pick('#loginGatedLaunch').className = ready ? 'primary' : 'ghost';
+  }
+
+  async function refreshLoginScreen(quiet = false) {
+    const assignment = selectedLoginAssignment();
+    if (!assignment?.deviceId) return;
+    const button = pick('#refreshScreen');
+    if (!quiet) setLoginBusy(button, true, 'Refresh screen');
+    try {
+      const result = await request(`/api/inventory/devices/${assignment.deviceId}/screen`, null, 'GET');
+      screenDimensions = { width: Number(result.width), height: Number(result.height) };
+      screenCaptureBinding = { assignmentId: assignment.id, deviceId: assignment.deviceId, capturedAt: Date.now() };
+      clearTimeout(screenCaptureExpiryTimer);
+      screenCaptureExpiryTimer = setTimeout(() => renderSupervisedLogin(), 60000);
+      const image = pick('#deviceScreen');
+      image.src = `data:${result.mimeType || 'image/png'};base64,${result.imageBase64}`;
+      image.hidden = false;
+      pick('#deviceScreenEmpty').hidden = true;
+      pick('#deviceViewport').disabled = false;
+      pick('#screenLiveDot').classList.remove('off');
+      pick('#screenObservedAt').textContent = `Captured ${relative(result.observedAt)}`;
+      renderSupervisedLogin();
+      if (!quiet) setLoginStatus('Screen refreshed', 'Click the image to tap, or continue the sign-in manually.', 'good');
+    } catch (error) {
+      screenDimensions = null;
+      screenCaptureBinding = null;
+      clearTimeout(screenCaptureExpiryTimer);
+      pick('#deviceScreen').hidden = true;
+      pick('#deviceScreen').removeAttribute('src');
+      pick('#deviceScreenEmpty').hidden = false;
+      pick('#screenLiveDot').classList.add('off');
+      renderSupervisedLogin();
+      if (!quiet) setLoginStatus('Screen unavailable', error.message, 'bad');
+    } finally {
+      if (!quiet) setLoginBusy(button, false, 'Refresh screen');
+    }
+  }
+
+  async function loginInput(action, extra = {}) {
+    const assignment = selectedLoginAssignment();
+    if (!assignment?.deviceId) return;
+    await request(`/api/inventory/devices/${assignment.deviceId}/input`, { action, ...extra });
+  }
+
+  pick('#loginAssignment').onchange = event => {
+    loginAssignmentId = Number(event.target.value) || null;
+    screenDimensions = null;
+    screenCaptureBinding = null;
+    clearTimeout(screenCaptureExpiryTimer);
+    pick('#deviceScreen').hidden = true;
+    pick('#deviceScreen').removeAttribute('src');
+    pick('#deviceScreenEmpty').hidden = false;
+    pick('#screenLiveDot').classList.add('off');
+    pick('#screenObservedAt').textContent = 'No screen captured';
+    renderSupervisedLogin();
+    setLoginStatus(loginAssignmentId ? 'Assignment selected' : 'Waiting for an assignment', loginAssignmentId ? 'Refresh the screen and work through the readiness rail.' : 'The next safe action will appear here.');
+  };
+  pick('#refreshScreen').onclick = () => refreshLoginScreen();
+  pick('#autoRefreshScreen').onchange = event => {
+    clearInterval(screenRefreshTimer);
+    screenRefreshTimer = event.target.checked ? setInterval(() => refreshLoginScreen(true), 4000) : null;
+    setLoginStatus(event.target.checked ? 'Auto refresh enabled' : 'Auto refresh stopped', event.target.checked ? 'The device image updates every four seconds.' : 'Use Refresh screen for a new capture.');
+  };
+  pick('#deviceViewport').onclick = async event => {
+    if (!screenDimensions) return;
+    const image = pick('#deviceScreen');
+    const rect = image.getBoundingClientRect();
+    if (!rect.width || event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return;
+    const x = Math.round((event.clientX - rect.left) / rect.width * screenDimensions.width);
+    const y = Math.round((event.clientY - rect.top) / rect.height * screenDimensions.height);
+    const marker = pick('#tapMarker');
+    marker.style.left = `${event.clientX - rect.left}px`; marker.style.top = `${event.clientY - rect.top}px`; marker.classList.add('show');
+    setTimeout(() => marker.classList.remove('show'), 450);
+    try { await loginInput('tap', { x, y }); setLoginStatus('Tap sent', `Android coordinate ${x}, ${y}.`, 'good'); setTimeout(() => refreshLoginScreen(true), 450); }
+    catch (error) { setLoginStatus('Tap failed', error.message, 'bad'); }
+  };
+  for (const [id, action] of [['loginWake', 'wake'], ['loginBack', 'back'], ['loginHome', 'home']]) pick(`#${id}`).onclick = async () => {
+    try { await loginInput(action); setLoginStatus(`${action[0].toUpperCase()}${action.slice(1)} sent`, 'The command was sent to the selected device.', 'good'); setTimeout(() => refreshLoginScreen(true), 400); }
+    catch (error) { setLoginStatus('Device command failed', error.message, 'bad'); }
+  };
+  pick('#sendLoginText').onclick = async () => {
+    const input = pick('#loginTextInput'); if (!input.value) return;
+    try { await loginInput('text', { text: input.value }); input.value = ''; setLoginStatus('Text sent', 'The local entry field was cleared.', 'good'); setTimeout(() => refreshLoginScreen(true), 400); }
+    catch (error) { setLoginStatus('Text entry failed', error.message, 'bad'); }
+  };
+  pick('#clearCredentialsForm').onclick = () => { pick('#loginPassword').value = ''; pick('#loginTotp').value = ''; setLoginStatus('Credential form cleared', 'No stored credential was changed.'); };
+  pick('#credentialForm').onsubmit = async event => {
+    event.preventDefault(); const assignment = selectedLoginAssignment(); const account = loginAccount(assignment);
+    if (!account || !pick('#loginPassword').value) return setLoginStatus('Password required', 'Enter the account password before saving.', 'bad');
+    const button = pick('#saveCredentials'); setLoginBusy(button, true, 'Save / rotate credentials');
+    try {
+      await request(`/api/inventory/accounts/${account.id}/credentials`, { password: pick('#loginPassword').value, totp: pick('#loginTotp').value }, 'PUT');
+      pick('#loginPassword').value = ''; pick('#loginTotp').value = '';
+      setLoginStatus('Credentials stored', 'The write-only fields were cleared immediately.', 'good'); await load();
+    } catch (error) { setLoginStatus('Credential save failed', error.message, 'bad'); }
+    finally { setLoginBusy(button, false, 'Save / rotate credentials'); }
+  };
+
+  async function typeStoredCredential(field, buttonId, label) {
+    const assignment = selectedLoginAssignment();
+    const account = loginAccount(assignment);
+    if (!account) return;
+    const button = pick(`#${buttonId}`);
+    setLoginBusy(button, true, label);
+    try {
+      await request(`/api/inventory/accounts/${account.id}/credentials/type`, { field });
+      setLoginStatus(`${label} sent`, 'The server typed the stored value into the focused Android field without returning it to this page.', 'good');
+      setTimeout(() => refreshLoginScreen(true), 350);
+    } catch (error) {
+      setLoginStatus(`${label} failed`, `${error.message} Focus the correct Android field before trying again.`, 'bad');
+    } finally {
+      setLoginBusy(button, false, label);
+    }
+  }
+  pick('#fillLoginUsername').onclick = () => typeStoredCredential('username', 'fillLoginUsername', 'Fill username');
+  pick('#fillLoginPassword').onclick = () => typeStoredCredential('password', 'fillLoginPassword', 'Fill password');
+  pick('#fillLoginTotp').onclick = () => typeStoredCredential('totp', 'fillLoginTotp', 'Fill current 2FA');
+
+  async function runLoginOperation(buttonId, title, operation, finalLabel = title) {
+    const button = pick(`#${buttonId}`); setLoginBusy(button, true, finalLabel);
+    try { await operation(); setLoginStatus(title, 'Operation completed and was recorded in activity.', 'good'); await load(); }
+    catch (error) { setLoginStatus(`${title} failed`, error.message, 'bad'); }
+    finally { setLoginBusy(button, false, finalLabel); }
+  }
+  pick('#loginProxyCheck').onclick = () => { const a = selectedLoginAssignment(); runLoginOperation('loginProxyCheck', 'Proxy refreshed', () => request(`/api/inventory/proxies/${a.proxyId}/check`, {}), '1. Refresh proxy'); };
+  pick('#loginSafetyInspect').onclick = () => { const a = selectedLoginAssignment(); runLoginOperation('loginSafetyInspect', 'Safety inspected', () => request(`/api/inventory/devices/${a.deviceId}/safety/inspect`, {}), '2. Inspect safety'); };
+  pick('#loginGatedLaunch').onclick = () => { const a = selectedLoginAssignment(); const app = SOCIAL_LAUNCH[a.accountPlatform]; runLoginOperation('loginGatedLaunch', `${app.label} requested`, () => request(`/api/inventory/devices/${a.deviceId}/apps/${app.packageName}/launch`, {}), `3. ${app.label}`); };
+  pick('#markVerificationRequired').onclick = () => { const a = selectedLoginAssignment(); runLoginOperation('markVerificationRequired', 'Verification required recorded', () => request(`/api/inventory/accounts/${a.accountId}/session/verification-required`, {}), 'Mark verification required'); };
+  pick('#confirmAndroidSession').onclick = () => { const a = selectedLoginAssignment(); if (!confirm('Confirm only if the Android screen visibly shows the assigned account fully logged in. Continue?')) return; runLoginOperation('confirmAndroidSession', 'Authenticated Android session confirmed', () => request(`/api/inventory/accounts/${a.accountId}/session/confirm`, {}), 'Confirm authenticated session'); };
+  pick('#rejectAndroidSession').onclick = () => { const a = selectedLoginAssignment(); if (!confirm('Reject and clear the stored Android session confirmation?')) return; runLoginOperation('rejectAndroidSession', 'Session confirmation cleared', () => request(`/api/inventory/accounts/${a.accountId}/session`, null, 'DELETE'), 'Reject / clear confirmation'); };
 
   async function load() {
     try {

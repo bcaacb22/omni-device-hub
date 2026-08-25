@@ -64,4 +64,31 @@ describe('in-process ADB control', () => {
     const control = createAdbControl({ run: async () => ({ output: '' }) });
     await assert.rejects(() => control.shell('emulator-5554', 'getprop ro.build.version.release'), /Personal-computer/);
   });
+
+  test('captures a bounded PNG and reports its Android dimensions', async () => {
+    const png = Buffer.alloc(24);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0);
+    png.writeUInt32BE(720, 16);
+    png.writeUInt32BE(1280, 20);
+    const control = createAdbControl({ run: async args => {
+      assert.deepEqual(args, ['-s', '127.0.0.1:5556', 'exec-out', 'screencap', '-p']);
+      return png;
+    } });
+    const screen = await control.screenshot('127.0.0.1:5556');
+    assert.equal(screen.mimeType, 'image/png');
+    assert.equal(screen.width, 720);
+    assert.equal(screen.height, 1280);
+    assert.equal(Buffer.from(screen.imageBase64, 'base64').equals(png), true);
+  });
+
+  test('allows only bounded supervised input actions', async () => {
+    const calls = [];
+    const control = createAdbControl({ run: async args => { calls.push(args); return { output: '' }; } });
+    await control.input('127.0.0.1:5556', { action: 'tap', x: 120, y: 240 });
+    await control.input('127.0.0.1:5556', { action: 'text', text: 'hello world' });
+    assert.deepEqual(calls[0].slice(-5), ['shell', 'input', 'tap', '120', '240']);
+    assert.deepEqual(calls[1].slice(-4), ['shell', 'input', 'text', 'hello%sworld']);
+    await assert.rejects(() => control.input('127.0.0.1:5556', { action: 'swipe', x: 1, y: 2 }), /not allowed/);
+    await assert.rejects(() => control.input('127.0.0.1:5556', { action: 'tap', x: -1, y: 2 }), /outside/);
+  });
 });

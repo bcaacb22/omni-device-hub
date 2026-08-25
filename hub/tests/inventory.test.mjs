@@ -43,6 +43,8 @@ function harness(options = {}) {
     inspectDeviceSafety: options.inspectDeviceSafety,
     inspectDevicePackage: options.inspectDevicePackage,
     launchDeviceApp: options.launchDeviceApp,
+    captureDeviceScreen: options.captureDeviceScreen,
+    controlDeviceInput: options.controlDeviceInput,
     // Deterministic proxy checker. The real one opens sockets; tests never should.
     checker: options.checker || (async proxy => ({ ok: true, exitIp: '203.0.113.7', latencyMs: 12, seen: proxy })),
     clock: options.clock
@@ -504,6 +506,117 @@ describe('assignments', () => {
     const response = await call('POST', '/api/inventory/assignments', { accountId: accounts[0].id, proxyId: proxies[0].id });
     assert.equal(response.status, 201);
     assert.equal(response.body.assignment.deviceId, null);
+  });
+});
+
+// ---------------------------------------------------------------- supervised login
+
+describe('supervised login', () => {
+  test('stores write-only credentials, requires verification, and never echoes secrets', async () => {
+    const { call, db, devices, proxies, accounts } = await seeded();
+    await call('POST', '/api/inventory/assignments', {
+      accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id
+    });
+    const response = await call('PUT', `/api/inventory/accounts/${accounts[0].id}/credentials`, {
+      password: 'not-returned-password', totp: 'NOTRETURNED2FA'
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.account.hasCredentials, true);
+    assert.equal(response.body.account.hasTotp, true);
+    assert.equal(response.body.account.loginVerificationRequired, true);
+    assert.equal(response.body.account.androidSessionConfirmed, false);
+    const serialized = JSON.stringify(response.body);
+    assert.equal(serialized.includes('not-returned-password'), false);
+    assert.equal(serialized.includes('NOTRETURNED2FA'), false);
+    const stored = db.prepare('SELECT credential_cipher, totp_cipher FROM platform_accounts WHERE id = ?').get(accounts[0].id);
+    assert.notEqual(stored.credential_cipher, 'not-returned-password');
+    assert.notEqual(stored.totp_cipher, 'NOTRETURNED2FA');
+  });
+
+  test('confirms and clears a session only through an assigned, safe, installed app context', async () => {
+    const safeObservation = {
+      bootId: '01234567-89ab-cdef-0123-456789abcdef', androidBootToken: '1234567890',
+      bootCompleted: true, superProxyInstalled: true,
+      alwaysOnVpnPackage: 'com.scheler.superproxy', lockdownEnabled: true,
+      vpnTransportVisible: true, egressProbeSource: 'android-shell-http',
+      egressProbeTarget: 'api.ipify.org', egressProbeSucceeded: true,
+      observedExitIp: '203.0.113.7'
+    };
+    const { call, devices, proxies, accounts } = await seeded({
+      inspectDeviceSafety: async () => safeObservation,
+      inspectDevicePackage: async () => true,
+      captureDeviceScreen: async () => ({ mimeType: 'image/png', imageBase64: 'aW1hZ2U=', width: 720, height: 1280 })
+    });
+    await call('POST', '/api/inventory/assignments', {
+      accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id
+    });
+    await call('PUT', `/api/inventory/accounts/${accounts[0].id}/credentials`, { password: 'secret' });
+    await call('POST', `/api/inventory/proxies/${proxies[0].id}/check`);
+    await call('POST', `/api/inventory/devices/${devices[0].id}/safety/inspect`);
+
+    const beforeScreen = await call('POST', `/api/inventory/accounts/${accounts[0].id}/session/confirm`);
+    assert.equal(beforeScreen.status, 409);
+    assert.match(beforeScreen.body.error, /fresh live Android screen/);
+    await call('GET', `/api/inventory/devices/${devices[0].id}/screen`);
+
+    const confirmed = await call('POST', `/api/inventory/accounts/${accounts[0].id}/session/confirm`);
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.body.account.androidSessionConfirmed, true);
+    assert.equal(confirmed.body.account.loginVerificationRequired, false);
+
+    const cleared = await call('DELETE', `/api/inventory/accounts/${accounts[0].id}/session`);
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.body.account.androidSessionConfirmed, false);
+    assert.equal(cleared.body.account.loginVerificationRequired, true);
+  });
+
+  test('exposes only assignment-bound screenshot and bounded input controls', async () => {
+    const seen = [];
+    const { call, devices, proxies, accounts } = await seeded({
+      captureDeviceScreen: async serial => ({
+        mimeType: 'image/png', imageBase64: 'aW1hZ2U=', width: 720, height: 1280, serial
+      }),
+      controlDeviceInput: async (serial, input) => { seen.push({ serial, input }); return { action: input.action }; }
+    });
+    const before = await call('GET', `/api/inventory/devices/${devices[0].id}/screen`);
+    assert.equal(before.status, 409);
+
+    await call('POST', '/api/inventory/assignments', {
+      accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id
+    });
+    const screen = await call('GET', `/api/inventory/devices/${devices[0].id}/screen`);
+    assert.equal(screen.status, 200);
+    assert.equal(screen.body.width, 720);
+    assert.equal(screen.body.imageBase64, 'aW1hZ2U=');
+
+    const input = await call('POST', `/api/inventory/devices/${devices[0].id}/input`, { action: 'tap', x: 120, y: 240 });
+    assert.equal(input.status, 200);
+    assert.deepEqual(seen[0].input, { action: 'tap', x: 120, y: 240 });
+  });
+
+  test('types stored credentials into Android without returning or auditing their values', async () => {
+    const seen = [];
+    const { call, devices, proxies, accounts } = await seeded({
+      controlDeviceInput: async (_serial, input) => { seen.push(input); return { action: input.action }; }
+    });
+    await call('POST', '/api/inventory/assignments', {
+      accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id
+    });
+    await call('PUT', `/api/inventory/accounts/${accounts[0].id}/credentials`, {
+      password: 'never-return-this', totp: 'JBSWY3DPEHPK3PXP'
+    });
+    const username = await call('POST', `/api/inventory/accounts/${accounts[0].id}/credentials/type`, { field: 'username' });
+    const password = await call('POST', `/api/inventory/accounts/${accounts[0].id}/credentials/type`, { field: 'password' });
+    const totp = await call('POST', `/api/inventory/accounts/${accounts[0].id}/credentials/type`, { field: 'totp' });
+    assert.equal(username.status, 200);
+    assert.equal(password.status, 200);
+    assert.equal(totp.status, 200);
+    assert.equal(seen[0].text, accounts[0].username);
+    assert.equal(seen[1].text, 'never-return-this');
+    assert.match(seen[2].text, /^\d{6}$/);
+    const serialized = JSON.stringify([username.body, password.body, totp.body]);
+    assert.equal(serialized.includes('never-return-this'), false);
+    assert.equal(serialized.includes('JBSWY3DPEHPK3PXP'), false);
   });
 });
 

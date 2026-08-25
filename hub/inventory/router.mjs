@@ -12,17 +12,28 @@ const ROUTES = [
   ['POST', /^\/api\/inventory\/devices\/sync$/],
   ['POST', /^\/api\/inventory\/devices\/([^/]+)\/safety\/inspect$/],
   ['POST', /^\/api\/inventory\/devices\/([^/]+)\/apps\/([^/]+)\/launch$/],
+  ['GET', /^\/api\/inventory\/devices\/([^/]+)\/screen$/],
+  ['POST', /^\/api\/inventory\/devices\/([^/]+)\/input$/],
   ['POST', /^\/api\/inventory\/proxies\/import$/],
   ['POST', /^\/api\/inventory\/accounts\/import$/],
+  ['PUT', /^\/api\/inventory\/accounts\/([^/]+)\/credentials$/],
+  ['POST', /^\/api\/inventory\/accounts\/([^/]+)\/credentials\/type$/],
+  ['POST', /^\/api\/inventory\/accounts\/([^/]+)\/session\/verification-required$/],
+  ['POST', /^\/api\/inventory\/accounts\/([^/]+)\/session\/confirm$/],
+  ['DELETE', /^\/api\/inventory\/accounts\/([^/]+)\/session$/],
   ['POST', /^\/api\/inventory\/assignments$/],
   ['DELETE', /^\/api\/inventory\/assignments\/([^/]+)$/],
   ['POST', /^\/api\/inventory\/proxies\/([^/]+)\/check$/]
 ];
 
-export function createInventoryRouter({ db, liveDevices, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp, checker, clock, actor = 'operator' }) {
+export function createInventoryRouter({
+  db, liveDevices, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp,
+  captureDeviceScreen, controlDeviceInput, checker, clock, actor = 'operator'
+}) {
   const repository = createRepository(db);
   const service = createInventoryService({
-    repository, checker, clock, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp
+    repository, checker, clock, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp,
+    captureDeviceScreen, controlDeviceInput
   });
 
   function fail(result) {
@@ -82,6 +93,24 @@ export function createInventoryRouter({ db, liveDevices, inspectDeviceSafety, in
       };
     }
 
+    const screenMatch = path.match(/^\/api\/inventory\/devices\/([^/]+)\/screen$/);
+    if (method === 'GET' && screenMatch) {
+      const id = asId(screenMatch[1]);
+      if (!id) return { status: 400, body: { error: 'That device id is not valid.' } };
+      const result = await service.captureScreen(id);
+      if (!result.ok) return fail(result);
+      return { status: 200, body: result };
+    }
+
+    const inputMatch = path.match(/^\/api\/inventory\/devices\/([^/]+)\/input$/);
+    if (method === 'POST' && inputMatch) {
+      const id = asId(inputMatch[1]);
+      if (!id) return { status: 400, body: { error: 'That device id is not valid.' } };
+      const result = await service.controlScreen(id, body);
+      if (!result.ok) return fail(result);
+      return { status: 200, body: result };
+    }
+
     if (method === 'POST' && path === '/api/inventory/proxies/import') {
       if (typeof body.text !== 'string' || !body.text.trim()) {
         return { status: 400, body: { error: 'Paste proxy rows or upload a CSV first.' } };
@@ -111,6 +140,53 @@ export function createInventoryRouter({ db, liveDevices, inspectDeviceSafety, in
       });
       if (!result.ok) return fail(result);
       return { status: 200, body: result };
+    }
+
+    const credentialMatch = path.match(/^\/api\/inventory\/accounts\/([^/]+)\/credentials$/);
+    if (method === 'PUT' && credentialMatch) {
+      const id = asId(credentialMatch[1]);
+      if (!id) return { status: 400, body: { error: 'That account id is not valid.' } };
+      const result = service.setAccountCredentials(id, {
+        password: body.password, totp: body.totp, actor: who
+      });
+      if (!result.ok) return fail(result);
+      return { status: 200, body: { ok: true, account: result.account } };
+    }
+
+    const credentialTypeMatch = path.match(/^\/api\/inventory\/accounts\/([^/]+)\/credentials\/type$/);
+    if (method === 'POST' && credentialTypeMatch) {
+      const id = asId(credentialTypeMatch[1]);
+      if (!id) return { status: 400, body: { error: 'That account id is not valid.' } };
+      const result = await service.typeAccountCredential(id, body.field, { actor: who });
+      if (!result.ok) return fail(result);
+      return { status: 200, body: { ok: true, field: result.field, typed: result.typed } };
+    }
+
+    const verificationMatch = path.match(/^\/api\/inventory\/accounts\/([^/]+)\/session\/verification-required$/);
+    if (method === 'POST' && verificationMatch) {
+      const id = asId(verificationMatch[1]);
+      if (!id) return { status: 400, body: { error: 'That account id is not valid.' } };
+      const result = service.markAccountVerificationRequired(id, { actor: who });
+      if (!result.ok) return fail(result);
+      return { status: 200, body: { ok: true, account: result.account } };
+    }
+
+    const confirmMatch = path.match(/^\/api\/inventory\/accounts\/([^/]+)\/session\/confirm$/);
+    if (method === 'POST' && confirmMatch) {
+      const id = asId(confirmMatch[1]);
+      if (!id) return { status: 400, body: { error: 'That account id is not valid.' } };
+      const result = await service.confirmAccountSession(id, { actor: who });
+      if (!result.ok) return fail(result);
+      return { status: 200, body: { ok: true, account: result.account } };
+    }
+
+    const clearSessionMatch = path.match(/^\/api\/inventory\/accounts\/([^/]+)\/session$/);
+    if (method === 'DELETE' && clearSessionMatch) {
+      const id = asId(clearSessionMatch[1]);
+      if (!id) return { status: 400, body: { error: 'That account id is not valid.' } };
+      const result = service.clearAccountSession(id, { actor: who });
+      if (!result.ok) return fail(result);
+      return { status: 200, body: { ok: true, account: result.account } };
     }
 
     if (method === 'POST' && path === '/api/inventory/assignments') {

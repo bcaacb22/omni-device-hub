@@ -7,6 +7,7 @@
 // 2. Proxy passwords enter through import and leave only through the proxy checker.
 
 import { isIP } from 'node:net';
+import { createHmac } from 'node:crypto';
 import {
   parseProxyInput, parseAccountInput, findBatchDuplicates,
   proxyIdentity, accountIdentity, proxyDisplay
@@ -28,10 +29,35 @@ const SOCIAL_PACKAGE_PLATFORMS = new Map([
   ['com.ss.android.ugc.trill', 'tiktok'],
   ['com.snapchat.android', 'snapchat']
 ]);
+const LOGIN_PACKAGES = new Map([
+  ['instagram', 'com.instagram.android'],
+  ['tiktok', 'com.zhiliaoapp.musically']
+]);
 const normalizeIp = value => {
   const candidate = String(value || '').trim().toLowerCase();
   return isIP(candidate) ? candidate : null;
 };
+
+function currentTotp(seed, at = Date.now()) {
+  const normalized = String(seed || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
+  if (normalized.length < 16) throw new Error('The stored 2FA seed is not a valid Base32 authenticator secret.');
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const char of normalized) {
+    const value = alphabet.indexOf(char);
+    if (value < 0) throw new Error('The stored 2FA seed is not valid Base32.');
+    bits += value.toString(2).padStart(5, '0');
+  }
+  const bytes = [];
+  for (let index = 0; index + 8 <= bits.length; index += 8) bytes.push(parseInt(bits.slice(index, index + 8), 2));
+  const counter = Math.floor(at / 30000);
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(BigInt(counter));
+  const digest = createHmac('sha1', Buffer.from(bytes)).update(message).digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const code = ((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).toString().padStart(6, '0');
+  return code;
+}
 
 export { classifyAdbDevice };
 
@@ -65,9 +91,12 @@ export function createInventoryService({
   clock = () => new Date(),
   inspectDeviceSafety = null,
   inspectDevicePackage = null,
-  launchDeviceApp = null
+  launchDeviceApp = null,
+  captureDeviceScreen = null,
+  controlDeviceInput = null
 }) {
   const nowIso = () => clock().toISOString();
+  const recentScreenCaptures = new Map();
 
   // ------------------------------------------------------------ device sync
 
@@ -709,6 +738,191 @@ export function createInventoryService({
     }
   }
 
+  function activeAccountContext(accountId) {
+    const account = repository.findAccountById(Number(accountId));
+    if (!account) return { error: { ok: false, status: 404, error: `Account ${accountId} does not exist.` } };
+    const assignments = repository.findActiveAssignmentsFor({ accountId: account.id })
+      .filter(assignment => assignment.account_id === account.id && assignment.active);
+    if (assignments.length !== 1) {
+      return { error: { ok: false, status: 409, error: 'The account needs exactly one active assignment for supervised login.' } };
+    }
+    const assignment = assignments[0];
+    const device = assignment.device_id ? repository.findDeviceById(assignment.device_id) : null;
+    if (!device || device.status !== 'online' || !device.adb_serial) {
+      return { error: { ok: false, status: 409, error: 'The assigned ReDroid device must be online for supervised login.' } };
+    }
+    return { account, assignment, device };
+  }
+
+  function setAccountCredentials(accountId, { password, totp = '', actor = 'operator' } = {}) {
+    const account = repository.findAccountById(Number(accountId));
+    if (!account) return { ok: false, status: 404, error: `Account ${accountId} does not exist.` };
+    if (!LOGIN_PACKAGES.has(account.platform)) {
+      return { ok: false, status: 409, error: 'Supervised login credentials are currently supported for TikTok and Instagram only.' };
+    }
+    const secret = String(password || '');
+    const secondFactor = String(totp || '');
+    if (!secret || secret.length > 1024) {
+      return { ok: false, status: 400, error: 'Enter a complete account password (maximum 1024 characters).' };
+    }
+    if (secondFactor.length > 512) {
+      return { ok: false, status: 400, error: 'The 2FA seed is too long.' };
+    }
+    const updated = repository.inTransaction(() => {
+      const row = repository.setAccountCredentials(account.id, { password: secret, totp: secondFactor });
+      repository.recordEvent({
+        actor, accountId: account.id, eventType: 'account.credentials.updated', result: 'ok',
+        detail: `${account.platform}/${account.username} credentials rotated; password=yes totp=${secondFactor ? 'yes' : 'no'}`
+      });
+      return row;
+    });
+    return { ok: true, status: 200, account: toPublicAccount(updated) };
+  }
+
+  function markAccountVerificationRequired(accountId, { actor = 'operator' } = {}) {
+    const context = activeAccountContext(accountId);
+    if (context.error) return context.error;
+    const updated = repository.inTransaction(() => {
+      const row = repository.markLoginVerificationRequired(context.account.id);
+      repository.recordEvent({
+        actor, deviceId: context.device.id, accountId: context.account.id,
+        proxyId: context.assignment.proxy_id, eventType: 'account.session.verification-required',
+        result: 'requested', detail: `${context.account.platform}/${context.account.username} requires human verification`
+      });
+      return row;
+    });
+    return { ok: true, status: 200, account: toPublicAccount(updated) };
+  }
+
+  async function typeAccountCredential(accountId, field, { actor = 'operator' } = {}) {
+    const context = activeAccountContext(accountId);
+    if (context.error) return context.error;
+    if (typeof controlDeviceInput !== 'function') {
+      return { ok: false, status: 503, error: 'The supervised device controls are not configured.' };
+    }
+    const normalizedField = String(field || '').trim().toLowerCase();
+    if (!['username', 'password', 'totp'].includes(normalizedField)) {
+      return { ok: false, status: 400, error: 'Choose username, password, or current 2FA code.' };
+    }
+    let value = '';
+    try {
+      if (normalizedField === 'username') {
+        value = context.account.username;
+      } else {
+        const secrets = repository.findAccountSecret(context.account.id);
+        const cipher = normalizedField === 'password' ? secrets?.credentialCipher : secrets?.totpCipher;
+        if (!cipher) {
+          return { ok: false, status: 409, error: normalizedField === 'password' ? 'No password is stored for this account.' : 'No 2FA seed is stored for this account.' };
+        }
+        value = openSecret(cipher);
+        if (normalizedField === 'totp') value = currentTotp(value, clock().getTime());
+      }
+      await controlDeviceInput(context.device.adb_serial, { action: 'text', text: value });
+      repository.recordEvent({
+        actor, deviceId: context.device.id, accountId: context.account.id,
+        proxyId: context.assignment.proxy_id, eventType: 'account.credential.typed', result: 'ok',
+        detail: `${context.account.platform}/${context.account.username} ${normalizedField} entered into the focused Android field`
+      });
+      return { ok: true, status: 200, field: normalizedField, typed: true };
+    } catch (error) {
+      return { ok: false, status: 400, error: error.message || 'Android could not enter that credential.' };
+    } finally {
+      value = '';
+    }
+  }
+
+  async function confirmAccountSession(accountId, { actor = 'operator' } = {}) {
+    const context = activeAccountContext(accountId);
+    if (context.error) return context.error;
+    const packageName = LOGIN_PACKAGES.get(context.account.platform);
+    if (!packageName) return { ok: false, status: 409, error: 'That account platform is not supported by supervised login.' };
+    if (!context.account.has_credentials) {
+      return { ok: false, status: 409, error: 'Store the account credentials before confirming an Android session.' };
+    }
+    const screenObservedAt = recentScreenCaptures.get(context.device.id);
+    if (!screenObservedAt || clock().getTime() - screenObservedAt > 2 * 60 * 1000) {
+      return { ok: false, status: 409, error: 'Capture a fresh live Android screen before confirming the authenticated session.' };
+    }
+    const assignment = buildInventory().assignments.find(row => row.id === context.assignment.id);
+    if (!assignment || assignment.launchState !== 'READY') {
+      return {
+        ok: false, status: 409, error: 'The assignment must pass the current launch gate before its Android session can be confirmed.',
+        blockers: assignment?.blockers || ['The assignment is not available.']
+      };
+    }
+    if (typeof inspectDevicePackage !== 'function' || !await inspectDevicePackage(context.device.adb_serial, packageName)) {
+      return { ok: false, status: 409, error: `${packageName} is not installed on the assigned device.` };
+    }
+    const updated = repository.inTransaction(() => {
+      const row = repository.confirmAndroidSession(context.account.id);
+      repository.recordEvent({
+        actor, deviceId: context.device.id, accountId: context.account.id,
+        proxyId: context.assignment.proxy_id, eventType: 'account.session.confirmed', result: 'ok',
+        detail: `${context.account.platform}/${context.account.username} Android session confirmed by operator`
+      });
+      return row;
+    });
+    return { ok: true, status: 200, account: toPublicAccount(updated) };
+  }
+
+  function clearAccountSession(accountId, { actor = 'operator' } = {}) {
+    const account = repository.findAccountById(Number(accountId));
+    if (!account) return { ok: false, status: 404, error: `Account ${accountId} does not exist.` };
+    const assignment = repository.findActiveAssignmentsFor({ accountId: account.id })
+      .find(row => row.account_id === account.id && row.active);
+    const updated = repository.inTransaction(() => {
+      const row = repository.clearAndroidSession(account.id);
+      repository.recordEvent({
+        actor, deviceId: assignment?.device_id || null, accountId: account.id,
+        proxyId: assignment?.proxy_id || null, eventType: 'account.session.cleared', result: 'ok',
+        detail: `${account.platform}/${account.username} Android session confirmation cleared`
+      });
+      return row;
+    });
+    return { ok: true, status: 200, account: toPublicAccount(updated) };
+  }
+
+  async function captureScreen(deviceId) {
+    const device = repository.findDeviceById(Number(deviceId));
+    if (!device) return { ok: false, status: 404, error: `Device ${deviceId} does not exist.` };
+    if (device.status !== 'online' || !device.adb_serial) {
+      return { ok: false, status: 409, error: 'The ReDroid device must be online to capture its screen.' };
+    }
+    if (!repository.findActiveAssignmentsFor({ deviceId: device.id }).some(row => row.device_id === device.id && row.active)) {
+      return { ok: false, status: 409, error: 'The device needs an active assignment before supervised control is available.' };
+    }
+    if (typeof captureDeviceScreen !== 'function') {
+      return { ok: false, status: 503, error: 'The supervised device screen is not configured.' };
+    }
+    try {
+      const screen = await captureDeviceScreen(device.adb_serial);
+      recentScreenCaptures.set(device.id, clock().getTime());
+      return { ok: true, status: 200, ...screen, observedAt: nowIso() };
+    } catch {
+      return { ok: false, status: 502, error: 'Android could not capture the device screen.' };
+    }
+  }
+
+  async function controlScreen(deviceId, input) {
+    const device = repository.findDeviceById(Number(deviceId));
+    if (!device) return { ok: false, status: 404, error: `Device ${deviceId} does not exist.` };
+    if (device.status !== 'online' || !device.adb_serial) {
+      return { ok: false, status: 409, error: 'The ReDroid device must be online for supervised control.' };
+    }
+    if (!repository.findActiveAssignmentsFor({ deviceId: device.id }).some(row => row.device_id === device.id && row.active)) {
+      return { ok: false, status: 409, error: 'The device needs an active assignment before supervised control is available.' };
+    }
+    if (typeof controlDeviceInput !== 'function') {
+      return { ok: false, status: 503, error: 'The supervised device controls are not configured.' };
+    }
+    try {
+      const result = await controlDeviceInput(device.adb_serial, input || {});
+      return { ok: true, status: 200, input: result };
+    } catch (error) {
+      return { ok: false, status: 400, error: error.message || 'Android rejected that supervised input.' };
+    }
+  }
+
   // ------------------------------------------------------------ read model
 
   function buildInventory() {
@@ -943,6 +1157,13 @@ export function createInventoryService({
     releaseAssignment: releaseAssignmentById,
     checkProxy,
     launchApp,
+    setAccountCredentials,
+    typeAccountCredential,
+    markAccountVerificationRequired,
+    confirmAccountSession,
+    clearAccountSession,
+    captureScreen,
+    controlScreen,
     buildInventory,
     // Exposed for the router and tests.
     repository

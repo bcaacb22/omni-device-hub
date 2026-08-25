@@ -131,6 +131,53 @@ export function createAdbControl({
     return command(serial, argv, { timeout: name === 'reboot' ? 20000 : 15000 });
   }
 
+  async function screenshot(serial) {
+    const target = String(serial || '').trim();
+    if (!target) throw new Error('Choose a device first.');
+    if (isEmulatorSerial(target)) throw new Error('Personal-computer emulators are not part of the ReDroid fleet.');
+    const output = await execute(['-s', target, 'exec-out', 'screencap', '-p'], { timeout: 20000, binary: true });
+    const png = Buffer.isBuffer(output) ? output : Buffer.from(output?.output || '', 'binary');
+    const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    if (png.length < 24 || png.length > 8 * 1024 * 1024 || !png.subarray(0, 8).equals(signature)) {
+      throw new Error('Android returned an invalid or oversized screen capture.');
+    }
+    return {
+      mimeType: 'image/png',
+      imageBase64: png.toString('base64'),
+      width: png.readUInt32BE(16),
+      height: png.readUInt32BE(20)
+    };
+  }
+
+  async function input(serial, request = {}) {
+    const actionName = String(request.action || '').trim().toLowerCase();
+    if (['wake', 'home', 'back'].includes(actionName)) {
+      await action(serial, actionName);
+      return { action: actionName };
+    }
+    if (actionName === 'tap') {
+      const x = Number(request.x);
+      const y = Number(request.y);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 8192 || y > 8192) {
+        throw new Error('Tap coordinates are outside the supported Android screen bounds.');
+      }
+      await command(serial, ['shell', 'input', 'tap', String(x), String(y)], { timeout: 15000 });
+      return { action: 'tap', x, y };
+    }
+    if (actionName === 'text') {
+      const value = String(request.text || '');
+      if (!value || value.length > 256 || /[\r\n\0]/.test(value)) {
+        throw new Error('Enter one line of text (maximum 256 characters).');
+      }
+      // Android's input command uses %s for spaces. Shell metacharacters are escaped
+      // because adb joins shell arguments before the remote shell evaluates them.
+      const encoded = value.replace(/ /g, '%s').replace(/([\\&|;<>()$`"'])/g, '\\$1');
+      await command(serial, ['shell', 'input', 'text', encoded], { timeout: 15000 });
+      return { action: 'text', characters: value.length };
+    }
+    throw new Error('That supervised input action is not allowed.');
+  }
+
   async function containerStatus(name = containerName) {
     try {
       const result = await spawnProgram('docker', ['inspect', '-f', '{{.State.Status}}|{{.State.Running}}|{{.Name}}', name], { timeout: 4000 });
@@ -168,6 +215,8 @@ export function createAdbControl({
     shell,
     command,
     action,
+    screenshot,
+    input,
     containerStatus,
     openDevice,
     connectKnownEndpoints,

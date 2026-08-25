@@ -16,6 +16,7 @@
         <p class="navLabel">Operations</p>
         <button class="navItem" data-view="devices"><span class="navIcon">▣</span><span>ReDroid Fleet</span></button>
         <button class="navItem" data-view="assignments"><span class="navIcon">⇄</span><span>Assignments</span></button>
+        <button class="navItem" data-view="login"><span class="navIcon">▤</span><span>Supervised Login</span></button>
         <button class="navItem" data-view="accounts"><span class="navIcon">◎</span><span>Accounts</span></button>
         <button class="navItem" data-view="proxies"><span class="navIcon">◇</span><span>Proxies</span></button>
         <button class="navItem" data-view="activity"><span class="navIcon">≋</span><span>Activity</span></button>
@@ -75,6 +76,66 @@
           <article class="surface composer"><div class="sectionHead"><div><p class="eyebrow">NEW ASSIGNMENT</p><h2>Compose safely</h2></div><span class="metadata">Normal conflict protection is on</span></div><div class="assignForm"><label>Account<select id="assignAccount"></select></label><label>Android device<select id="assignDevice"></select></label><label>Dedicated proxy<select id="assignProxy"></select></label><div class="overrideReview"><label class="inline check"><input type="checkbox" id="assignOverride"><span><strong>Override conflicts</strong><small>Releases existing links and records the change in audit history.</small></span></label><button id="createAssignment" class="primary">Create assignment</button></div></div></article>
           <article class="surface resourceSurface"><div class="resourceToolbar"><div><h2>Active ReDroid assignments</h2><span>Authoritative launch state and blockers</span></div></div><div id="panelAssignments" class="panel" role="tabpanel" aria-labelledby="tabAssignments"><div class="panelBody"></div></div></article>
           <article class="surface resourceSurface" style="margin-top:18px"><div class="resourceToolbar"><div><h2>Historical DuoPlus assignments</h2><span>Archived, excluded from active capacity</span></div></div><div id="panelHistorical" class="panel"><div class="panelBody"></div></div></article>
+        </section>
+
+        <section class="appView loginView" data-view-panel="login" aria-labelledby="loginHeading" hidden>
+          <div class="pageHead loginPageHead"><div><p class="eyebrow">SECURE SESSION WORKSPACE</p><h1 id="loginHeading">Supervised Login</h1><p class="sub">Complete TikTok and Instagram sign-in with a human in control. Credentials are write-only; CAPTCHA and 2FA are never automated.</p></div><span id="loginOverallState" class="tag warn">Choose assignment</span></div>
+          <div class="loginAssignmentBar surface">
+            <label>Active TikTok or Instagram assignment<select id="loginAssignment"><option value="">Choose an assignment</option></select></label>
+            <div id="loginAssignmentSummary" class="loginAssignmentSummary" aria-live="polite">Select an assignment to bind every action to one account, device, and proxy.</div>
+          </div>
+          <div class="loginConsoleGrid">
+            <article class="surface deviceConsole" aria-labelledby="deviceConsoleHeading">
+              <div class="sectionHead"><div><p class="eyebrow">LIVE ANDROID</p><h2 id="deviceConsoleHeading">Device console</h2></div><div class="consoleLive"><span id="screenLiveDot" class="dot off"></span><span id="screenObservedAt">No screen captured</span></div></div>
+              <div class="deviceViewportWrap">
+                <button id="deviceViewport" class="deviceViewport" type="button" aria-label="Android screen. Click to tap the corresponding coordinate." disabled>
+                  <img id="deviceScreen" alt="Live Android device screen" hidden>
+                  <span id="deviceScreenEmpty" class="deviceScreenEmpty"><strong>Screen unavailable</strong><small>Choose an assignment, then refresh the device screen.</small></span>
+                  <span id="tapMarker" class="tapMarker" aria-hidden="true"></span>
+                </button>
+              </div>
+              <div class="consoleToolbar" aria-label="Device console controls">
+                <button id="refreshScreen" class="primary" disabled>Refresh screen</button>
+                <label class="autoRefresh"><input id="autoRefreshScreen" type="checkbox" disabled><span>Auto refresh</span></label>
+                <span class="toolbarDivider" aria-hidden="true"></span>
+                <button id="loginWake" disabled>Wake</button><button id="loginBack" disabled>Back</button><button id="loginHome" disabled>Home</button>
+              </div>
+              <div class="textEntry"><label>Send text to the focused field<input id="loginTextInput" autocomplete="off" spellcheck="false" placeholder="Type text, then send" disabled></label><button id="sendLoginText" disabled>Send text</button></div>
+              <p class="consoleHint">Click the device image to tap that exact Android coordinate. Text and taps are sent only to the selected assignment’s device.</p>
+            </article>
+
+            <aside class="loginSideRail">
+              <article class="surface readinessCard">
+                <div class="sectionHead"><div><p class="eyebrow">FAIL-CLOSED GATE</p><h2>Readiness</h2></div><span id="loginGateState" class="tag warn">Waiting</span></div>
+                <div id="loginReadinessRail" class="loginReadinessRail" aria-live="polite"><div class="emptyState">Choose an assignment to inspect readiness.</div></div>
+                <div id="loginBlockers" class="loginBlockers" role="status">No assignment selected.</div>
+              </article>
+
+              <article class="surface credentialCard">
+                <div class="sectionHead"><div><p class="eyebrow">WRITE-ONLY SECRETS</p><h2>Credentials</h2></div><span id="credentialState" class="tag warn">Not loaded</span></div>
+                <form id="credentialForm" autocomplete="off">
+                  <p class="secureNotice">Stored values are never returned or displayed. Saving replaces the existing password and optional TOTP secret.</p>
+                  <label>Account password<input id="loginPassword" type="password" autocomplete="new-password" placeholder="Enter or rotate password" disabled></label>
+                  <label>Authenticator secret (optional)<input id="loginTotp" type="password" autocomplete="off" placeholder="TOTP seed or current setup secret" disabled></label>
+                  <div class="credentialActions"><button id="clearCredentialsForm" type="button" disabled>Clear form</button><button id="saveCredentials" type="submit" class="primary" disabled>Save / rotate credentials</button></div>
+                  <div class="storedCredentialTyping">
+                    <div><strong>Type stored value into Android</strong><span>First tap the correct field in the live device screen. The secret is typed server-side and is never returned here.</span></div>
+                    <div class="storedCredentialButtons"><button id="fillLoginUsername" type="button" disabled>Fill username</button><button id="fillLoginPassword" type="button" disabled>Fill password</button><button id="fillLoginTotp" type="button" disabled>Fill current 2FA</button></div>
+                  </div>
+                </form>
+              </article>
+            </aside>
+          </div>
+
+          <article class="surface loginActionsCard">
+            <div class="sectionHead"><div><p class="eyebrow">HUMAN CHECKPOINT</p><h2>Launch and confirm</h2></div><span class="metadata">Every action is assignment-bound and audited</span></div>
+            <div class="humanWarning" role="note"><strong>CAPTCHA and 2FA are human-only.</strong><span>Confirm the Android session only after you can see the account is fully logged in inside TikTok or Instagram. An imported “connected” label is not login proof.</span></div>
+            <div class="loginActionGrid">
+              <button id="loginProxyCheck" disabled>1. Refresh proxy</button><button id="loginSafetyInspect" disabled>2. Inspect safety</button><button id="loginGatedLaunch" class="ghost" disabled>3. Gated launch</button>
+              <button id="markVerificationRequired" class="ghost" disabled>Mark verification required</button><button id="confirmAndroidSession" class="primary" disabled>Confirm authenticated session</button><button id="rejectAndroidSession" class="danger" disabled>Reject / clear confirmation</button>
+            </div>
+            <div id="loginWorkflowStatus" class="workflowStatus" role="status" aria-live="polite"><span class="eventDot"></span><div><strong>Waiting for an assignment</strong><span>The next safe action will appear here.</span></div></div>
+          </article>
         </section>
 
         <section class="appView" data-view-panel="accounts" aria-labelledby="accountsHeading" hidden>

@@ -117,6 +117,42 @@ describe('inventory UI wiring', () => {
       'the browser must never launch a social app through generic ADB');
   });
 
+  test('supervised login is assignment-bound, write-only, and never uses generic ADB', () => {
+    assert.match(html, /data-view="login"/);
+    for (const id of ['loginAssignment', 'loginPassword', 'loginTotp', 'deviceViewport', 'deviceScreen',
+      'refreshScreen', 'autoRefreshScreen', 'loginWake', 'loginBack', 'loginHome', 'loginTextInput',
+      'sendLoginText', 'loginProxyCheck', 'loginSafetyInspect', 'loginGatedLaunch',
+      'markVerificationRequired', 'confirmAndroidSession', 'rejectAndroidSession', 'loginReadinessRail',
+      'fillLoginUsername', 'fillLoginPassword', 'fillLoginTotp']) {
+      assert.ok(idsInHtml.has(id), `supervised-login control #${id} is missing`);
+    }
+    assert.ok(inventoryJs.includes('/credentials`'));
+    assert.ok(inventoryJs.includes('/session/verification-required`'));
+    assert.ok(inventoryJs.includes('/session/confirm`'));
+    assert.ok(inventoryJs.includes('/screen`'));
+    assert.ok(inventoryJs.includes('/input`'));
+    assert.ok(inventoryJs.includes("loginInput('tap', { x, y })"), 'screenshot clicks must scale into Android tap coordinates');
+    assert.ok(inventoryJs.includes("pick('#loginPassword').value = ''; pick('#loginTotp').value = ''"), 'write-only values must clear after save');
+    assert.equal(/\/api\/adb\/run/.test(inventoryJs), false, 'supervised login must never call generic ADB');
+    assert.match(html, /CAPTCHA and 2FA are human-only/);
+    assert.match(html, /imported “connected” label is not login proof/);
+    assert.match(html, /First tap the correct field in the live device screen/);
+    assert.match(html, /id="loginTotp"[^>]+autocomplete="off"/);
+    assert.ok(inventoryJs.includes('/credentials/type`'));
+    for (const field of ['username', 'password', 'totp']) {
+      assert.ok(inventoryJs.includes(`typeStoredCredential('${field}'`), `stored ${field} typing is not wired`);
+    }
+    assert.ok(inventoryJs.includes("pick('#fillLoginPassword').disabled = !hasSelection || !account?.hasCredentials"));
+    assert.ok(inventoryJs.includes("pick('#fillLoginTotp').disabled = !hasSelection || !account?.hasTotp"));
+    assert.equal(/result\.(?:password|totp)|data\.(?:password|totp)/.test(inventoryJs), false,
+      'stored credential typing must never read a secret from a response');
+    assert.ok(inventoryJs.includes("pick('#confirmAndroidSession').disabled = !hasSelection || !freshScreen"),
+      'session confirmation must require a fresh screen capture for the selected assignment');
+    assert.ok(inventoryJs.includes('screenCaptureBinding = null'), 'screen-capture authority must be invalidatable');
+    assert.ok(inventoryJs.includes("pick('#loginGatedLaunch').className = ready ? 'primary' : 'ghost'"),
+      'blocked launches must not keep primary emphasis');
+  });
+
   test('styles cover the new markup and stay responsive', () => {
     for (const selector of ['.counts', '.chip', '.tabs', '.tab', '.record', '.recordMain',
       '.recordSide', '.tag', '.blockers', '.assignForm', '.previewRow', 'dialog.importer']) {
@@ -126,6 +162,9 @@ describe('inventory UI wiring', () => {
     assert.ok(mobileBlocks.length >= 2, 'the new markup has no mobile layout rules');
     assert.ok(css.includes('.assignForm{grid-template-columns:1fr}'),
       'the assignment form should collapse to one column on small screens');
+    for (const selector of ['.loginConsoleGrid', '.deviceViewport', '.loginReadinessRail', '.credentialCard', '.loginActionGrid', '.storedCredentialButtons']) {
+      assert.ok(css.includes(selector), `stylesheet is missing ${selector}`);
+    }
   });
 });
 

@@ -6,7 +6,7 @@ const toast = text => { const node = $('#toast'); node.textContent = text || 'Do
 const output = text => { $('#output').textContent = text || 'Done.'; toast(text); };
 function selected() { return $('#agnesDeviceSelect')?.value || $('#deviceSelect').value; }
 
-const viewLabels = { overview: 'Overview', devices: 'ReDroid Fleet', assignments: 'Assignments', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', integrations: 'Assistant & integrations' };
+const viewLabels = { overview: 'Overview', devices: 'ReDroid Fleet', assignments: 'Assignments', login: 'Supervised Login', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', integrations: 'Assistant & integrations' };
 function showView(name, updateHash = true) {
   const safeName = viewLabels[name] ? name : 'overview';
   document.querySelectorAll('[data-view-panel]').forEach(panel => { panel.hidden = panel.dataset.viewPanel !== safeName; panel.classList.toggle('active', panel.dataset.viewPanel === safeName); });

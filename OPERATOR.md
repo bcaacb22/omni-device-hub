@@ -334,7 +334,7 @@ The authoritative launch decision enforces account readiness. It accepts an assi
 
 ### Current availability
 
-Installation and network isolation are operational; supervised account login is not:
+Installation, network isolation, and the supervised-login console are operational:
 
 - TikTok 46.6.3 (`com.zhiliaoapp.musically`, code 2024606030) is installed on device 1 and stopped.
 - Instagram 443.0.0.48.82 (`com.instagram.android`, code 384910610) is installed on device 1 and stopped.
@@ -343,8 +343,9 @@ Installation and network isolation are operational; supervised account login is 
 - No Android account session is confirmed.
 - No Instagram account or assignment exists.
 - Assignment cards expose explicit Launch TikTok/Launch Instagram controls backed only by the server gate; they currently return the credential or platform blocker.
-- No browser-accessible device viewer is configured for human CAPTCHA/2FA.
-- The schema contains login/session state fields, but no operator API currently confirms those transitions.
+- The browser-accessible **Supervised Login** workspace provides live screenshots, click-to-tap, Wake/Back/Home, bounded text input, gated launch controls, and explicit verification/session transitions.
+- Saved username/password/current-TOTP values can be entered into the focused Android field without returning the secret to the browser. CAPTCHA and interactive verification remain human-only.
+- Passwords and TOTP seeds are write-only, encrypted at rest, never prefilled, and cleared from the browser form immediately after saving.
 
 The server currently rejects TikTok before inspection because account 16 has no credentials, and rejects Instagram because device 1's active assignment is for TikTok. Both apps remain stopped after these rejection tests.
 
@@ -357,7 +358,7 @@ Installed APK evidence is retained on the worker at:
 
 Each directory contains the exact installed APK splits, `SHA256SUMS`, `installed-package.txt`, `provenance.json`, and `apksigner-verify.txt`.
 
-### Required supervised sequence after implementation
+### Supervised login procedure
 
 For each platform separately:
 
@@ -365,17 +366,24 @@ For each platform separately:
 2. Confirm package ID and version:
    - TikTok: approved `com.zhiliaoapp.musically` or approved regional package
    - Instagram: `com.instagram.android`
-3. Import the account credentials through the encrypted account import.
-4. Create or verify the account → device → proxy assignment.
-5. Check the assigned proxy.
-6. Inspect Android safety.
-7. Confirm launch state is `READY`; credential readiness is now part of this state.
-8. Launch only through the assignment-bound server launch endpoint/UI—not generic ADB.
-9. Have a human complete CAPTCHA/interactive 2FA.
-10. Verify the authenticated session on Android and record the session-confirmed state.
-11. Restart the app and verify session persistence.
-12. Restart ReDroid and recheck proxy/safety/session.
-13. Perform the planned VM restart proof and recheck again.
+3. Open **Supervised Login** and select the active TikTok or Instagram assignment.
+4. Enter the account password and optional Base32 authenticator seed, then select **Save/rotate credentials**. The fields clear immediately.
+5. Refresh the assigned proxy and inspect Android safety from the numbered workflow controls.
+6. Select **Gated launch**. The server repeats the package, assignment, credential, VPN-lockdown, proxy-health, and Android-egress checks before starting the app.
+7. Click the Android screenshot to focus the username field, then select **Fill username**. Repeat with **Fill password** and **Fill current 2FA** only while the corresponding Android field is visibly focused.
+8. Complete CAPTCHA, email/SMS confirmation, consent screens, or other interactive verification manually. No solver or bypass is provided.
+9. If the app asks for additional verification, select **Mark verification required** so the account state remains explicit.
+10. Confirm the authenticated session only after the live Android screen visibly shows the assigned account fully logged in.
+11. Refresh the screen and inventory; verify **Authenticated Android session confirmed** is shown for that account.
+12. Restart the app and verify session persistence.
+13. Restart ReDroid, refresh proxy health, inspect safety, and recheck the session.
+14. Perform the planned VM restart proof and recheck again.
+
+The older import/assignment sequence still applies when onboarding a new identity:
+
+1. Import the account and credentials through the preview-first encrypted account import.
+2. Create or verify the account → device → proxy assignment.
+3. Never reuse a device or proxy that already belongs to another active assignment without reviewing the conflict and explicitly approving an override.
 
 The server launch endpoint is:
 
