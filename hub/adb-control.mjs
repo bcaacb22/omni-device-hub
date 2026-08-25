@@ -149,6 +149,29 @@ export function createAdbControl({
     };
   }
 
+  async function launchPackage(serial, packageName) {
+    const packageId = String(packageName || '').trim().toLowerCase();
+    if (!/^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+$/.test(packageId)) {
+      throw new Error('That Android package name is invalid.');
+    }
+    const resolved = await command(serial, [
+      'shell', 'cmd', 'package', 'resolve-activity', '--brief',
+      '-a', 'android.intent.action.MAIN',
+      '-c', 'android.intent.category.LAUNCHER',
+      packageId
+    ], { timeout: 15000 });
+    const component = String(resolved?.output || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1);
+    if (!component || !component.startsWith(`${packageId}/`) || !/^[A-Za-z0-9_.$]+\/[A-Za-z0-9_.$]+$/.test(component)) {
+      throw new Error('Android could not resolve the application launcher activity.');
+    }
+    const launched = await command(serial, ['shell', 'am', 'start', '-n', component], { timeout: 20000 });
+    const output = String(launched?.output || '').trim();
+    if (/^(?:Error|Exception):/im.test(output)) {
+      throw new Error('Android rejected the application launch request.');
+    }
+    return { component, output: output.slice(0, 500) || 'Launch requested.' };
+  }
+
   async function input(serial, request = {}) {
     const actionName = String(request.action || '').trim().toLowerCase();
     if (['wake', 'home', 'back'].includes(actionName)) {
@@ -215,6 +238,7 @@ export function createAdbControl({
     shell,
     command,
     action,
+    launchPackage,
     screenshot,
     input,
     containerStatus,

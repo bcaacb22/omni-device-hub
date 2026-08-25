@@ -170,10 +170,7 @@ async function inspectDeviceSafety(serial, context = {}) {
 }
 
 async function launchDeviceApp(serial, packageName) {
-  const result = await adbControl.command(serial, [
-    'shell', 'monkey', '-p', packageName, '-c', 'android.intent.category.LAUNCHER', '1'
-  ], { timeout: 45000 });
-  return { output: String(result?.output || 'Launch requested.').slice(0, 500) };
+  return adbControl.launchPackage(serial, packageName);
 }
 
 async function inspectDevicePackage(serial, packageName) {

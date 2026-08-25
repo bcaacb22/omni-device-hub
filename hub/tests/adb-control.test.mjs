@@ -81,6 +81,25 @@ describe('in-process ADB control', () => {
     assert.equal(Buffer.from(screen.imageBase64, 'base64').equals(png), true);
   });
 
+  test('launches a package through its resolved activity instead of monkey', async () => {
+    const calls = [];
+    const control = createAdbControl({ run: async args => {
+      calls.push(args);
+      if (args.includes('resolve-activity')) {
+        return { output: 'com.zhiliaoapp.musically/com.ss.android.ugc.aweme.splash.SplashActivity' };
+      }
+      return { output: 'Starting: Intent' };
+    } });
+    const result = await control.launchPackage('127.0.0.1:5556', 'com.zhiliaoapp.musically');
+    assert.equal(result.component, 'com.zhiliaoapp.musically/com.ss.android.ugc.aweme.splash.SplashActivity');
+    assert.deepEqual(calls[1], [
+      '-s', '127.0.0.1:5556', 'shell', 'am', 'start', '-n',
+      'com.zhiliaoapp.musically/com.ss.android.ugc.aweme.splash.SplashActivity'
+    ]);
+    assert.equal(calls.flat().includes('monkey'), false);
+    await assert.rejects(() => control.launchPackage('127.0.0.1:5556', 'bad package'), /invalid/);
+  });
+
   test('allows only bounded supervised input actions', async () => {
     const calls = [];
     const control = createAdbControl({ run: async args => { calls.push(args); return { output: '' }; } });
