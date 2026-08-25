@@ -33,11 +33,12 @@ function assertGenericAdbCommandIsNotLaunchCapable(args) {
   }
 }
 
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 const send = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
 const safeJson = async req => {
   const chunks = [];
-  for await (const chunk of req) { chunks.push(chunk); if (Buffer.concat(chunks).length > 1024 * 1024) throw new Error('Request is too large.'); }
+  let size = 0;
+  for await (const chunk of req) { chunks.push(chunk); size += chunk.length; if (size > 8 * 1024 * 1024) throw new Error('Request is too large.'); }
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
 };
 async function call(url, options = {}) {

@@ -20,6 +20,8 @@ New-Item -ItemType Directory -Path (Join-Path $staging 'scripts') | Out-Null
 Copy-Item (Join-Path $repo 'hub') (Join-Path $staging 'hub') -Recurse -Force
 $stagedData = Join-Path $staging 'hub\data'
 if (Test-Path $stagedData) { Remove-Item $stagedData -Recurse -Force }
+$stagedTests = Join-Path $staging 'hub\tests'
+if (Test-Path $stagedTests) { Remove-Item $stagedTests -Recurse -Force }
 Copy-Item (Join-Path $repo 'scripts\worker') (Join-Path $staging 'scripts\worker') -Recurse -Force
 
 $leaked = Get-ChildItem $staging -Recurse -File |
@@ -30,6 +32,7 @@ if ($leaked) {
 }
 Write-Output ("PAYLOAD_FILES={0}" -f (Get-ChildItem $staging -Recurse -File).Count)
 Write-Output 'PAYLOAD_CONTAINS_SECRETS=false'
+Write-Output 'PAYLOAD_EXCLUDES_TESTS=true'
 
 & gcloud compute ssh $instance --zone $zone --project $project --command 'rm -rf /tmp/omni-hub-code' | Out-Null
 & gcloud compute scp --recurse $staging "${instance}:/tmp/" --zone $zone --project $project | Out-Null

@@ -6,9 +6,10 @@
 
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { openDatabase } from '../storage/db.mjs';
 import { createInventoryRouter } from '../inventory/router.mjs';
@@ -16,6 +17,10 @@ import { sealSecret, openSecret, redact, resetSecretKeyCache } from '../storage/
 import { parseProxyEndpoint, parseProxyInput, parseAccountInput, normalizeUsername } from '../inventory/parse.mjs';
 import { archiveLegacyInventory } from '../storage/migrations.mjs';
 import { classifyAdbDevice } from '../redroid-policy.mjs';
+import { xlsxBase64ToCsv } from '../inventory/xlsx.mjs';
+
+const fixtureDir = join(fileURLToPath(new URL('.', import.meta.url)), 'fixtures');
+const fixtureBase64 = name => readFileSync(join(fixtureDir, name)).toString('base64');
 
 let workspace;
 const openDatabases = [];
@@ -287,6 +292,19 @@ describe('device sync', () => {
 // ---------------------------------------------------------------- proxy import
 
 describe('proxy import', () => {
+  test('previews the downloadable XLSX shape without returning its password', async () => {
+    const { call } = harness();
+    const fileBase64 = fixtureBase64('proxy-import.xlsx');
+    const converted = xlsxBase64ToCsv(fileBase64, 'Proxies');
+    assert.match(converted, /^Protocol,Address,Port,/);
+    const preview = await call('POST', '/api/inventory/proxies/import', { fileName: 'proxies.xlsx', fileBase64 });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.summary.valid, 1);
+    assert.equal(preview.body.rows[0].proxy.display, 'http://fixture-user@203.0.113.44:8080');
+    assert.equal(preview.body.rows[0].proxy.hasSecret, true);
+    assert.equal(JSON.stringify(preview.body).includes('fixture-proxy-secret'), false);
+  });
+
   test('preview writes nothing', async () => {
     const { call } = harness();
     const preview = await call('POST', '/api/inventory/proxies/import', { text: PROXY_PASTE });
@@ -373,6 +391,29 @@ describe('proxy import', () => {
 // ---------------------------------------------------------------- account import
 
 describe('account import', () => {
+  test('previews XLSX credentials as presence flags without echoing secret values', async () => {
+    const { call } = harness();
+    const fileBase64 = fixtureBase64('account-import.xlsx');
+    const converted = xlsxBase64ToCsv(fileBase64, 'Accounts');
+    assert.match(converted, /^Platform,Username,Display Name,/);
+    const preview = await call('POST', '/api/inventory/accounts/import', { fileName: 'accounts.xlsx', fileBase64 });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.summary.valid, 1);
+    assert.equal(preview.body.rows[0].account.username, 'xlsx_preview_account');
+    const serialized = JSON.stringify(preview.body);
+    assert.equal(serialized.includes('fixture-password-never-return'), false);
+    assert.equal(serialized.includes('JBSWY3DPEHPK3PXP'), false);
+  });
+
+  test('rejects a binary upload with the wrong workbook shape', async () => {
+    const { call } = harness();
+    const response = await call('POST', '/api/inventory/accounts/import', {
+      fileName: 'accounts.xlsx', fileBase64: fixtureBase64('proxy-import.xlsx')
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.body.error, /sheet named "Accounts"/);
+  });
+
   test('previews, commits, and dedupes case and @ variants', async () => {
     const { call } = harness();
     const text = 'instagram,Warm_One\ninstagram,@warm_one\ntiktok,warm_two';

@@ -6,6 +6,7 @@
 
 import { createRepository } from './repository.mjs';
 import { createInventoryService } from './service.mjs';
+import { xlsxBase64ToCsv } from './xlsx.mjs';
 
 const ROUTES = [
   ['GET', /^\/api\/inventory$/],
@@ -112,11 +113,15 @@ export function createInventoryRouter({
     }
 
     if (method === 'POST' && path === '/api/inventory/proxies/import') {
-      if (typeof body.text !== 'string' || !body.text.trim()) {
-        return { status: 400, body: { error: 'Paste proxy rows or upload a CSV first.' } };
+      let text = typeof body.text === 'string' ? body.text : '';
+      if (body.fileBase64) {
+        if (!/\.xlsx$/i.test(String(body.fileName || ''))) return { status: 400, body: { error: 'Only .xlsx workbooks are accepted as binary uploads.' } };
+        try { text = xlsxBase64ToCsv(body.fileBase64, 'Proxies'); }
+        catch (error) { return { status: 400, body: { error: error.message } }; }
       }
+      if (!text.trim()) return { status: 400, body: { error: 'Paste proxy rows or upload an XLSX/CSV file first.' } };
       const result = service.importProxies({
-        text: body.text,
+        text,
         commit: body.commit === true,
         defaultProtocol: body.defaultProtocol || 'http',
         defaultCountry: body.defaultCountry || null,
@@ -128,11 +133,15 @@ export function createInventoryRouter({
     }
 
     if (method === 'POST' && path === '/api/inventory/accounts/import') {
-      if (typeof body.text !== 'string' || !body.text.trim()) {
-        return { status: 400, body: { error: 'Paste account rows or upload a CSV first.' } };
+      let text = typeof body.text === 'string' ? body.text : '';
+      if (body.fileBase64) {
+        if (!/\.xlsx$/i.test(String(body.fileName || ''))) return { status: 400, body: { error: 'Only .xlsx workbooks are accepted as binary uploads.' } };
+        try { text = xlsxBase64ToCsv(body.fileBase64, 'Accounts'); }
+        catch (error) { return { status: 400, body: { error: error.message } }; }
       }
+      if (!text.trim()) return { status: 400, body: { error: 'Paste account rows or upload an XLSX/CSV file first.' } };
       const result = service.importAccounts({
-        text: body.text,
+        text,
         commit: body.commit === true,
         defaultPlatform: body.defaultPlatform || null,
         defaultStatus: body.defaultStatus || 'unknown',

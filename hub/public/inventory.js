@@ -64,6 +64,7 @@
     ? location.hash.slice(1) : 'devices';
   let importMode = 'proxies';
   let previewReady = false;
+  let importFilePayload = null;
   let loginAssignmentId = null;
   let screenDimensions = null;
   let screenRefreshTimer = null;
@@ -770,9 +771,22 @@
     previewReady = false;
     const isProxy = mode === 'proxies';
     pick('#importTitle').textContent = isProxy ? 'Import proxies' : 'Import accounts';
+    pick('#importTemplateTitle').textContent = isProxy ? 'Start with the proxy template' : 'Start with the account template';
+    pick('#importTemplateDescription').textContent = isProxy
+      ? 'Fill in type, address, port, username, and password using the prepared columns.'
+      : 'Fill in platform, username, password, and optional 2FA seed using the prepared columns.';
+    pick('#importTemplateDownload').href = isProxy
+      ? '/templates/RealOmni_Proxy_Import_Template.xlsx'
+      : '/templates/RealOmni_Account_Import_Template.xlsx';
+    pick('#importTemplateDownload').setAttribute('aria-label', isProxy
+      ? 'Download proxy import template as an Excel workbook'
+      : 'Download account import template as an Excel workbook');
+    pick('#secureImportNote').innerHTML = isProxy
+      ? '<strong>Secrets stay private.</strong> Proxy passwords are write-only, encrypted on import, and never returned in preview.'
+      : '<strong>Secrets stay private.</strong> Passwords and 2FA seeds are write-only, encrypted on import, and never returned in preview.';
     pick('#importHint').textContent = isProxy
-      ? 'Paste proxy rows or choose a CSV. Preview first: duplicates and unreadable lines are listed before anything is saved. Passwords are encrypted on import and never shown again.'
-      : 'Paste account rows or choose a CSV. Preview first. Accounts are matched on platform plus username, ignoring case and a leading @.';
+      ? 'Choose an Excel or CSV file, or paste proxy rows. Preview first: duplicates and unreadable lines are listed before anything is saved.'
+      : 'Choose an Excel or CSV file, or paste account rows. Preview first. Accounts are matched on platform plus username, ignoring case and a leading @.';
     pick('#importText').placeholder = isProxy
       ? 'host:port:user:pass\nprotocol://user:pass@host:port\nhost:port'
       : 'instagram,warm_account_one\ntiktok,warm_account_two';
@@ -780,6 +794,7 @@
     pick('#platformField').hidden = isProxy;
     pick('#importText').value = '';
     pick('#importFile').value = '';
+    importFilePayload = null;
     pick('#commitImport').disabled = true;
     pick('#importResult').className = 'plan empty';
     pick('#importResult').textContent = 'The preview will list new rows, existing rows, duplicates, and any line that cannot be read.';
@@ -788,6 +803,7 @@
 
   function importPayload(commit) {
     const payload = { text: pick('#importText').value, commit };
+    if (importFilePayload) Object.assign(payload, importFilePayload);
     if (importMode === 'proxies') payload.defaultProtocol = pick('#importProtocol').value;
     else if (pick('#importPlatform').value) payload.defaultPlatform = pick('#importPlatform').value;
     return payload;
@@ -876,13 +892,30 @@
   pick('#importFile').onchange = async event => {
     const file = event.target.files?.[0];
     if (!file) return;
-    pick('#importText').value = await file.text();
+    if (file.name.toLowerCase().endsWith('.xlsx')) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+      }
+      importFilePayload = { fileName: file.name, fileBase64: btoa(binary) };
+      pick('#importText').value = '';
+    } else {
+      importFilePayload = null;
+      pick('#importText').value = await file.text();
+    }
     previewReady = false;
     pick('#commitImport').disabled = true;
     say(`Loaded ${file.name}. Choose Preview.`);
   };
 
-  pick('#importText').oninput = () => { previewReady = false; pick('#commitImport').disabled = true; };
+  pick('#importText').oninput = () => {
+    importFilePayload = null;
+    pick('#importFile').value = '';
+    previewReady = false;
+    pick('#commitImport').disabled = true;
+  };
 
   pick('#previewImport').onclick = async event => {
     event.preventDefault();

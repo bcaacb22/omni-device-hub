@@ -19,6 +19,14 @@ const css = readFileSync(join(publicDir, 'styles.css'), 'utf8');
 const idsInHtml = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]));
 
 describe('inventory UI wiring', () => {
+  test('account and proxy XLSX templates are visible and the picker accepts them', () => {
+    assert.match(html, /RealOmni_Account_Import_Template\.xlsx/);
+    assert.match(html, /RealOmni_Proxy_Import_Template\.xlsx/);
+    assert.match(html, /id="importFile"[^>]+accept="\.xlsx,\.csv,\.tsv,\.txt"/);
+    assert.match(html, /Passwords and 2FA seeds are write-only/);
+    assert.match(inventoryJs, /fileBase64/);
+  });
+
   test('every element the script targets by id exists in the page', () => {
     const selectors = [...inventoryJs.matchAll(/pick\('#([A-Za-z0-9_-]+)'/g)].map(match => match[1]);
     assert.ok(selectors.length > 15, `expected many id selectors, found ${selectors.length}`);
