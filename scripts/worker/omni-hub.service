@@ -14,6 +14,10 @@ Environment=PORT=3036
 Environment=OMNI_HUB_DIR=/opt/omni-device-hub/hub
 Environment=OMNI_DB_PATH=/var/lib/omni-hub/omni-inventory.db
 Environment=OMNI_SECRET_KEY_PATH=/var/lib/omni-hub/inventory-secret.key
+Environment=OMNI_OWNER_DB=/var/lib/omni-owner-room/owner-room.db
+Environment=OMNI_OWNER_BOOTSTRAP_FILE=/var/lib/omni-owner-room/bootstrap.json
+Environment=OMNI_OWNER_SESSION_MINUTES=30
+Environment=OMNI_OWNER_COOKIE_SECURE=1
 # 5556 is the lockdown-safe bridge and 5555 is container adbd. 5557 is the legacy
 # Windows tunnel alias: nothing listens on it here, but keeping it lets device
 # identity migrate in place instead of enrolling a duplicate ReDroid row.
@@ -29,6 +33,7 @@ StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=true
 PrivateTmp=true
+ReadWritePaths=/var/lib/omni-hub /var/lib/omni-owner-room
 
 [Install]
 WantedBy=multi-user.target

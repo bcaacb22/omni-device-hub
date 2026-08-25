@@ -8,10 +8,12 @@ import { openDatabase } from './storage/db.mjs';
 import { createInventoryRouter, isInventoryPath } from './inventory/router.mjs';
 import { createAdbControl } from './adb-control.mjs';
 import { OPERATIONAL_PROVIDER } from './redroid-policy.mjs';
+import { createOwnerRoom } from './owner/service.mjs';
 
 const port = Number(process.env.PORT || 3036);
 const here = fileURLToPath(new URL('.', import.meta.url));
 const publicDir = join(here, 'public');
+const ownerPublicDir = join(here, 'owner', 'public');
 const adbControl = createAdbControl();
 let agnesKey = process.env.AGNES_API_KEY || '';
 delete process.env.AGNES_API_KEY;
@@ -91,6 +93,13 @@ async function overview() {
 }
 
 const inventoryDb = openDatabase();
+let ownerRoom = null;
+let ownerRoomStartupError = null;
+try { ownerRoom = createOwnerRoom(); }
+catch (error) {
+  ownerRoomStartupError = error;
+  console.warn(`Owner Room unavailable: ${error.message || error}`);
+}
 
 async function androidVersion(serial) {
   try {
@@ -253,7 +262,28 @@ async function handleApi(req, res, path) {
 }
 createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`); const path = decodeURIComponent(url.pathname);
+  if (path.startsWith('/api/owner/')) {
+    if (!ownerRoom) return send(res, 503, { error: 'Owner Room is not initialized.', detail: process.env.NODE_ENV === 'development' ? ownerRoomStartupError?.message : undefined });
+    return ownerRoom.handle(req, res, path);
+  }
   if (path.startsWith('/api/')) return handleApi(req, res, path);
+  if (path === '/owner' || path.startsWith('/owner/')) {
+    const requested = path === '/owner' || path === '/owner/' ? 'index.html' : path.slice('/owner/'.length);
+    const file = join(ownerPublicDir, requested);
+    if (!file.startsWith(ownerPublicDir) || !existsSync(file)) { res.writeHead(404); return res.end('Not found'); }
+    try {
+      const content = await readFile(file);
+      res.writeHead(200, {
+        'content-type': types[extname(file)] || 'application/octet-stream',
+        'cache-control': 'no-store',
+        'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        'x-frame-options': 'DENY'
+      });
+      return res.end(content);
+    } catch { res.writeHead(500); return res.end('Unable to load the Owner Room.'); }
+  }
   const requested = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
   const file = join(publicDir, requested);
   if (!file.startsWith(publicDir) || !existsSync(file)) { res.writeHead(404); return res.end('Not found'); }

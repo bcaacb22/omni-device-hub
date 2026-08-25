@@ -17,6 +17,11 @@ if (!auth.username || !auth.salt || !auth.hash) {
 const expectedHash = Buffer.from(auth.hash, 'hex');
 let acceptedHeaderDigest = null;
 
+function connectorEndpoint(url) {
+  try { return new URL(url || '/', 'http://gateway.local').pathname.startsWith('/api/owner/connector/'); }
+  catch { return false; }
+}
+
 function digest(value) {
   return createHash('sha256').update(value).digest();
 }
@@ -75,7 +80,11 @@ function proxyHeaders(incoming) {
 }
 
 const server = createServer((incoming, response) => {
-  if (!authorized(incoming.headers.authorization)) {
+  // Home connectors authenticate with a separate 256-bit machine token at the
+  // Owner Room service. They cannot send both that identity and browser Basic
+  // auth in the Authorization header, so only this narrow API namespace bypasses
+  // the shared operator login. Every other route still requires the gateway.
+  if (!connectorEndpoint(incoming.url) && !authorized(incoming.headers.authorization)) {
     deny(response);
     return;
   }
@@ -104,7 +113,7 @@ const server = createServer((incoming, response) => {
 });
 
 server.on('upgrade', (incoming, socket, head) => {
-  if (!authorized(incoming.headers.authorization)) {
+  if (!connectorEndpoint(incoming.url) && !authorized(incoming.headers.authorization)) {
     socket.end('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="RealOmni"\r\nConnection: close\r\n\r\n');
     return;
   }
@@ -129,4 +138,3 @@ server.on('upgrade', (incoming, socket, head) => {
 server.listen(listenPort, listenHost, () => {
   console.log(`RealOmni authenticated gateway listening on http://${listenHost}:${listenPort}`);
 });
-

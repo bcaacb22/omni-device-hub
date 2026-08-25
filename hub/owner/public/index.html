@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#171411">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <title>Owner Room · RealOmni</title>
+  <link rel="stylesheet" href="/owner/owner.css">
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <main id="lockScreen" class="lockScreen">
+    <section class="lockCard" aria-labelledby="lockTitle">
+      <div class="ownerSeal" aria-hidden="true"><span>R</span><i></i></div>
+      <p class="kicker">REALOMNI · RESTRICTED CONTROL</p>
+      <h1 id="lockTitle">Owner Room</h1>
+      <p class="lockLead">Private laboratory for owner operations and time-limited emergency access.</p>
+
+      <form id="loginForm" class="loginForm" autocomplete="on">
+        <label for="username">Owner Room username</label>
+        <input id="username" name="username" autocomplete="username" required autofocus>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="button primary full" type="submit"><span>Enter private laboratory</span><span aria-hidden="true">→</span></button>
+      </form>
+      <p id="loginError" class="formError" role="alert" hidden></p>
+
+      <div class="securityNote">
+        <span class="securityIcon" aria-hidden="true">◇</span>
+        <div><strong>Separate security boundary</strong><p>This room does not use the ordinary operator session. Access is scoped, expiring, and recorded.</p></div>
+      </div>
+    </section>
+    <footer class="lockFooter"><span>Private surface</span><span>Every action audited</span><span>No raw shell access</span></footer>
+  </main>
+
+  <div id="room" class="room" hidden>
+    <header class="roomHeader">
+      <div class="roomBrand"><div class="miniSeal" aria-hidden="true">R</div><div><span>REALOMNI</span><strong>Owner Room</strong></div></div>
+      <div class="identityArea">
+        <div id="identityChip" class="identityChip"><span class="roleDot"></span><div><strong id="identityName">Owner</strong><span id="sessionNote">Session active</span></div></div>
+        <button id="refreshOverview" class="iconButton" type="button" aria-label="Refresh Owner Room" title="Refresh">↻</button>
+        <button id="lockRoom" class="button quiet" type="button">Lock room</button>
+      </div>
+    </header>
+
+    <nav class="roomNav" aria-label="Owner Room sections">
+      <button class="navTab active" type="button" data-section="laboratory" aria-current="page">Laboratory</button>
+      <button class="navTab" type="button" data-section="access">Emergency access</button>
+      <button class="navTab" type="button" data-section="connectors">Connectors</button>
+      <button class="navTab" type="button" data-section="audit">Audit</button>
+    </nav>
+
+    <div id="statusStrip" class="statusStrip" aria-label="System status">
+      <div><span id="apiStatus" class="signal"></span><small>OWNER API</small><strong id="apiStatusText">Checking</strong></div>
+      <div><span id="connectorSignal" class="signal cool"></span><small>HOME CONNECTOR</small><strong id="connectorStatusText">Checking</strong></div>
+      <div><span id="accessSignal" class="signal"></span><small>EMERGENCY ACCESS</small><strong id="accessStatusText">Checking</strong></div>
+      <div><span id="jobsSignal" class="signal"></span><small>JOBS</small><strong id="jobsStatusText">Checking</strong></div>
+    </div>
+
+    <main class="roomCanvas">
+      <div id="globalNotice" class="notice" role="status" hidden></div>
+
+      <section class="roomSection active" data-section-panel="laboratory" aria-labelledby="labTitle">
+        <header class="sectionIntro"><div><p class="kicker">PRIVATE LABORATORY</p><h1 id="labTitle">Home Lab</h1><p>Reach private machines through their outbound connector. Production remains independent when the home lab is offline.</p></div><button id="refreshDevices" class="button quiet" type="button">Refresh device list</button></header>
+        <div class="labLayout">
+          <aside class="machineRail panel">
+            <header class="panelHeader"><div><span class="panelIndex">01</span><div><h2>Paired machines</h2><p>Outbound-only connectors</p></div></div></header>
+            <div id="connectorList" class="connectorList"><div class="loadingBlock"><span></span><span></span><span></span></div></div>
+          </aside>
+
+          <section class="deviceWorkbench panel">
+            <header class="panelHeader deviceHeader"><div><span class="panelIndex">02</span><div><h2 id="selectedDeviceName">Device console</h2><p id="selectedDeviceMeta">Select an LDPlayer or ADB device</p></div></div><span id="deviceState" class="statusBadge muted">No device</span></header>
+            <div class="screenStage">
+              <div class="screenFrame">
+                <img id="deviceScreenshot" alt="Latest captured device screen" hidden>
+                <div id="screenEmpty" class="screenEmpty"><span class="screenGlyph" aria-hidden="true">▦</span><strong>No screen captured</strong><p>Select a device, then capture its current display.</p></div>
+              </div>
+              <div class="screenMeta"><span id="captureTime">Awaiting capture</span><span>Read-only image · not stored in browser</span></div>
+            </div>
+            <div class="deviceControls" aria-label="Device controls">
+              <button id="captureScreen" class="button primary" type="button" disabled>Capture screen</button>
+              <button class="button action" type="button" data-device-action="wake" disabled>Wake</button>
+              <button class="button action" type="button" data-device-action="home" disabled>Home</button>
+              <button class="button action" type="button" data-device-action="back" disabled>Back</button>
+              <button id="openReboot" class="button dangerText" type="button" disabled>Reboot…</button>
+            </div>
+            <div id="jobFeedback" class="jobFeedback"><span class="eventMark idle"></span><div><strong>Console ready</strong><p>Device actions will appear here.</p></div></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="roomSection" data-section-panel="access" aria-labelledby="accessTitle" hidden>
+        <header class="sectionIntro"><div><p class="kicker">BREAK-GLASS CONTROL</p><h1 id="accessTitle">Emergency access</h1><p>Issue a separate identity with only the capabilities and lifetime required. Never share the owner login.</p></div></header>
+        <div class="splitLayout">
+          <form id="emergencyForm" class="panel formPanel">
+            <header class="panelHeader"><div><span class="panelIndex">01</span><div><h2>Create emergency identity</h2><p>Credentials are displayed once</p></div></div></header>
+            <div class="formBody">
+              <div class="fieldPair"><label>Username<input id="emergencyUsername" autocomplete="off" required placeholder="emergency-alex"></label><label>Display name<input id="emergencyDisplayName" autocomplete="off" required placeholder="Alex · on-call"></label></div>
+              <label>Access expires<select id="emergencyDuration"><option value="1">1 hour</option><option value="4">4 hours</option><option value="12">12 hours</option><option value="24" selected>24 hours</option><option value="72">72 hours</option></select></label>
+              <fieldset><legend>Capabilities</legend><div id="capabilityChoices" class="capabilityChoices"><p class="mutedText">Loading available capabilities…</p></div></fieldset>
+              <button class="button primary" type="submit">Create expiring identity</button>
+            </div>
+          </form>
+          <article class="panel accessRoster">
+            <header class="panelHeader"><div><span class="panelIndex">02</span><div><h2>Issued access</h2><p>Active and revoked identities</p></div></div></header>
+            <div id="emergencyUsers" class="recordList"><div class="loadingBlock"><span></span><span></span></div></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="roomSection" data-section-panel="connectors" aria-labelledby="connectorsTitle" hidden>
+        <header class="sectionIntro"><div><p class="kicker">PRIVATE TRANSPORT</p><h1 id="connectorsTitle">Home connectors</h1><p>Pair a machine without opening inbound ADB, LDPlayer, or remote desktop ports to the internet.</p></div></header>
+        <div class="splitLayout">
+          <form id="connectorForm" class="panel formPanel">
+            <header class="panelHeader"><div><span class="panelIndex">01</span><div><h2>Pair a machine</h2><p>Token is displayed once</p></div></div></header>
+            <div class="formBody"><label>Connector name<input id="connectorName" required autocomplete="off" placeholder="Home workstation"></label><div class="transportNote"><strong>Outbound connection only</strong><p>The agent calls RealOmni. No home router port-forward and no public ADB listener.</p></div><button class="button primary" type="submit">Create connector token</button></div>
+          </form>
+          <article class="panel connectorRoster">
+            <header class="panelHeader"><div><span class="panelIndex">02</span><div><h2>Paired connectors</h2><p>Machine health and device count</p></div></div></header>
+            <div id="connectorRoster" class="recordList"><div class="loadingBlock"><span></span><span></span></div></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="roomSection" data-section-panel="audit" aria-labelledby="auditTitle" hidden>
+        <header class="sectionIntro"><div><p class="kicker">OWNER AUDIT</p><h1 id="auditTitle">Accountable actions</h1><p>Every owner, emergency, connector, and device-control event in one chronological record.</p></div></header>
+        <article class="panel auditPanel"><div class="auditHead"><span>TIME</span><span>ACTOR / EVENT</span><span>DETAIL</span><span>RESULT</span></div><div id="auditTimeline" class="auditTimeline"><div class="loadingBlock"><span></span><span></span><span></span></div></div></article>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="secretDialog" class="secretDialog" aria-labelledby="secretTitle">
+    <form method="dialog" class="dialogShell">
+      <div class="oneTimeFlag">DISPLAYED ONCE</div>
+      <h2 id="secretTitle">Save these credentials now</h2>
+      <p id="secretExplanation">This secret cannot be recovered after this panel closes.</p>
+      <div id="secretFields" class="secretFields"></div>
+      <div id="installCommandWrap" class="installCommand" hidden><label>PowerShell install command</label><pre id="installCommand"></pre><button id="copyCommand" class="button action" type="button">Copy command</button></div>
+      <label class="acknowledgement"><input id="secretAcknowledged" type="checkbox"><span>I saved this information securely.</span></label>
+      <button id="dismissSecret" class="button primary full" value="close" disabled>Clear secret and close</button>
+    </form>
+  </dialog>
+
+  <dialog id="rebootDialog" class="confirmDialog" aria-labelledby="rebootTitle">
+    <form id="rebootForm" class="dialogShell">
+      <p class="kicker dangerKicker">HIGH-IMPACT ACTION</p><h2 id="rebootTitle">Reboot selected device</h2><p>This temporarily interrupts the selected LDPlayer or ADB device. Type <strong>REBOOT</strong> to continue.</p>
+      <label>Confirmation<input id="rebootConfirmation" autocomplete="off" placeholder="REBOOT"></label>
+      <div class="dialogActions"><button id="cancelReboot" class="button quiet" type="button">Cancel</button><button class="button danger" type="submit">Reboot device</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/owner/owner.js" defer></script>
+</body>
+</html>

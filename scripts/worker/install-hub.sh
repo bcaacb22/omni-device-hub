@@ -15,6 +15,7 @@ SOURCE_DIR=$(cd "$(dirname "$0")" && pwd)
 PAYLOAD_DIR=${OMNI_PAYLOAD_DIR:-$(cd "$SOURCE_DIR/../.." && pwd)}
 HUB_CODE_DIR=${OMNI_HUB_CODE_DIR:-/opt/omni-device-hub/hub}
 HUB_DATA_DIR=${OMNI_HUB_DATA_DIR:-/var/lib/omni-hub}
+OWNER_DATA_DIR=${OMNI_OWNER_DATA_DIR:-/var/lib/omni-owner-room}
 HUB_USER=omni-hub
 HUB_PORT=${OMNI_HUB_PORT:-3036}
 NODE_VERSION=${OMNI_NODE_VERSION:-24.15.0}
@@ -101,7 +102,7 @@ fi
 
 # ---------------------------------------------------------------- code + data
 
-sudo mkdir -p "$HUB_CODE_DIR" "$HUB_DATA_DIR" "$HUB_DATA_DIR/backups"
+sudo mkdir -p "$HUB_CODE_DIR" "$HUB_DATA_DIR" "$HUB_DATA_DIR/backups" "$OWNER_DATA_DIR"
 sudo rsync -a --delete --exclude 'data/' "$PAYLOAD_DIR/hub/" "$HUB_CODE_DIR/" || fail "code_sync_failed"
 sudo chown -R root:root "$HUB_CODE_DIR"
 sudo find "$HUB_CODE_DIR" -type d -exec chmod 0755 {} +
@@ -156,6 +157,24 @@ sudo chown -R "$HUB_USER:$HUB_USER" "$HUB_DATA_DIR"
 sudo chmod 0750 "$HUB_DATA_DIR"
 sudo chmod 0600 "$HUB_DATA_DIR/inventory-secret.key"
 
+# Owner Room has its own credential boundary and database. The bootstrap hash is
+# installed only on first setup; code-only deploys preserve the existing identity.
+if [ -f "$PAYLOAD_DIR/owner-secrets/bootstrap.json" ]; then
+  if ! sudo test -f "$OWNER_DATA_DIR/bootstrap.json"; then
+    sudo install -o "$HUB_USER" -g "$HUB_USER" -m 0600 "$PAYLOAD_DIR/owner-secrets/bootstrap.json" "$OWNER_DATA_DIR/bootstrap.json"
+    echo "OWNER_BOOTSTRAP=installed"
+  else
+    echo "OWNER_BOOTSTRAP=kept-existing"
+  fi
+elif sudo test -f "$OWNER_DATA_DIR/bootstrap.json"; then
+  echo "OWNER_BOOTSTRAP=kept-existing"
+elif [ -f "$HUB_CODE_DIR/owner/service.mjs" ]; then
+  fail "missing_OWNER_BOOTSTRAP"
+fi
+sudo chown -R "$HUB_USER:$HUB_USER" "$OWNER_DATA_DIR"
+sudo chmod 0750 "$OWNER_DATA_DIR"
+sudo test ! -f "$OWNER_DATA_DIR/bootstrap.json" || sudo chmod 0600 "$OWNER_DATA_DIR/bootstrap.json"
+
 # ---------------------------------------------------------------- units
 
 sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-hub-start.sh" /usr/local/bin/omni-hub-start.sh \
@@ -163,9 +182,20 @@ sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-hub-start.sh" /usr/local/
 sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-hub.service" /etc/systemd/system/omni-hub.service \
   || fail "install_unit"
 
+# Keep the public gateway's narrow connector pass-through in sync. The endpoint
+# still requires the separate hashed connector token at the Owner Room service.
+if [ -f "$SOURCE_DIR/omni-hub-gateway.mjs" ] && sudo test -d /opt/omni-device-hub/gateway; then
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-hub-gateway.mjs" /opt/omni-device-hub/gateway/omni-hub-gateway.mjs
+  echo "GATEWAY_CODE=updated"
+fi
+
 sudo systemctl daemon-reload || fail "daemon_reload"
 sudo systemctl enable omni-hub.service >/dev/null 2>&1 || fail "enable_hub"
 sudo systemctl restart omni-hub.service || fail "start_hub"
+if systemctl is-enabled --quiet omni-hub-gateway.service 2>/dev/null; then
+  sudo systemctl restart omni-hub-gateway.service || fail "restart_gateway"
+  echo "GATEWAY_UNIT_ACTIVE=$(systemctl is-active omni-hub-gateway.service)"
+fi
 
 # ---------------------------------------------------------------- verification
 
@@ -197,6 +227,13 @@ echo "DB_PERMISSIONS=$(sudo stat -c '%U:%G %a' "$HUB_DATA_DIR/omni-inventory.db"
 echo "KEY_PERMISSIONS=$(sudo stat -c '%U:%G %a' "$HUB_DATA_DIR/inventory-secret.key")"
 [ "$(sudo stat -c '%a' "$HUB_DATA_DIR/inventory-secret.key")" = 600 ] || fail "key_permissions_not_0600"
 echo "DATA_DIR_PERMISSIONS=$(sudo stat -c '%U:%G %a' "$HUB_DATA_DIR")"
+if sudo test -f "$OWNER_DATA_DIR/bootstrap.json"; then
+  echo "OWNER_DIR_PERMISSIONS=$(sudo stat -c '%U:%G %a' "$OWNER_DATA_DIR")"
+  echo "OWNER_BOOTSTRAP_PERMISSIONS=$(sudo stat -c '%U:%G %a' "$OWNER_DATA_DIR/bootstrap.json")"
+  owner_status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${HUB_PORT}/api/owner/session" || true)
+  [ "$owner_status" = 401 ] || fail "owner_api_not_protected"
+  echo "OWNER_API_UNAUTHENTICATED_STATUS=$owner_status"
+fi
 
 echo "JOURNAL_LINE_COUNT=$(journalctl -u omni-hub.service -n 20 --no-pager -o cat 2>/dev/null | wc -l | tr -d ' ')"
 [ "$ready" = true ] || fail "hub_not_ready"
