@@ -337,7 +337,7 @@ The authoritative launch decision enforces account readiness. It accepts an assi
 Installation, network isolation, and the supervised-login console are operational:
 
 - TikTok 46.6.3 (`com.zhiliaoapp.musically`, code 2024606030) is installed on device 1 and stopped.
-- Instagram 443.0.0.48.82 (`com.instagram.android`, code 384910610) is installed on device 1 and stopped.
+- Instagram 443.0.0.48.82 (`com.instagram.android`, code 384910610) is installed on devices 1 and 2 and stopped. Device 2 is ready for an Instagram assignment once a real Instagram identity is imported.
 - Every installed split passed `apksigner` verification. TikTok has one app signer and one Play source-stamp signer. Instagram has two valid signer certificates for its SDK ranges and one Play source-stamp signer.
 - No account password or TOTP seed is stored.
 - No Android account session is confirmed.
