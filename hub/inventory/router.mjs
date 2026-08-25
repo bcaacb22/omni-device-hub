@@ -19,9 +19,11 @@ const ROUTES = [
   ['POST', /^\/api\/inventory\/proxies\/([^/]+)\/check$/]
 ];
 
-export function createInventoryRouter({ db, liveDevices, inspectDeviceSafety, launchDeviceApp, checker, clock, actor = 'operator' }) {
+export function createInventoryRouter({ db, liveDevices, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp, checker, clock, actor = 'operator' }) {
   const repository = createRepository(db);
-  const service = createInventoryService({ repository, checker, clock, inspectDeviceSafety, launchDeviceApp });
+  const service = createInventoryService({
+    repository, checker, clock, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp
+  });
 
   function fail(result) {
     const body = { error: result.error };

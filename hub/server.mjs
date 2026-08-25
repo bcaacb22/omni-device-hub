@@ -175,8 +175,15 @@ async function launchDeviceApp(serial, packageName) {
   return { output: String(result?.output || 'Launch requested.').slice(0, 500) };
 }
 
+async function inspectDevicePackage(serial, packageName) {
+  const result = await adbControl.command(serial, [
+    'shell', 'cmd', 'package', 'list', 'packages', packageName
+  ], { timeout: 15000 });
+  return String(result?.output || '').split(/\r?\n/).some(line => line.trim() === `package:${packageName}`);
+}
+
 const inventory = createInventoryRouter({
-  db: inventoryDb, liveDevices, inspectDeviceSafety, launchDeviceApp
+  db: inventoryDb, liveDevices, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp
 });
 
 async function handleApi(req, res, path) {

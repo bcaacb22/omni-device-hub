@@ -64,6 +64,7 @@ export function createInventoryService({
   checker = checkProxyReachability,
   clock = () => new Date(),
   inspectDeviceSafety = null,
+  inspectDevicePackage = null,
   launchDeviceApp = null
 }) {
   const nowIso = () => clock().toISOString();
@@ -643,6 +644,33 @@ export function createInventoryService({
     if (!account || account.platform !== platform) {
       return { ok: false, status: 409, error: `The active assignment is not for ${platform}.` };
     }
+    if (!account.has_credentials && !account.android_session_confirmed) {
+      const blockers = ['The assigned account has no stored credentials and no confirmed Android session.'];
+      repository.recordEvent({
+        actor, deviceId: device.id, accountId: context.assignment.account_id,
+        proxyId: context.assignment.proxy_id, eventType: 'app.launch', result: 'blocked',
+        detail: `${normalizedPackage} blocked: ${blockers[0]}`
+      });
+      return { ok: false, status: 409, error: 'The server-side launch gate is BLOCKED.', blockers };
+    }
+    if (typeof inspectDevicePackage !== 'function') {
+      return { ok: false, status: 503, error: 'The Android package inspector is not configured.' };
+    }
+    let packageInstalled = false;
+    try {
+      packageInstalled = await inspectDevicePackage(device.adb_serial, normalizedPackage);
+    } catch {
+      return { ok: false, status: 502, error: 'Android could not verify the requested application package.' };
+    }
+    if (!packageInstalled) {
+      const blockers = [`${normalizedPackage} is not installed on the assigned Android device.`];
+      repository.recordEvent({
+        actor, deviceId: device.id, accountId: context.assignment.account_id,
+        proxyId: context.assignment.proxy_id, eventType: 'app.launch', result: 'blocked',
+        detail: `${normalizedPackage} blocked: package is not installed`
+      });
+      return { ok: false, status: 409, error: 'The server-side launch gate is BLOCKED.', blockers };
+    }
 
     const inspection = await inspectSafety(device.id, { actor });
     if (!inspection.ok) return inspection;
@@ -719,6 +747,10 @@ export function createInventoryService({
       const blockers = [];
       if (!device) blockers.push('No Android device is assigned.');
       else if (device.status !== 'online') blockers.push(`Device ${device.displayName || device.providerDeviceId} is ${device.status}.`);
+      if (!account) blockers.push('The assigned account no longer exists.');
+      else if (!account.hasCredentials && !account.androidSessionConfirmed) {
+        blockers.push('The assigned account has no stored credentials and no confirmed Android session.');
+      }
       if (!proxy) blockers.push('No proxy is assigned.');
       else {
         if (proxy.status !== 'active') blockers.push(`Proxy ${proxy.display} is marked ${proxy.status}.`);

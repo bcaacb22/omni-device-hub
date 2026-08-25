@@ -14,7 +14,7 @@ The most important rules are:
 - Never disable Android VPN lockdown to make ADB easier.
 - Check the proxy **before** inspecting Android safety. A new proxy check invalidates earlier safety evidence.
 - Do not launch a social app unless the server launch gate is `READY`.
-- `READY` proves current device, VPN, proxy, and Android-egress safety. It does **not** prove that TikTok/Instagram is installed, credentials exist, or an account is logged in.
+- `READY` proves current device, VPN, proxy, Android-egress safety, and that the assigned account has stored credentials or a confirmed Android session. It does **not** by itself prove that the requested APK is installed or that a new login succeeded.
 - Do not delete assignments 1–15 or retired DuoPlus/LDPlayer records. They are historical records.
 - Do not scale past two devices until every new device has independent proxy, restart, and egress proof.
 - Do not replace `inventory-secret.key` by itself. The SQLite database and encryption key are a matched pair.
@@ -44,9 +44,9 @@ At the time this manual was written:
 | Retired device records | 21 DuoPlus and 2 LDPlayer |
 | Accounts | 28 TikTok, 0 Instagram |
 | Stored account credentials | 0 |
-| Installed social apps | TikTok absent; Instagram absent |
+| Installed social apps | Device 1: TikTok 46.6.3 and Instagram 443.0.0.48.82, provenance verified, both stopped; device 2: neither installed |
 
-Safety evidence expires after five minutes. Therefore assignments 16 or 17 can legitimately show `BLOCKED — The Android safety inspection is stale` even when the system is healthy. Run the proxy/safety sequence in section 8 to refresh the affected assignment.
+Safety evidence expires after five minutes. Both assignments also remain `BLOCKED` because their TikTok accounts have no stored credentials or confirmed Android sessions. Refresh stale network evidence with section 8, but do not expect `READY` until account credentials are imported. Instagram has no live inventory account or assignment.
 
 ## 3. Architecture
 
@@ -325,38 +325,51 @@ Common blockers:
 | Always-on/lockdown not verified | Stop; repair VPN policy without launching social apps |
 | VPN transport missing | Stop; let the guard restore VPN and inspect again |
 | Android egress probe failed/mismatched | Stop; do not launch; repair proxy/VPN routing |
+| Account has no stored credentials or confirmed session | Import the correct account credentials; never bypass this blocker |
+| Assignment is not for the requested platform | Use a matching account assignment; never launch Instagram through a TikTok assignment |
 
-Assignment `READY` currently does not include account-credential or authenticated-session enforcement. Treat the Accounts credential/session state as a separate mandatory human check before attempting login or operation.
+The authoritative launch decision enforces account readiness. It accepts an assigned account only when encrypted credentials are stored or an Android session is confirmed. An imported `connected` label is never sufficient.
 
 ## 11. TikTok and Instagram login/launch
 
 ### Current availability
 
-This workflow is **not operational today**:
+Installation and network isolation are operational; supervised account login is not:
 
-- TikTok is not installed.
-- Instagram is not installed.
+- TikTok 46.6.3 (`com.zhiliaoapp.musically`, code 2024606030) is installed on device 1 and stopped.
+- Instagram 443.0.0.48.82 (`com.instagram.android`, code 384910610) is installed on device 1 and stopped.
+- Every installed split passed `apksigner` verification. TikTok has one app signer and one Play source-stamp signer. Instagram has two valid signer certificates for its SDK ranges and one Play source-stamp signer.
 - No account password or TOTP seed is stored.
 - No Android account session is confirmed.
-- The UI has no Launch TikTok/Launch Instagram button.
+- No Instagram account or assignment exists.
+- Assignment cards expose explicit Launch TikTok/Launch Instagram controls backed only by the server gate; they currently return the credential or platform blocker.
 - No browser-accessible device viewer is configured for human CAPTCHA/2FA.
 - The schema contains login/session state fields, but no operator API currently confirms those transitions.
 
-Do not interpret network `READY` as completion of this workflow.
+The server currently rejects TikTok before inspection because account 16 has no credentials, and rejects Instagram because device 1's active assignment is for TikTok. Both apps remain stopped after these rejection tests.
+
+Installed APK evidence is retained on the worker at:
+
+```text
+/var/lib/omni-hub/apks/com.zhiliaoapp.musically/2024606030/
+/var/lib/omni-hub/apks/com.instagram.android/384910610/
+```
+
+Each directory contains the exact installed APK splits, `SHA256SUMS`, `installed-package.txt`, `provenance.json`, and `apksigner-verify.txt`.
 
 ### Required supervised sequence after implementation
 
 For each platform separately:
 
-1. Install an approved, provenance-recorded app build and all required splits.
-2. Confirm package ID:
+1. Confirm the approved, provenance-recorded app build and all required splits are still installed.
+2. Confirm package ID and version:
    - TikTok: approved `com.zhiliaoapp.musically` or approved regional package
    - Instagram: `com.instagram.android`
 3. Import the account credentials through the encrypted account import.
 4. Create or verify the account → device → proxy assignment.
 5. Check the assigned proxy.
 6. Inspect Android safety.
-7. Confirm network launch state is `READY`.
+7. Confirm launch state is `READY`; credential readiness is now part of this state.
 8. Launch only through the assignment-bound server launch endpoint/UI—not generic ADB.
 9. Have a human complete CAPTCHA/interactive 2FA.
 10. Verify the authenticated session on Android and record the session-confirmed state.
@@ -370,7 +383,7 @@ The server launch endpoint is:
 POST /api/inventory/devices/{deviceId}/apps/{packageName}/launch
 ```
 
-It performs a fresh safety inspection and rejects unapproved packages, platform mismatches, missing assignments, offline devices, and blocked network safety. Do not call it until the app installation and supervised-login prerequisites above are complete.
+It rejects unapproved packages, platform mismatches, missing assignments, offline devices, and accounts with neither stored credentials nor a confirmed session. Only after those checks pass does it perform a fresh safety inspection and consider launching the app.
 
 ## 12. Restart and recovery
 
@@ -633,7 +646,7 @@ Run the final two-device acceptance report on the worker with:
 bash /tmp/verify-two-device-fleet.sh
 ```
 
-Expected: both containers running, both bridges and guards active, lockdown `1`, exits `168.235.150.25` and `199.187.190.17`, assignments 16 and 17 `READY`, unique resources, and `DOCKER_USER_RULE_COUNT=0`.
+Expected: both containers running, both bridges and guards active, lockdown `1`, exits `168.235.150.25` and `199.187.190.17`, assignments 16 and 17 `BLOCKED` for missing credentials, unique resources, social APKs present only on device 1 and stopped, and `DOCKER_USER_RULE_COUNT=0`.
 
 Do not scale beyond two devices until the app/login deliverables in section 21 are complete and the next device receives the same independent recovery and egress proof.
 
@@ -756,7 +769,9 @@ Windows `connect-gcp-worker.ps1` must remain tunnel-only. Do not restore the old
 | Gateway code | `/opt/omni-device-hub/gateway` |
 | Gateway auth hash | `/var/lib/omni-hub-gateway/auth.json` |
 | Cloudflare config/credential | `/etc/cloudflared-realomni` |
-| ReDroid data | `/srv/redroid/device-1` |
+| ReDroid data | `/srv/redroid/device-1` and `/srv/redroid/device-2` |
+| TikTok APK evidence | `/var/lib/omni-hub/apks/com.zhiliaoapp.musically/2024606030` |
+| Instagram APK evidence | `/var/lib/omni-hub/apks/com.instagram.android/384910610` |
 
 Relevant deployment commands:
 
@@ -776,21 +791,20 @@ Relevant acceptance/diagnostic scripts:
 - `scripts/worker/omni-pilot-state.sh`
 - `scripts/worker/omni-pilot-restart-test.sh`
 - `scripts/worker/verify-two-device-fleet.sh`
+- `scripts/worker/verify-social-apps.sh`
+- `scripts/worker/archive-installed-package.sh`
+- `scripts/verify-apk-archive.ps1`
 - `scripts/disconnect-pc.ps1`
 
 ## 21. Known unfinished deliverables
 
 The following work remains before RealOmni meets the broader TikTok + Instagram multi-device deliverable:
 
-1. Install and provenance-verify TikTok on ReDroid.
-2. Install and provenance-verify Instagram.
-3. Obtain and import the real Instagram account inventory.
-4. Import encrypted account credentials/TOTP material.
-5. Build a usable supervised human-login/device-viewing workflow.
-6. Expose explicit UI launch buttons backed by the gated launch API.
-7. Add account credential/session checks to the authoritative launch decision.
-8. Implement API/UI transitions for verification-required and Android-session-confirmed states.
-9. Prove TikTok login/session persistence through app, ReDroid, and VM restarts.
-10. Prove Instagram independently through the same sequence.
-11. Replace the shared public login with per-user access and revocation/audit identity.
-12. Perform and record a full VM-restart acceptance test for the newly added public domain services.
+1. Obtain and import the real Instagram account inventory.
+2. Import encrypted TikTok and Instagram account credentials/TOTP material.
+3. Build a usable supervised human-login/device-viewing workflow.
+4. Implement API/UI transitions for verification-required and Android-session-confirmed states.
+5. Prove TikTok login/session persistence through app, ReDroid, and VM restarts.
+6. Prove Instagram independently through the same sequence.
+7. Replace the shared public login with per-user access and revocation/audit identity.
+8. Perform and record a full VM-restart acceptance test for the public domain services.

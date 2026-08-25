@@ -40,6 +40,9 @@ function harness(options = {}) {
   const router = createInventoryRouter({
     db,
     liveDevices: async () => ({ adbDevices: [], sources: { adb: false } }),
+    inspectDeviceSafety: options.inspectDeviceSafety,
+    inspectDevicePackage: options.inspectDevicePackage,
+    launchDeviceApp: options.launchDeviceApp,
     // Deterministic proxy checker. The real one opens sockets; tests never should.
     checker: options.checker || (async proxy => ({ ok: true, exitIp: '203.0.113.7', latencyMs: 12, seen: proxy })),
     clock: options.clock
@@ -404,8 +407,8 @@ describe('account import', () => {
 
 // ---------------------------------------------------------------- assignments
 
-async function seeded() {
-  const context = harness();
+async function seeded(options = {}) {
+  const context = harness(options);
   await context.call('POST', '/api/inventory/devices/sync', { adbDevices: LIVE_ADB });
   await context.call('POST', '/api/inventory/proxies/import', { text: PROXY_PASTE, commit: true });
   await context.call('POST', '/api/inventory/accounts/import', { text: 'instagram,warm_one\ninstagram,warm_two', commit: true });
@@ -515,7 +518,47 @@ describe('launch safety gate', () => {
     assert.equal(assignment.launchState, 'BLOCKED');
     assert.match(assignment.blockers.join(' '), /health check/);
     assert.match(assignment.blockers.join(' '), /Super Proxy lockdown/);
+    assert.match(assignment.blockers.join(' '), /no stored credentials/);
     assert.equal(inventory.counts.assignments.ready, 0);
+  });
+
+  test('blocks a social app before inspection when account credentials and session proof are missing', async () => {
+    let inspections = 0;
+    let launches = 0;
+    const { call, devices, proxies, accounts } = await seeded({
+      inspectDeviceSafety: async () => { inspections++; return {}; },
+      launchDeviceApp: async () => { launches++; return {}; }
+    });
+    await call('POST', '/api/inventory/assignments', {
+      accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id
+    });
+    const response = await call('POST', `/api/inventory/devices/${devices[0].id}/apps/com.instagram.android/launch`);
+    assert.equal(response.status, 409);
+    assert.match(response.body.blockers.join(' '), /no stored credentials/);
+    assert.equal(inspections, 0);
+    assert.equal(launches, 0);
+  });
+
+  test('blocks before safety inspection when the approved package is not installed', async () => {
+    let packageChecks = 0;
+    let inspections = 0;
+    let launches = 0;
+    const context = await seeded({
+      inspectDevicePackage: async () => { packageChecks++; return false; },
+      inspectDeviceSafety: async () => { inspections++; return {}; },
+      launchDeviceApp: async () => { launches++; return {}; }
+    });
+    const { call, db, devices, proxies, accounts } = context;
+    db.prepare('UPDATE platform_accounts SET has_credentials = 1 WHERE id = ?').run(accounts[0].id);
+    await call('POST', '/api/inventory/assignments', {
+      accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id
+    });
+    const response = await call('POST', `/api/inventory/devices/${devices[0].id}/apps/com.instagram.android/launch`);
+    assert.equal(response.status, 409);
+    assert.match(response.body.blockers.join(' '), /not installed/);
+    assert.equal(packageChecks, 1);
+    assert.equal(inspections, 0);
+    assert.equal(launches, 0);
   });
 
   test('stays BLOCKED on Super Proxy even after a passing proxy check', async () => {

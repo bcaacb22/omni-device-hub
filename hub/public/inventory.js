@@ -54,6 +54,10 @@
     login_verification_required: 'Login verification required',
     android_session_confirmed: 'Authenticated Android session confirmed'
   };
+  const SOCIAL_LAUNCH = {
+    tiktok: { packageName: 'com.zhiliaoapp.musically', label: 'Launch TikTok' },
+    instagram: { packageName: 'com.instagram.android', label: 'Launch Instagram' }
+  };
 
   let state = null;
   let tab = ['devices', 'accounts', 'proxies', 'assignments'].includes(location.hash.slice(1))
@@ -406,19 +410,53 @@
       .filter(assignment => !allowed || allowed.has(assignment.id))
       .filter(assignment => matches(assignment, [assignment.accountLabel, assignment.deviceLabel, assignment.proxyLabel]));
 
-    pick('#panelAssignments .panelBody').innerHTML = rows.length ? rows.map(assignment => `<div class="record">
-      <div class="recordMain">
-        <strong>${escape(assignment.accountLabel)}</strong>
-        <span>device ${escape(assignment.deviceLabel || 'none')} · proxy ${escape(assignment.proxyLabel || 'none')}</span>
-        ${(assignment.blockers || []).length
-          ? `<ul class="blockers">${assignment.blockers.map(reason => `<li>${escape(reason)}</li>`).join('')}</ul>`
-          : (assignment.launchState === 'READY' ? '<span>All authoritative launch checks passed.</span>' : '<span>Launch is blocked; no blocker detail was returned.</span>')}
-      </div>
-      <div class="recordSide">
-        <span class="tag ${assignment.launchState === 'READY' ? 'good' : 'bad'}">${escape(assignment.launchState)}</span>
-        <button data-release="${assignment.id}" class="danger">Release</button>
-      </div>
-    </div>`).join('') : emptyMessage('assignments');
+    pick('#panelAssignments .panelBody').innerHTML = rows.length ? rows.map(assignment => {
+      const launch = SOCIAL_LAUNCH[assignment.accountPlatform];
+      return `<div class="record">
+        <div class="recordMain">
+          <strong>${escape(assignment.accountLabel)}</strong>
+          <span>device ${escape(assignment.deviceLabel || 'none')} · proxy ${escape(assignment.proxyLabel || 'none')}</span>
+          ${(assignment.blockers || []).length
+            ? `<ul class="blockers">${assignment.blockers.map(reason => `<li>${escape(reason)}</li>`).join('')}</ul>`
+            : (assignment.launchState === 'READY' ? '<span>All authoritative launch checks passed.</span>' : '<span>Launch is blocked; no blocker detail was returned.</span>')}
+        </div>
+        <div class="recordSide">
+          <span class="tag ${assignment.launchState === 'READY' ? 'good' : 'bad'}">${escape(assignment.launchState)}</span>
+          ${launch && assignment.deviceId ? `<button
+            data-launch-device="${assignment.deviceId}"
+            data-launch-package="${escape(launch.packageName)}"
+            data-launch-label="${escape(launch.label)}"
+            class="${assignment.launchState === 'READY' ? 'primary' : 'ghost'}"
+            title="The server re-checks credentials, assignment, VPN lockdown, proxy health, and Android egress before launch."
+          >${escape(launch.label)}</button>` : ''}
+          <button data-release="${assignment.id}" class="danger">Release</button>
+        </div>
+      </div>`;
+    }).join('') : emptyMessage('assignments');
+
+    pick('#panelAssignments').querySelectorAll('[data-launch-package]').forEach(button => {
+      button.onclick = async () => {
+        const label = button.dataset.launchLabel || 'Launch app';
+        if (!confirm(`${label} through the assignment-bound server gate? A fresh safety inspection runs before any launch.`)) return;
+        button.disabled = true;
+        const original = button.textContent;
+        button.textContent = 'Checking gate…';
+        try {
+          const result = await request(
+            `/api/inventory/devices/${button.dataset.launchDevice}/apps/${button.dataset.launchPackage}/launch`,
+            {}
+          );
+          say(`${label} authorized and started through assignment ${result.assignmentId}.`);
+          await load();
+        } catch (error) {
+          const blockers = error.payload?.blockers || [];
+          say(blockers.length ? `Launch blocked: ${blockers.join(' ')}` : error.message);
+          button.disabled = false;
+          button.textContent = original;
+          await load();
+        }
+      };
+    });
 
     pick('#panelAssignments').querySelectorAll('[data-release]').forEach(button => {
       button.onclick = async () => {

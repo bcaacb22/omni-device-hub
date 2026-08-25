@@ -108,6 +108,15 @@ describe('inventory UI wiring', () => {
     assert.ok(html.includes('id="assignOverride"'));
   });
 
+  test('social launch controls use only the assignment-bound server gate', () => {
+    assert.ok(inventoryJs.includes("label: 'Launch TikTok'"));
+    assert.ok(inventoryJs.includes("label: 'Launch Instagram'"));
+    assert.ok(inventoryJs.includes('/apps/${button.dataset.launchPackage}/launch'));
+    assert.ok(inventoryJs.includes('Launch blocked:'));
+    assert.equal(/\b(?:monkey|am start)\b/.test(inventoryJs), false,
+      'the browser must never launch a social app through generic ADB');
+  });
+
   test('styles cover the new markup and stay responsive', () => {
     for (const selector of ['.counts', '.chip', '.tabs', '.tab', '.record', '.recordMain',
       '.recordSide', '.tag', '.blockers', '.assignForm', '.previewRow', 'dialog.importer']) {
