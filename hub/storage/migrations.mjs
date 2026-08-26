@@ -161,6 +161,178 @@ export const migrations = [
       ALTER TABLE platform_accounts ADD COLUMN login_verification_required INTEGER NOT NULL DEFAULT 0
         CHECK (login_verification_required IN (0, 1));
     `
+  },
+  {
+    name: '004_agnes_conversations',
+    sql: `
+      CREATE TABLE agnes_conversations (
+        id              TEXT PRIMARY KEY,
+        selected_serial TEXT,
+        title           TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      );
+
+      CREATE TABLE agnes_messages (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id TEXT NOT NULL REFERENCES agnes_conversations(id) ON DELETE CASCADE,
+        role            TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content         TEXT NOT NULL,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_agnes_messages_conversation
+        ON agnes_messages(conversation_id, id);
+
+      CREATE TABLE agnes_actions (
+        id              TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES agnes_conversations(id) ON DELETE CASCADE,
+        tool_name       TEXT NOT NULL,
+        args_json       TEXT NOT NULL,
+        label           TEXT NOT NULL,
+        effect          TEXT NOT NULL,
+        status          TEXT NOT NULL DEFAULT 'pending'
+                          CHECK (status IN ('pending', 'completed', 'failed', 'cancelled')),
+        result_json     TEXT,
+        expires_at      TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_agnes_actions_conversation
+        ON agnes_actions(conversation_id, created_at DESC);
+    `
+  },
+  {
+    name: '005_platform_workflow_core',
+    sql: `
+      CREATE TABLE platform_conversations (
+        id                    TEXT PRIMARY KEY,
+        platform              TEXT NOT NULL CHECK (platform IN (${list(PLATFORMS)})),
+        account_id            INTEGER NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
+        external_id           TEXT NOT NULL,
+        peer_external_id      TEXT,
+        peer_username         TEXT,
+        peer_display_name     TEXT,
+        peer_avatar_url       TEXT,
+        status                TEXT NOT NULL DEFAULT 'read'
+                                CHECK (status IN ('unread', 'read', 'needs_reply', 'replied', 'closed')),
+        archived              INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+        unread_count          INTEGER NOT NULL DEFAULT 0 CHECK (unread_count >= 0),
+        priority              TEXT NOT NULL DEFAULT 'normal'
+                                CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+        stage_key             TEXT,
+        assigned_operator     TEXT,
+        sync_cursor           TEXT,
+        last_message_text     TEXT,
+        last_message_at       TEXT,
+        last_message_direction TEXT CHECK (last_message_direction IN ('inbound', 'outbound')),
+        metadata              TEXT NOT NULL DEFAULT '{}',
+        created_at            TEXT NOT NULL,
+        updated_at            TEXT NOT NULL,
+        UNIQUE (account_id, external_id)
+      );
+      CREATE INDEX idx_platform_conversations_account_activity
+        ON platform_conversations(account_id, last_message_at DESC);
+      CREATE INDEX idx_platform_conversations_work_queue
+        ON platform_conversations(archived, priority, status, last_message_at DESC);
+
+      CREATE TABLE platform_messages (
+        id               TEXT PRIMARY KEY,
+        conversation_id  TEXT NOT NULL REFERENCES platform_conversations(id) ON DELETE CASCADE,
+        account_id       INTEGER NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
+        external_id      TEXT,
+        client_action_id TEXT,
+        direction        TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound')),
+        body             TEXT,
+        media_json       TEXT NOT NULL DEFAULT '[]',
+        status           TEXT NOT NULL DEFAULT 'observed'
+                           CHECK (status IN ('observed', 'draft', 'queued', 'sending', 'sent', 'delivered', 'failed')),
+        sent_at          TEXT,
+        observed_at      TEXT NOT NULL,
+        metadata         TEXT NOT NULL DEFAULT '{}',
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_platform_messages_external_identity
+        ON platform_messages(account_id, external_id) WHERE external_id IS NOT NULL;
+      CREATE UNIQUE INDEX idx_platform_messages_client_action
+        ON platform_messages(client_action_id) WHERE client_action_id IS NOT NULL;
+      CREATE INDEX idx_platform_messages_thread
+        ON platform_messages(conversation_id, sent_at, created_at);
+
+      CREATE TABLE conversation_notes (
+        id              TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES platform_conversations(id) ON DELETE CASCADE,
+        actor           TEXT NOT NULL,
+        body            TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_conversation_notes_thread
+        ON conversation_notes(conversation_id, created_at DESC);
+
+      CREATE TABLE conversation_labels (
+        conversation_id TEXT NOT NULL REFERENCES platform_conversations(id) ON DELETE CASCADE,
+        label           TEXT NOT NULL,
+        actor           TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        PRIMARY KEY (conversation_id, label)
+      );
+
+      CREATE TABLE workflow_stages (
+        id         TEXT PRIMARY KEY,
+        platform   TEXT CHECK (platform IS NULL OR platform IN (${list(PLATFORMS)})),
+        key        TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        color      TEXT,
+        position   INTEGER NOT NULL DEFAULT 0,
+        active     INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_workflow_stages_identity
+        ON workflow_stages(COALESCE(platform, ''), key);
+
+      CREATE TABLE platform_action_receipts (
+        id                 TEXT PRIMARY KEY,
+        action_name        TEXT NOT NULL,
+        idempotency_key    TEXT NOT NULL UNIQUE,
+        platform           TEXT NOT NULL CHECK (platform IN (${list(PLATFORMS)})),
+        actor              TEXT NOT NULL,
+        account_id         INTEGER REFERENCES platform_accounts(id) ON DELETE SET NULL,
+        device_id          INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+        proxy_id           INTEGER REFERENCES proxies(id) ON DELETE SET NULL,
+        conversation_id    TEXT REFERENCES platform_conversations(id) ON DELETE SET NULL,
+        approval_state     TEXT NOT NULL DEFAULT 'not_required'
+                               CHECK (approval_state IN ('not_required', 'pending', 'approved', 'rejected', 'expired')),
+        execution_state    TEXT NOT NULL DEFAULT 'queued'
+                               CHECK (execution_state IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
+        request_json       TEXT NOT NULL DEFAULT '{}',
+        result_json        TEXT,
+        evidence_json      TEXT,
+        failure_code       TEXT,
+        failure_detail     TEXT,
+        approved_by        TEXT,
+        approved_at        TEXT,
+        started_at         TEXT,
+        completed_at       TEXT,
+        created_at         TEXT NOT NULL,
+        updated_at         TEXT NOT NULL
+      );
+      CREATE INDEX idx_platform_action_receipts_work_queue
+        ON platform_action_receipts(execution_state, created_at);
+      CREATE INDEX idx_platform_action_receipts_context
+        ON platform_action_receipts(account_id, conversation_id, created_at DESC);
+    `
+  },
+  {
+    name: '006_conversation_note_source_identity',
+    sql: `
+      ALTER TABLE conversation_notes ADD COLUMN source TEXT NOT NULL DEFAULT 'omni';
+      ALTER TABLE conversation_notes ADD COLUMN external_id TEXT;
+      CREATE UNIQUE INDEX idx_conversation_notes_source_identity
+        ON conversation_notes(conversation_id, source, external_id)
+        WHERE external_id IS NOT NULL;
+    `
   }
 ];
 

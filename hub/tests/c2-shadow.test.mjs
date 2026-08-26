@@ -1,0 +1,164 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { openDatabase } from '../storage/db.mjs';
+import { createC2ShadowService } from '../platform/c2-shadow.mjs';
+
+const stamp = '2026-08-26T13:00:00.000Z';
+const response = body => ({
+  ok: true,
+  status: 200,
+  headers: { get: name => name.toLowerCase() === 'content-type' ? 'application/json; charset=utf-8' : null },
+  json: async () => structuredClone(body)
+});
+
+function harness({ sentMessage = null } = {}) {
+  const db = openDatabase(':memory:');
+  const accountId = Number(db.prepare(`INSERT INTO platform_accounts
+    (platform, username, username_normalized, status, metadata, created_at, updated_at)
+    VALUES ('tiktok', 'rocketlegend123', 'rocketlegend123', 'connected', '{}', ?, ?)`)
+    .run(stamp, stamp).lastInsertRowid);
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, options });
+    if (url.endsWith('/api/accounts')) return response([
+      { id: 'c2-account-1', username: 'rocketlegend123', password: 'must-not-store', totp_secret: 'must-not-store', session_data: 'must-not-store' }
+    ]);
+    if (url.endsWith('/api/conversations')) return response([
+      { id: 'c2-thread-1', account_id: 'c2-account-1', peer_username: 'lead-one', peer_display_name: 'Lead One',
+        last_message_text: 'Hello', last_message_at: stamp, last_message_direction: 'inbound', unread_count: 1,
+        archived: false, labels: ['priority'], pipeline_stage_id: 'engaged', status: 'read' }
+    ]);
+    if (url.endsWith('/api/pipeline-stages')) return response([
+      { id: 'stage-engaged', name: 'Engaged', color: '#22c55e', position: 2 },
+      { id: 'stage-new', name: 'New', color: '#64748b', position: 1 }
+    ]);
+    if (url.includes('/api/messages?')) return response([
+      { id: 'c2-message-1', account_id: 'c2-account-1', conversation_id: 'c2-thread-1', direction: 'inbound',
+        body: 'Hello', media_url: null, sent_at: stamp, status: 'delivered', tiktok_msg_id: 'platform-message-1' },
+      ...(sentMessage ? [sentMessage] : [])
+    ]);
+    if (url.endsWith('/api/messages/send')) return response(sentMessage);
+    if (url.includes('/api/conversations/') && url.endsWith('/notes') && options.method === 'POST') {
+      return response({ id: 'c2-note-1', body: JSON.parse(options.body).body, created_at: stamp });
+    }
+    if (url.includes('/api/conversations/') && options.method === 'PUT') return response(JSON.parse(options.body));
+    throw new Error(`unexpected ${url}`);
+  };
+  const service = createC2ShadowService({ db, baseUrl: 'https://c2.example', fetchImpl, clock: () => new Date(stamp) });
+  return { db, accountId, calls, service };
+}
+
+describe('C2 TikTok read-only shadow adapter', () => {
+  test('imports conversations by account identity without storing C2 secrets', async () => {
+    const h = harness();
+    try {
+      const result = await h.service.syncConversations({ actor: 'tim' });
+      assert.deepEqual(result, { observed: 1, created: 1, updated: 0, ignored: 0, missingAccounts: [] });
+      assert.equal(h.calls.every(call => call.options.method === 'GET'), true);
+      const conversation = h.service.listConversations()[0];
+      assert.equal(conversation.accountId, h.accountId);
+      assert.equal(conversation.peerUsername, 'lead-one');
+      const storedText = [
+        ...h.db.prepare(`SELECT peer_username, peer_display_name, last_message_text, metadata
+          FROM platform_conversations`).all().flatMap(Object.values),
+        ...h.db.prepare(`SELECT detail FROM device_events WHERE event_type LIKE 'c2.shadow.%'`).all().flatMap(Object.values)
+      ].join('\n');
+      assert.doesNotMatch(storedText, /must-not-store/);
+      const second = await h.service.syncConversations({ actor: 'tim' });
+      assert.equal(second.created, 0);
+      assert.equal(second.updated, 1);
+      assert.equal(h.service.listConversations().length, 1);
+    } finally { h.db.close(); }
+  });
+
+  test('synchronizes one thread idempotently and keeps platform identity', async () => {
+    const h = harness();
+    try {
+      await h.service.syncConversations();
+      const conversation = h.service.listConversations()[0];
+      const first = await h.service.syncMessages(conversation.id, { actor: 'tim' });
+      assert.equal(first.created, 1);
+      const message = h.service.listMessages(conversation.id)[0];
+      assert.equal(message.externalId, 'c2-message-1');
+      assert.equal(message.body, 'Hello');
+      const second = await h.service.syncMessages(conversation.id, { actor: 'tim' });
+      assert.equal(second.created, 0);
+      assert.equal(second.updated, 1);
+      assert.equal(h.service.listMessages(conversation.id).length, 1);
+    } finally { h.db.close(); }
+  });
+
+  test('ignores unknown C2 accounts instead of inventing Omni profiles', async () => {
+    const db = openDatabase(':memory:');
+    const service = createC2ShadowService({
+      db, baseUrl: 'https://c2.example', clock: () => new Date(stamp),
+      fetchImpl: async url => response(url.endsWith('/api/accounts')
+        ? [{ id: 'unknown', username: 'not-in-omni', password: 'hidden' }]
+        : [{ id: 'thread', account_id: 'unknown', peer_username: 'lead' }])
+    });
+    try {
+      const result = await service.syncConversations();
+      assert.equal(result.ignored, 1);
+      assert.deepEqual(result.missingAccounts, ['not-in-omni']);
+      assert.equal(service.listConversations().length, 0);
+    } finally { db.close(); }
+  });
+
+  test('queues a reply without sending and requires explicit approval', async () => {
+    const sentMessage = { id: 'c2-sent-1', account_id: 'c2-account-1', conversation_id: 'c2-thread-1',
+      direction: 'outbound', body: 'Approved reply', media_url: null, sent_at: stamp,
+      status: 'sent', tiktok_msg_id: 'platform-sent-1' };
+    const h = harness({ sentMessage });
+    try {
+      await h.service.syncConversations();
+      const conversation = h.service.listConversations()[0];
+      const queued = h.service.queueReply(conversation.id, 'Approved reply', { actor: 'tim' });
+      assert.equal(queued.approvalState, 'pending');
+      assert.equal(queued.executionState, 'queued');
+      assert.equal(h.calls.some(call => call.options.method === 'POST'), false);
+      await assert.rejects(() => h.service.approveAndExecuteReply(queued.id, { actor: 'tim' }), /Explicit/);
+      const completed = await h.service.approveAndExecuteReply(queued.id, { actor: 'tim', approved: true });
+      assert.equal(completed.executionState, 'succeeded');
+      assert.equal(completed.result.verified, true);
+      const sendCall = h.calls.find(call => call.url.endsWith('/api/messages/send'));
+      assert.ok(sendCall);
+      assert.deepEqual(JSON.parse(sendCall.options.body), {
+        accountId: 'c2-account-1', peerUsername: 'lead-one', body: 'Approved reply'
+      });
+      await assert.rejects(() => h.service.approveAndExecuteReply(queued.id, { actor: 'tim', approved: true }), /not pending/);
+    } finally { h.db.close(); }
+  });
+
+  test('keeps workflow native to Omni and uses C2 only for external read/archive state', async () => {
+    const h = harness();
+    try {
+      await h.service.syncConversations();
+      const conversation = h.service.listConversations()[0];
+      const stages = await h.service.syncStages({ actor: 'tim' });
+      assert.equal(stages.created, 2);
+      assert.deepEqual(h.service.listStages().map(stage => stage.name), ['New', 'Engaged']);
+
+      let workflow = h.service.updateInternalWorkflow(conversation.id,
+        { priority: 'high', assignedOperator: 'alex' }, { actor: 'tim' });
+      assert.equal(workflow.priority, 'high');
+      assert.equal(workflow.assignedOperator, 'alex');
+
+      workflow = h.service.setStage(conversation.id, 'stage-engaged', { actor: 'tim' });
+      assert.equal(workflow.stageExternalId, 'stage-engaged');
+      workflow = h.service.setLabels(conversation.id, ['priority', 'lead'], { actor: 'tim' });
+      assert.deepEqual(workflow.labels, ['lead', 'priority']);
+      workflow = h.service.addNote(conversation.id, 'Call back tomorrow.', { actor: 'tim' });
+      assert.equal(workflow.notes[0].body, 'Call back tomorrow.');
+      assert.equal(workflow.notes[0].source, 'omni');
+      workflow = await h.service.setConversationState(conversation.id,
+        { markRead: true, archived: true }, { actor: 'tim' });
+      assert.equal(workflow.unreadCount, 0);
+      assert.equal(workflow.archived, true);
+
+      const writes = h.calls.filter(call => call.options.method !== 'GET');
+      assert.deepEqual(writes.map(call => call.options.method), ['PUT']);
+      assert.match(writes[0].url, /\/api\/conversations\/c2-thread-1$/);
+    } finally { h.db.close(); }
+  });
+});

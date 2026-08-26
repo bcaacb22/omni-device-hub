@@ -14,6 +14,7 @@
       <nav class="navList">
         <button class="navItem active" data-view="overview" aria-current="page"><span class="navIcon">⌂</span><span>Overview</span></button>
         <p class="navLabel">Operations</p>
+        <button class="navItem" data-view="inbox"><span class="navIcon">▥</span><span>Unified Inbox</span></button>
         <button class="navItem" data-view="devices"><span class="navIcon">▣</span><span>ReDroid Fleet</span></button>
         <button class="navItem" data-view="assignments"><span class="navIcon">⇄</span><span>Assignments</span></button>
         <button class="navItem" data-view="login"><span class="navIcon">▤</span><span>Supervised Login</span></button>
@@ -61,6 +62,44 @@
             <div class="sectionHead"><div><p class="eyebrow">RECENT ACTIVITY</p><h2>Operations log</h2></div><button class="textButton" data-view-jump="activity">Open activity →</button></div>
             <div id="recentActivity" class="activityList loadingState">Loading audit events…</div>
           </article>
+        </section>
+
+        <section class="appView inboxView" data-view-panel="inbox" aria-labelledby="inboxHeading" hidden>
+          <div class="pageHead inboxPageHead">
+            <div><div class="inboxTitleLine"><p class="eyebrow">CONVERSATION OPERATIONS</p><span class="inboxScope">TikTok · C2 shadow</span></div><h1 id="inboxHeading">Unified Inbox</h1><p class="sub">Work synchronized conversations with account identity and execution context visible before any action.</p></div>
+            <div class="pageActions"><span id="inboxStaleState" class="inboxFreshness">Not synchronized</span><button id="syncTikTokInbox" class="primary" type="button">Sync TikTok</button></div>
+          </div>
+          <div class="inboxBindingRail" aria-label="Selected conversation identity binding"><span><b>ACCOUNT</b><strong id="bindingAccount">No account selected</strong></span><i aria-hidden="true">→</i><span><b>CONVERSATION</b><strong id="bindingConversation">Choose a thread</strong></span><i aria-hidden="true">→</i><span><b>ACCOUNT PROFILE</b><strong id="bindingProfile">Pending selection</strong></span><i aria-hidden="true">→</i><span><b>EXECUTION CONTEXT</b><strong id="bindingExecution">Approval gated</strong></span></div>
+          <div class="inboxWorkspace" id="inboxWorkspace">
+            <aside class="inboxQueue surface" aria-labelledby="conversationQueueHeading">
+              <header class="inboxQueueHead"><div><p class="eyebrow">QUEUE</p><h2 id="conversationQueueHeading">Conversations</h2></div><span id="conversationCount" class="queueCount">—</span></header>
+              <div class="inboxSearchWrap"><label for="conversationSearch">Search conversations</label><div class="inboxSearchControl"><input id="conversationSearch" type="search" autocomplete="off" placeholder="Account, peer, or message"><kbd>⌘ K</kbd></div></div>
+              <div class="inboxFilters" id="inboxFilters" role="group" aria-label="Conversation filters"><button class="active" type="button" data-inbox-filter="all">All</button><button type="button" data-inbox-filter="unread">Unread</button><button type="button" data-inbox-filter="needs_reply">Needs reply</button><button type="button" data-inbox-filter="priority">Priority</button><button type="button" data-inbox-filter="archived">Archived</button></div>
+              <div id="conversationQueue" class="conversationQueue loadingState" aria-live="polite">Loading synchronized conversations…</div>
+            </aside>
+
+            <section class="inboxThread surface" aria-labelledby="threadPeerName">
+              <header class="threadHead"><div class="threadIdentity"><span id="threadAvatar" class="threadAvatar" aria-hidden="true">—</span><div><p class="eyebrow" id="threadAccountLabel">NO CONVERSATION SELECTED</p><h2 id="threadPeerName">Choose a conversation</h2><span id="threadPeerHandle">Message history will appear here.</span></div></div><div class="threadHeadActions"><button id="backToInboxQueue" class="ghost inboxMobileBack" type="button">← Queue</button><button id="threadPriority" class="threadIconButton" type="button" disabled aria-pressed="false" title="Toggle priority (P)">◇ <span>Priority</span></button><button id="markConversationRead" class="ghost" type="button" disabled>Mark read</button><button id="archiveConversation" class="ghost" type="button" disabled aria-pressed="false">Archive</button><button id="refreshThread" class="ghost" type="button" disabled>Refresh</button></div></header>
+              <div id="threadSyncState" class="threadStatusBar" role="status"><span class="eventDot"></span><span>Select a conversation to synchronize its messages.</span></div>
+              <div id="messageThread" class="messageThread"><div class="inboxEmpty"><strong>No conversation open</strong><span>Select a thread from the queue. Omni will synchronize it before showing message history.</span></div></div>
+              <form id="inboxComposer" class="inboxComposer" autocomplete="off">
+                <div id="composerMenu" class="composerMenu" hidden aria-label="Quick messages and commands"></div>
+                <label for="messageDraft">Draft reply</label>
+                <textarea id="messageDraft" rows="3" placeholder="Write a draft or type / for commands…" disabled></textarea>
+                <div class="composerFooter"><div class="composerTools"><button id="openQuickMessages" type="button" disabled>Quick messages</button><button id="openSlashCommands" type="button" disabled>/ Commands</button><span><kbd>/</kbd> commands · <kbd>J</kbd>/<kbd>K</kbd> threads · <kbd>P</kbd> priority</span></div><button id="sendTikTokMessage" class="primary" type="submit" disabled>Select a conversation</button></div>
+                <p class="composerSafety">Drafting cannot send. Review queues the draft; only a separate <strong>Approve &amp; execute</strong> action can contact TikTok.</p>
+              </form>
+              <aside id="replyApprovalCard" class="replyApprovalCard" hidden aria-live="polite"></aside>
+            </section>
+
+            <aside class="inboxContext surface" aria-label="Conversation context">
+              <section class="workflowSection"><div class="contextSectionHead"><p class="eyebrow">WORKFLOW</p><span id="workflowState" class="tag">Unassigned</span></div><p id="workflowFeedback" class="workflowFeedback" role="status">Choose a conversation.</p><dl class="contextList"><div><dt>Priority</dt><dd><select id="contextPriority" disabled><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></dd></div><div><dt>Lead stage</dt><dd><select id="contextStage" disabled><option value="">Not set</option></select></dd></div><div><dt>Owner</dt><dd><input id="contextOwner" class="workflowInput" type="text" maxlength="100" placeholder="Unassigned" disabled><span id="ownerFeedback" class="workflowControlFeedback" aria-live="polite"></span></dd></div><div><dt>Follow-up</dt><dd><button id="contextFollowup" class="contextAction" type="button" disabled title="Follow-up engine is not available yet">Follow-ups next</button></dd></div></dl>
+                <div class="workflowBlock"><header><strong>Labels</strong><span>Omni-native</span></header><div id="conversationLabels" class="workflowPills"><span class="workflowEmpty">No labels</span></div><div class="workflowInline"><input id="conversationLabelDraft" type="text" maxlength="80" placeholder="Add a label"><button id="addConversationLabel" type="button">Add</button></div><span id="labelsFeedback" class="workflowControlFeedback" aria-live="polite"></span></div>
+                <div class="workflowBlock"><header><strong>Internal notes</strong><span>Private to Omni</span></header><div id="conversationNotes" class="workflowNotes"><div class="workflowEmpty">No internal notes yet.</div></div><textarea id="conversationNoteDraft" rows="2" maxlength="4000" placeholder="Add an internal note…"></textarea><button id="addConversationNote" class="contextAction" type="button">Add note</button><span id="notesFeedback" class="workflowControlFeedback" aria-live="polite"></span></div>
+              </section>
+              <section><div class="contextSectionHead"><p class="eyebrow">EXECUTION CONTEXT</p><span class="contextMode">APPROVAL GATED</span></div><dl class="contextList executionList"><div><dt>TikTok account</dt><dd id="contextAccount">—</dd></div><div><dt>Peer</dt><dd id="contextPeer">—</dd></div><div><dt>Account profile</dt><dd id="contextProfile">Not resolved</dd></div><div><dt>Assigned device</dt><dd id="contextDevice">Pending backend binding</dd></div><div><dt>Assigned proxy</dt><dd id="contextProxy">Pending backend binding</dd></div></dl><div class="executionNotice"><span class="eventDot warn"></span><p><strong>Two-step execution</strong>Synchronized history and drafting are read-only. Only a separately reviewed <b>Approve &amp; execute</b> action can send the queued reply.</p></div></section>
+            </aside>
+          </div>
         </section>
 
         <section class="appView" data-view-panel="devices" aria-labelledby="devicesHeading" hidden>
@@ -158,7 +197,26 @@
         <section class="appView" data-view-panel="integrations" aria-labelledby="integrationsHeading" hidden>
           <div class="pageHead"><div><p class="eyebrow">EXTENSIONS</p><h1 id="integrationsHeading">Assistant & integrations</h1><p class="sub">Optional support tools, intentionally separate from core ReDroid operations.</p></div></div>
           <div class="integrationGrid single">
-            <article class="surface assistant"><div class="sectionHead"><div><p class="eyebrow">AGNES ASSISTANT</p><h2>Plan device work</h2></div><button id="connectAgnes" class="ghost">Connect Agnes</button></div><p class="hint">Agnes suggests reviewable steps. Nothing runs until you explicitly choose Run.</p><label>Selected device<select id="agnesDeviceSelect" aria-label="Agnes selected device"><option value="">Choose a device above</option></select></label><label>Request<textarea id="question" placeholder="Example: The phone is frozen. Help me restart it safely."></textarea></label><div class="row"><button id="askAgnes" class="primary">Ask Agnes</button><span id="agnesState" class="muted">Agnes is not connected</span></div><div id="plan" class="plan empty">Suggested steps will appear here.</div></article>
+            <article class="surface assistant agnesDesk" aria-labelledby="agnesHeading">
+              <header class="agnesDeskHead">
+                <div><p class="eyebrow">OPERATIONAL ASSISTANT</p><h2 id="agnesHeading">Agnes Operator</h2></div>
+                <div class="agnesDeskControls"><span class="agnesConnection"><span id="agnesConnectionDot" class="dot off" aria-hidden="true"></span><span id="agnesState">Disconnected</span></span><button id="connectAgnes" class="ghost">Connect</button></div>
+              </header>
+              <div class="agnesContextBar">
+                <p>Agnes can inspect fleet, safety, and proxies now. Work that changes state is prepared as a separate approval card and never runs automatically.</p>
+                <div class="agnesContextControls"><label>Scope<select id="agnesDeviceSelect" aria-label="Agnes selected device"><option value="">Entire fleet</option></select></label><button id="newAgnesConversation" class="textButton" type="button">New conversation</button></div>
+              </div>
+              <section id="agnesTranscript" class="agnesTranscript" aria-label="Conversation with Agnes" aria-live="polite">
+                <div class="agnesWelcome" id="agnesWelcome"><p class="eyebrow">START HERE</p><h3>What should Agnes handle?</h3><p>Ask naturally. She will show what she checked, what she learned, and anything that still needs your approval.</p><div class="agnesStarters"><button type="button" data-agnes-prompt="What is online?">What is online?</button><button type="button" data-agnes-prompt="Inspect the selected phone">Inspect the selected phone</button><button type="button" data-agnes-prompt="Why is an assignment blocked?">Why is an assignment blocked?</button></div></div>
+              </section>
+              <section id="agnesActions" class="agnesActionDock" aria-label="Agnes actions" hidden></section>
+              <div id="plan" hidden aria-hidden="true"></div>
+              <form id="agnesComposer" class="agnesComposer">
+                <label for="question">Message Agnes</label>
+                <div class="agnesComposerRow"><textarea id="question" rows="3" placeholder="Tell Agnes what outcome you need…" aria-describedby="agnesComposerHint"></textarea><button id="askAgnes" class="primary" type="submit">Send</button></div>
+                <span id="agnesComposerHint">Enter to send · Shift+Enter for a new line</span>
+              </form>
+            </article>
           </div>
         </section>
 
@@ -177,6 +235,6 @@
   <dialog id="keyDialog"><form method="dialog"><p class="eyebrow">OPTIONAL INTEGRATION</p><h2>Connect Agnes</h2><p>Paste your Agnes access key. It stays only in this running hub and is never saved to disk.</p><label>Access key<input id="agnesKey" type="password" autocomplete="off" placeholder="Agnes access key"></label><div class="row end"><button value="cancel">Cancel</button><button id="saveKey" value="default" class="primary">Connect</button></div></form></dialog>
   <dialog id="importDialog" class="importer"><div class="sectionHead"><div><p class="eyebrow">PREVIEW-FIRST IMPORT</p><h2 id="importTitle">Import</h2></div><button id="closeImport" class="ghost" aria-label="Close import">×</button></div><aside class="templatePrompt" aria-labelledby="importTemplateTitle"><span class="fileTypeBadge" aria-hidden="true">.XLSX</span><div class="templatePromptCopy"><strong id="importTemplateTitle">Start with the import template</strong><span id="importTemplateDescription">Use the prepared columns so every row validates cleanly.</span></div><a id="importTemplateDownload" class="buttonLink ghost" href="/templates/RealOmni_Account_Import_Template.xlsx" download>Download template</a></aside><p class="hint" id="importHint">Choose an Excel or CSV file, or paste rows. Nothing is saved until review.</p><p class="secureImportNote" id="secureImportNote"><strong>Secrets stay private.</strong> Passwords and 2FA seeds are write-only, encrypted on import, and never returned in preview.</p><div class="importOptions"><label class="inline">Excel or CSV file<input type="file" id="importFile" accept=".xlsx,.csv,.tsv,.txt"></label><label class="inline" id="protocolField">Default protocol<select id="importProtocol"><option value="http">http</option><option value="https">https</option><option value="socks5">socks5</option><option value="socks4">socks4</option></select></label><label class="inline" id="platformField" hidden>Platform<select id="importPlatform"><option value="">From the file</option><option value="instagram">instagram</option><option value="facebook">facebook</option><option value="tiktok">tiktok</option><option value="snapchat">snapchat</option><option value="telegram">telegram</option><option value="discord">discord</option></select></label></div><textarea id="importText" spellcheck="false" aria-label="Paste import rows as an alternative to choosing a file" placeholder="host:port:user:pass&#10;protocol://user:pass@host:port&#10;host:port"></textarea><p class="importFallbackHint">Prefer the template for full fields. Pasted CSV, TSV, and line-based formats remain supported.</p><div class="row"><button id="previewImport" class="ghost">Preview</button><button id="commitImport" class="primary" disabled>Import</button></div><div id="importResult" class="plan empty">Preview results will appear here.</div></dialog>
   <dialog id="commandsDialog" class="commands"><button id="closeCommands" class="ghost close">Close</button><p class="eyebrow">CONTROL POLICY</p><h2>Server-enforced device controls</h2><p>Generic ADB launch commands are blocked. Social applications can start only through the assignment-bound server gate after fresh VPN, lockdown, proxy-health, and Android-egress evidence passes.</p><div class="policyList"><span>✓ Routine device actions remain available</span><span>✓ Launch-capable generic commands are denied</span><span>✓ Destructive actions require confirmation</span></div></dialog>
-  <script src="/app.js"></script><script src="/inventory.js"></script>
+  <script src="/app.js"></script><script src="/inventory.js"></script><script src="/inbox.js"></script>
 </body>
 </html>

@@ -14,6 +14,8 @@ Environment=PORT=3036
 Environment=OMNI_HUB_DIR=/opt/omni-device-hub/hub
 Environment=OMNI_DB_PATH=/var/lib/omni-hub/omni-inventory.db
 Environment=OMNI_SECRET_KEY_PATH=/var/lib/omni-hub/inventory-secret.key
+Environment=AGNES_API_KEY_PATH=/var/lib/omni-hub/agnes-api-key
+Environment=C2_TIKTOK_BASE_URL=https://tiktok.deadbread.space
 Environment=OMNI_OWNER_DB=/var/lib/omni-owner-room/owner-room.db
 Environment=OMNI_OWNER_BOOTSTRAP_FILE=/var/lib/omni-owner-room/bootstrap.json
 Environment=OMNI_OWNER_SESSION_MINUTES=30
@@ -21,9 +23,9 @@ Environment=OMNI_OWNER_COOKIE_SECURE=1
 # 5556 is the lockdown-safe bridge and 5555 is container adbd. 5557 is the legacy
 # Windows tunnel alias: nothing listens on it here, but keeping it lets device
 # identity migrate in place instead of enrolling a duplicate ReDroid row.
-Environment=OMNI_ADB_ENDPOINTS=127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557,127.0.0.1:5558
+Environment=OMNI_ADB_ENDPOINTS=127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557,127.0.0.1:5558,127.0.0.1:5561
 Environment=OMNI_PILOT_ADB_ALIASES=127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557
-Environment=OMNI_REDROID_DEVICE_MAP=127.0.0.1:5558|omni-device-2|/srv/redroid/device-2
+Environment="OMNI_REDROID_DEVICE_MAP=127.0.0.1:5558|omni-device-2|/srv/redroid/device-2;127.0.0.1:5561|omni-device-15-canary|/srv/redroid/device-15-canary"
 Environment=OMNI_CONTAINER=omni-device-1
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/local/bin/omni-hub-start.sh

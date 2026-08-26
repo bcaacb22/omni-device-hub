@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -9,14 +9,20 @@ import { createInventoryRouter, isInventoryPath } from './inventory/router.mjs';
 import { createAdbControl } from './adb-control.mjs';
 import { OPERATIONAL_PROVIDER } from './redroid-policy.mjs';
 import { createOwnerRoom } from './owner/service.mjs';
+import { createAgnesService } from './agnes/service.mjs';
+import { createC2ShadowService } from './platform/c2-shadow.mjs';
 
 const port = Number(process.env.PORT || 3036);
 const here = fileURLToPath(new URL('.', import.meta.url));
 const publicDir = join(here, 'public');
 const ownerPublicDir = join(here, 'owner', 'public');
 const adbControl = createAdbControl();
+const agnesKeyPath = process.env.AGNES_API_KEY_PATH || '';
 let agnesKey = process.env.AGNES_API_KEY || '';
 delete process.env.AGNES_API_KEY;
+if (!agnesKey && agnesKeyPath && existsSync(agnesKeyPath)) {
+  try { agnesKey = readFileSync(agnesKeyPath, 'utf8').trim(); } catch { agnesKey = ''; }
+}
 
 const ALLOWED_DEVICE_ACTIONS = new Set(['wake', 'sleep', 'home', 'back', 'reboot']);
 const GENERIC_ADB_LAUNCH_PATTERNS = [
@@ -49,22 +55,6 @@ async function call(url, options = {}) {
   let data; try { data = JSON.parse(body); } catch { data = { output: body }; }
   if (!response.ok) throw new Error(data?.error?.message || data?.error || data?.message || `Request failed (${response.status}).`);
   return data;
-}
-
-function parsePlan(content) {
-  const raw = String(content || '');
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  const cleaned = fenced ? fenced[1] : raw.trim();
-  try {
-    const plan = JSON.parse(cleaned);
-    const steps = Array.isArray(plan.steps) ? plan.steps.slice(0, 8).map(step => {
-      let args = Array.isArray(step.args) ? step.args.map(value => String(value).trim()).filter(Boolean) : [];
-      if (args[0]?.toLowerCase() === 'adb') args.shift();
-      if (args[0] === '-s') args = args.slice(2);
-      return { title: String(step.title || 'Suggested step'), effect: String(step.effect || 'Review before running.'), needsApproval: true, args };
-    }) : [];
-    return { answer: String(plan.answer || 'Here is the suggested plan.'), steps };
-  } catch { return { answer: String(content || 'Agnes did not return a usable answer.'), steps: [] }; }
 }
 
 function registeredRedroidSerials() {
@@ -198,38 +188,136 @@ const inventory = createInventoryRouter({
   captureDeviceScreen: serial => adbControl.screenshot(serial),
   controlDeviceInput: (serial, input) => adbControl.input(serial, input)
 });
+const c2Shadow = createC2ShadowService({ db: inventoryDb });
+
+async function runDeviceAction(serial, action, actor = 'operator') {
+  const normalizedSerial = String(serial || '').trim();
+  const normalizedAction = String(action || '').trim();
+  if (!normalizedSerial) throw new Error('Choose a device first.');
+  if (!ALLOWED_DEVICE_ACTIONS.has(normalizedAction)) throw new Error('Unknown device action.');
+  if (normalizedAction === 'reboot') {
+    const device = inventory.repository.findDeviceBySerial(normalizedSerial);
+    if (device) {
+      inventory.repository.inTransaction(() => {
+        inventory.repository.invalidateDeviceSafety(device.id, 'Android reboot requested; fresh evidence is required.');
+        inventory.repository.recordEvent({
+          actor, deviceId: device.id, eventType: 'device.reboot',
+          result: 'requested', detail: 'Android reboot requested through the Device Hub.'
+        });
+      });
+    }
+  }
+  return adbControl.action(normalizedSerial, normalizedAction);
+}
+
+const agnes = createAgnesService({
+  db: inventoryDb,
+  inventory,
+  runDeviceAction,
+  complete: async messages => {
+    if (!agnesKey) throw new Error('Connect Agnes first.');
+    const result = await call('https://apihub.agnes-ai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${agnesKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'agnes-2.0-flash', temperature: 0.15, messages })
+    });
+    return result?.choices?.[0]?.message?.content || '';
+  }
+});
 
 async function handleApi(req, res, path) {
   try {
     if (req.method === 'GET' && path === '/api/ping') return send(res, 200, { ready: true });
     if (req.method === 'GET' && path === '/api/overview') return send(res, 200, await overview());
-    if (req.method === 'GET' && path === '/api/agnes/status') return send(res, 200, { connected: Boolean(agnesKey) });
+    if (req.method === 'GET' && path === '/api/platforms/tiktok/c2-shadow/status') return send(res, 200, c2Shadow.status());
+    if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') return send(res, 200, { conversations: c2Shadow.listConversations() });
+    if (req.method === 'GET' && path === '/api/platforms/tiktok/stages') return send(res, 200, { stages: c2Shadow.listStages() });
+    const platformMessagesMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/messages$/);
+    if (req.method === 'GET' && platformMessagesMatch) {
+      return send(res, 200, { messages: c2Shadow.listMessages(platformMessagesMatch[1]) });
+    }
+    const platformWorkflowMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/workflow$/);
+    if (req.method === 'GET' && platformWorkflowMatch) {
+      return send(res, 200, { workflow: c2Shadow.getWorkflow(platformWorkflowMatch[1]) });
+    }
+    const platformReplyActionMatch = path.match(/^\/api\/platforms\/tiktok\/reply-actions\/([^/]+)$/);
+    if (req.method === 'GET' && platformReplyActionMatch) {
+      return send(res, 200, { action: c2Shadow.getReplyAction(platformReplyActionMatch[1]) });
+    }
+    if (req.method === 'GET' && path === '/api/agnes/status') return send(res, 200, {
+      connected: Boolean(agnesKey), conversational: true,
+      automaticTools: ['fleet_status', 'device_status', 'sync_fleet', 'inspect_safety', 'check_proxy'],
+      approvalTools: ['device_action', 'launch_app', 'create_assignment', 'release_assignment']
+    });
     if (isInventoryPath(path)) {
       const payload = req.method === 'GET' ? {} : await safeJson(req);
       const result = await inventory.handle({ method: req.method, path, body: payload });
       return send(res, result.status, result.body);
     }
     const body = await safeJson(req);
+    if (req.method === 'POST' && path === '/api/platforms/tiktok/c2-shadow/sync') {
+      return send(res, 200, { ok: true, summary: await c2Shadow.syncConversations({ actor: 'operator' }) });
+    }
+    if (req.method === 'POST' && path === '/api/platforms/tiktok/c2-shadow/sync-stages') {
+      return send(res, 200, { ok: true, summary: await c2Shadow.syncStages({ actor: 'operator' }) });
+    }
+    const c2MessageSyncMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/sync$/);
+    if (req.method === 'POST' && c2MessageSyncMatch) {
+      return send(res, 200, { ok: true, summary: await c2Shadow.syncMessages(c2MessageSyncMatch[1], { actor: 'operator' }) });
+    }
+    const c2ReplyQueueMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/replies$/);
+    if (req.method === 'POST' && c2ReplyQueueMatch) {
+      return send(res, 200, { ok: true, action: c2Shadow.queueReply(c2ReplyQueueMatch[1], body.body, { actor: body.actor || 'operator' }) });
+    }
+    if (req.method === 'PUT' && platformWorkflowMatch) {
+      return send(res, 200, { ok: true, workflow: c2Shadow.updateInternalWorkflow(platformWorkflowMatch[1], body, { actor: body.actor || 'operator' }) });
+    }
+    const c2StageMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/stage$/);
+    if (req.method === 'PUT' && c2StageMatch) {
+      return send(res, 200, { ok: true, workflow: await c2Shadow.setStage(c2StageMatch[1], body.stageExternalId, { actor: body.actor || 'operator' }) });
+    }
+    const c2LabelsMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/labels$/);
+    if (req.method === 'PUT' && c2LabelsMatch) {
+      return send(res, 200, { ok: true, workflow: await c2Shadow.setLabels(c2LabelsMatch[1], body.labels, { actor: body.actor || 'operator' }) });
+    }
+    const c2NotesMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/notes$/);
+    if (req.method === 'POST' && c2NotesMatch) {
+      return send(res, 200, { ok: true, workflow: await c2Shadow.addNote(c2NotesMatch[1], body.body, { actor: body.actor || 'operator' }) });
+    }
+    const c2StateMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/state$/);
+    if (req.method === 'PUT' && c2StateMatch) {
+      return send(res, 200, { ok: true, workflow: await c2Shadow.setConversationState(c2StateMatch[1], body, { actor: body.actor || 'operator' }) });
+    }
+    const c2ReplyExecuteMatch = path.match(/^\/api\/platforms\/tiktok\/reply-actions\/([^/]+)\/approve-and-execute$/);
+    if (req.method === 'POST' && c2ReplyExecuteMatch) {
+      return send(res, 200, { ok: true, action: await c2Shadow.approveAndExecuteReply(c2ReplyExecuteMatch[1], {
+        actor: body.actor || 'operator', approved: body.approved === true
+      }) });
+    }
     if (req.method === 'POST' && path === '/api/agnes/connect') {
       const key = String(body.key || '').trim();
       if (!key.startsWith('sk-')) throw new Error('That Agnes key does not look complete.');
       agnesKey = key;
-      return send(res, 200, { connected: true });
+      if (agnesKeyPath) {
+        writeFileSync(agnesKeyPath, `${key}\n`, { encoding: 'utf8', mode: 0o600 });
+        chmodSync(agnesKeyPath, 0o600);
+      }
+      return send(res, 200, { connected: true, persistsAcrossRestarts: Boolean(agnesKeyPath) });
     }
-    if (req.method === 'POST' && path === '/api/agnes/ask') {
+    if (req.method === 'POST' && (path === '/api/agnes/chat' || path === '/api/agnes/ask')) {
       if (!agnesKey) return send(res, 400, { error: 'Connect Agnes first.' });
-      const question = String(body.question || '').trim();
-      const serial = String(body.serial || '').trim();
-      if (!question) return send(res, 400, { error: 'Write what you want to do first.' });
-      const result = await call('https://apihub.agnes-ai.com/v1/chat/completions', {
-        method: 'POST', headers: { authorization: `Bearer ${agnesKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ model: 'agnes-2.0-flash', temperature: 0.2, messages: [
-          { role: 'system', content: 'You are the Android Device Hub assistant. Help with only the device the user selected. Give concise, safe, plain-English guidance. Never claim to have run commands. Return ONLY JSON: {"answer":"short explanation","steps":[{"title":"plain action name","args":["adb","arguments","without","adb","itself"],"effect":"what it does","needsApproval":true}]}. Only include ADB steps when appropriate. Avoid destructive steps unless explicitly requested. Do not include secrets.' },
-          { role: 'user', content: `Selected Android device: ${serial || 'none selected'}. Request: ${question}` }
-        ] })
+      const result = await agnes.chat({
+        conversationId: body.conversationId,
+        message: body.message ?? body.question,
+        serial: body.serial
       });
-      return send(res, 200, parsePlan(result?.choices?.[0]?.message?.content));
+      if (path === '/api/agnes/ask') return send(res, 200, { ...result, answer: result.reply, steps: [] });
+      return send(res, 200, result);
     }
+    const agnesConversationMatch = path.match(/^\/api\/agnes\/conversations\/([^/]+)$/);
+    if (req.method === 'GET' && agnesConversationMatch) return send(res, 200, agnes.getConversation(agnesConversationMatch[1]));
+    const agnesActionMatch = path.match(/^\/api\/agnes\/actions\/([^/]+)\/execute$/);
+    if (req.method === 'POST' && agnesActionMatch) return send(res, 200, await agnes.executeAction(agnesActionMatch[1]));
     if (req.method === 'POST' && path === '/api/adb/run') {
       assertGenericAdbCommandIsNotLaunchCapable(body.args);
       return send(res, 200, await adbControl.command(body.serial, body.args, { timeout: body.timeout || 45000 }));
@@ -240,22 +328,7 @@ async function handleApi(req, res, path) {
       return send(res, 200, await adbControl.openDevice(serial));
     }
     if (req.method === 'POST' && path === '/api/adb/action') {
-      const serial = String(body.serial || '').trim();
-      const action = String(body.action || '').trim();
-      if (!ALLOWED_DEVICE_ACTIONS.has(action)) throw new Error('Unknown device action.');
-      if (action === 'reboot') {
-        const device = inventory.repository.findDeviceBySerial(serial);
-        if (device) {
-          inventory.repository.inTransaction(() => {
-            inventory.repository.invalidateDeviceSafety(device.id, 'Android reboot requested; fresh evidence is required.');
-            inventory.repository.recordEvent({
-              actor: 'operator', deviceId: device.id, eventType: 'device.reboot',
-              result: 'requested', detail: 'Android reboot requested through the Device Hub.'
-            });
-          });
-        }
-      }
-      return send(res, 200, await adbControl.action(serial, action));
+      return send(res, 200, await runDeviceAction(body.serial, body.action, 'operator'));
     }
     return send(res, 404, { error: 'Not found.' });
   } catch (error) { return send(res, 400, { error: error.message || 'Something went wrong.' }); }
