@@ -16,11 +16,11 @@
       "extractDir": "/srv/redroid/duoplus-extracts/A2-kZC51/20260827T045046Z",
       "appArchiveSha256": "e39ca8e852635c39dd2cc8ea9998c1de2c628ff26d5d71b26fb32d9df4f8fba2",
       "identityArchiveSha256": "a91ff305db3856300a85f3ab8d5aea5e3906aaf7f6b314cbccf34922b72323bd",
-      "tiktok": { "username": "cardforlife6", "session": "authenticated", "versionCode": "2024503020", "runtime": "authenticated_profile_proven;android15_video_renderer_defect_open" },
+      "tiktok": { "username": "cardforlife6", "session": "authenticated", "versionCode": "2024503020", "runtime": "stable_on_android15_yv12fix1" },
       "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
       "proxyBinding": { "status": "matched_from_preserved_assignment_and_checked", "proxyId": 50, "host": "72.1.182.188", "port": 5985, "protocol": "socks5" },
       "mappingNote": "Recovered from archived assignment 13: account 13 -> retired Duo device 5 (kZC51/A2) -> proxy 13. Canonical SOCKS5 twin is proxy 50; both transports returned the exact endpoint IP.",
-      "validationNote": "Authenticated @cardforlife6 profile was visually proven on the Android 15 canary and the Omni session was confirmed. Two extended video-feed holds reproduced the upstream ReDroid 15 SurfaceFlinger YV12/ANGLE defect: RenderEngine aborts while importing format 0x32315659. This is an image-wide video renderer defect, not an account-profile or credential failure."
+      "validationNote": "Authenticated @cardforlife6 profile was visually proven on the Android 15 canary and the Omni session was confirmed. The stock image reproduced the ReDroid 15 SurfaceFlinger YV12/ANGLE abort while importing format 0x32315659. The Build-ID-locked yv12fix1 image replaced the three fatal invalid-texture branches with normal cleanup; two independent 55-second video-feed holds kept system_server unchanged at PID 312 and TikTok alive at PIDs 1768 and 2637. The captured feed rendered visibly. After a controlled Android container restart, the boot token changed, VPN lockdown/exact proxy egress/assignment READY recovered unattended, system_server remained PID 376, and TikTok remained alive at PID 1848 for another 55-second hold."
     },
     {
       "sourcePhone": "A3", "sourceId": "BzlI8", "android": "15",
