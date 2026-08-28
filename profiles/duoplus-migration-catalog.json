@@ -86,7 +86,7 @@
       "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
       "proxyBinding": { "status": "matched_and_checked", "proxyId": 6, "host": "45.56.154.68", "port": 6266 },
       "mappingNote": "Observed username includes the final e in millionaire; imported username does not.",
-      "validationNote": "Authenticated profile was visually proven after upgrading the verified app binary. The extracted 42.4.3 build destabilized Android services; the upgraded app still exited during the 45-second hold, so A9 requires runtime repair before production actions."
+      "validationNote": "Authenticated profile was visually proven after upgrading the verified app binary. The extracted 42.4.3 build destabilized Android services; the upgraded app also exited during the 2026-08-28 45-second hold and system_server changed from PID 215533 to 218064, so A9 requires runtime repair before production actions."
     }
   ]
 }
