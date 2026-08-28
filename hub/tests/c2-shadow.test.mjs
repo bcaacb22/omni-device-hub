@@ -179,6 +179,41 @@ describe('C2 TikTok read-only shadow adapter', () => {
     } finally { h.db.close(); }
   });
 
+  test('manages quick and stored responses with collision-safe shortcuts and safe deactivation', async () => {
+    const h = harness();
+    try {
+      const created = h.service.createMessageTemplate({
+        kind: 'stored', scope: 'team', platform: 'tiktok', name: 'Lead follow-up',
+        shortcut: 'lead_next', body: 'Hello {{name}}, following up from {{account}}.'
+      }, { actor: 'tim' });
+      assert.equal(created.kind, 'stored');
+      assert.equal(created.shortcut, 'lead_next');
+      assert.equal(h.service.listMessageTemplates().some(item => item.id === created.id), true);
+
+      const updated = h.service.updateMessageTemplate(created.id, {
+        name: 'Lead follow-up v2', body: 'Hi {{username}} — {{operator}} checking in.'
+      }, { actor: 'tim' });
+      assert.equal(updated.name, 'Lead follow-up v2');
+      assert.match(updated.body, /\{\{operator\}\}/);
+      assert.equal(h.service.recordMessageTemplateUse(created.id, { actor: 'tim' }).useCount, 1);
+
+      await assert.rejects(async () => h.service.createMessageTemplate({
+        kind: 'quick', scope: 'team', platform: null, name: 'Collision', shortcut: 'lead_next', body: 'Nope'
+      }), /already assigned/);
+
+      await h.service.syncConversations();
+      const conversation = h.service.listConversations()[0];
+      h.service.scheduleFollowup(conversation.id, {
+        mode: 'approved_template', templateId: created.id, dueAt: '2026-08-26T17:00:00.000Z'
+      }, { actor: 'tim' });
+      assert.throws(() => h.service.deactivateMessageTemplate(created.id, { actor: 'tim' }), /Cancel or replace/);
+      h.service.cancelFollowup(conversation.id, { actor: 'tim' });
+      assert.deepEqual(h.service.deactivateMessageTemplate(created.id, { actor: 'tim' }), { id: created.id, active: false });
+      assert.equal(h.service.listMessageTemplates().some(item => item.id === created.id), false);
+      assert.equal(h.calls.filter(call => call.options.method !== 'GET').length, 0);
+    } finally { h.db.close(); }
+  });
+
   test('schedules, replaces, exposes, and cancels a fail-safe follow-up without contacting C2', async () => {
     const h = harness();
     try {

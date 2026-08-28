@@ -81,6 +81,7 @@
       }));
       quickMessages = messageTemplates.filter(item => item.kind === 'quick');
       if (!quickMessages.length) quickMessages = structuredClone(starterMessages);
+      if (pick('#responseLibraryDialog')?.open) renderResponseLibrary();
     } catch {
       messageTemplates = structuredClone(starterMessages);
       quickMessages = structuredClone(starterMessages);
@@ -455,30 +456,109 @@
     if (templateId) request(`/api/platforms/tiktok/message-templates/${encodeURIComponent(templateId)}/use`, { actor: 'operator' }).catch(() => {});
   }
 
+  function resolveTemplateText(item) {
+    const conversation = selectedConversation() || {};
+    const values = {
+      name: conversation.peerDisplayName || conversation.peerUsername || '',
+      username: conversation.peerUsername ? `@${String(conversation.peerUsername).replace(/^@/, '')}` : '',
+      account: conversation.accountUsername ? `@${String(conversation.accountUsername).replace(/^@/, '')}` : '',
+      platform: 'TikTok',
+      operator: selectedWorkflow?.assignedOperator || 'operator'
+    };
+    return String(item?.text || item?.body || '').replace(/\{\{(name|username|account|platform|operator)\}\}/gi,
+      (_, key) => values[String(key).toLowerCase()] || '');
+  }
+
+  function insertMessageTemplate(item) {
+    if (!item) return;
+    insertDraft(resolveTemplateText(item), item.id);
+  }
+
   function renderComposerMenu(mode = 'quick') {
     const menu = pick('#composerMenu');
     if (mode === 'commands') {
-      menu.innerHTML = '<header><strong>Commands</strong><span>Insert only · nothing sends</span></header><button type="button" data-command="quick"><kbd>/quick</kbd><span>Open quick messages</span></button><button type="button" data-command="followup"><kbd>/followup</kbd><span>Insert a follow-up draft</span></button><button type="button" data-command="thanks"><kbd>/thanks</kbd><span>Insert acknowledgement</span></button>';
+      menu.innerHTML = `<header><strong>Commands</strong><span>Insert only · nothing sends</span></header><button type="button" data-command="quick"><kbd>/quick</kbd><span>Open quick messages</span></button><button type="button" data-command="stored"><kbd>/stored</kbd><span>Open stored messages</span></button>${messageTemplates.filter(item => item.shortcut).map(item => `<button type="button" data-template-command="${escapeHtml(item.id)}"><kbd>/${escapeHtml(item.shortcut)}</kbd><span>${escapeHtml(item.label)}</span></button>`).join('')}`;
       menu.querySelector('[data-command="quick"]').onclick = () => renderComposerMenu('quick');
-      menu.querySelector('[data-command="followup"]').onclick = () => { const item = quickMessages.find(entry => entry.shortcut === 'followup') || starterMessages[1]; insertDraft(item.text, item.id); };
-      menu.querySelector('[data-command="thanks"]').onclick = () => { const item = quickMessages.find(entry => entry.shortcut === 'thanks') || starterMessages[2]; insertDraft(item.text, item.id); };
+      menu.querySelector('[data-command="stored"]').onclick = () => renderComposerMenu('stored');
+      menu.querySelectorAll('[data-template-command]').forEach(button => button.onclick = () => insertMessageTemplate(messageTemplates.find(item => item.id === button.dataset.templateCommand)));
     } else {
-      menu.innerHTML = `<header><strong>Quick messages</strong><span>Omni team library · insert only</span></header>${quickMessages.map(item => `<div class="quickMessageRow"><button type="button" data-quick-id="${escapeHtml(item.id)}"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(item.text)}</span></button><button type="button" class="editQuickMessage" data-edit-quick="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.label)}">Edit</button></div>`).join('')}`;
-      menu.querySelectorAll('[data-quick-id]').forEach(button => button.onclick = () => { const item = quickMessages.find(entry => entry.id === button.dataset.quickId); insertDraft(item?.text || '', item?.id || ''); });
+      const items = mode === 'stored' ? messageTemplates.filter(item => item.kind === 'stored') : quickMessages;
+      menu.innerHTML = `<header><strong>${mode === 'stored' ? 'Stored messages' : 'Quick messages'}</strong><span>Omni team library · insert only</span></header>${items.length ? items.map(item => `<div class="quickMessageRow"><button type="button" data-quick-id="${escapeHtml(item.id)}"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(item.text)}</span></button><button type="button" class="editQuickMessage" data-edit-quick="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.label)}">Edit</button></div>`).join('') : '<div class="workflowEmpty">No stored messages yet. Use Manage library to add one.</div>'}`;
+      menu.querySelectorAll('[data-quick-id]').forEach(button => button.onclick = () => insertMessageTemplate(messageTemplates.find(item => item.id === button.dataset.quickId) || quickMessages.find(item => item.id === button.dataset.quickId)));
       menu.querySelectorAll('[data-edit-quick]').forEach(button => button.onclick = () => {
-        const item = quickMessages.find(entry => entry.id === button.dataset.editQuick);
-        if (!item) return;
-        const revised = window.prompt(`Edit ${item.label}`, item.text);
-        if (revised == null || !revised.trim()) return;
-        request(`/api/platforms/tiktok/message-templates/${encodeURIComponent(item.id)}`, { body: revised.trim(), actor: 'operator' }, 'PUT')
-          .then(async () => { await loadMessageTemplates(); renderComposerMenu('quick'); })
-          .catch(error => { pick('#threadSyncState').className = 'threadStatusBar stale'; pick('#threadSyncState').textContent = error.message; });
+        const item = messageTemplates.find(entry => entry.id === button.dataset.editQuick);
+        closeComposerMenu();
+        openResponseLibrary(item || null);
       });
     }
     menu.hidden = false;
   }
 
   function closeComposerMenu() { pick('#composerMenu').hidden = true; }
+
+  function resetResponseTemplateForm(item = null) {
+    pick('#responseTemplateId').value = item?.id || '';
+    pick('#responseTemplateKind').value = item?.kind || 'quick';
+    pick('#responseTemplateScope').value = item?.scope || 'team';
+    pick('#responseTemplateName').value = item?.label || item?.name || '';
+    pick('#responseTemplateShortcut').value = item?.shortcut || '';
+    pick('#responseTemplatePlatform').value = item?.platform || '';
+    pick('#responseTemplateBody').value = item?.text || item?.body || '';
+    pick('#deactivateResponseTemplate').hidden = !item;
+    pick('#responseTemplateFeedback').textContent = item ? 'Editing existing template.' : 'Create a reusable response.';
+  }
+
+  function renderResponseLibrary() {
+    const list = pick('#responseLibraryList');
+    list.innerHTML = messageTemplates.length ? messageTemplates.map(item => `<button type="button" class="responseLibraryItem" data-library-id="${escapeHtml(item.id)}"><span><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.kind)} · ${escapeHtml(item.scope)}${item.shortcut ? ` · /${escapeHtml(item.shortcut)}` : ''}</small></span><b>${Number(item.useCount || 0)} uses</b></button>`).join('') : '<div class="workflowEmpty">The response library is empty.</div>';
+    list.querySelectorAll('[data-library-id]').forEach(button => button.onclick = () => resetResponseTemplateForm(messageTemplates.find(item => item.id === button.dataset.libraryId) || null));
+  }
+
+  function openResponseLibrary(item = null) {
+    renderResponseLibrary();
+    resetResponseTemplateForm(item);
+    pick('#responseLibraryDialog').showModal();
+  }
+
+  async function saveResponseTemplate(event) {
+    event.preventDefault();
+    const id = pick('#responseTemplateId').value;
+    const payload = {
+      kind: pick('#responseTemplateKind').value,
+      scope: pick('#responseTemplateScope').value,
+      name: pick('#responseTemplateName').value.trim(),
+      shortcut: pick('#responseTemplateShortcut').value.trim(),
+      platform: pick('#responseTemplatePlatform').value,
+      body: pick('#responseTemplateBody').value.trim(),
+      actor: 'operator'
+    };
+    const button = pick('#saveResponseTemplate');
+    button.disabled = true;
+    pick('#responseTemplateFeedback').textContent = 'Saving…';
+    try {
+      const result = await request(id ? `/api/platforms/tiktok/message-templates/${encodeURIComponent(id)}` : '/api/platforms/tiktok/message-templates', payload, id ? 'PUT' : 'POST');
+      await loadMessageTemplates();
+      resetResponseTemplateForm(messageTemplates.find(item => item.id === result.template?.id) || null);
+      renderResponseLibrary();
+      pick('#responseTemplateFeedback').textContent = 'Saved to the Omni library.';
+    } catch (error) { pick('#responseTemplateFeedback').textContent = error.message; }
+    finally { button.disabled = false; }
+  }
+
+  async function deactivateResponseTemplate() {
+    const id = pick('#responseTemplateId').value;
+    if (!id) return;
+    const button = pick('#deactivateResponseTemplate');
+    button.disabled = true;
+    try {
+      await request(`/api/platforms/tiktok/message-templates/${encodeURIComponent(id)}`, { actor: 'operator' }, 'DELETE');
+      await loadMessageTemplates();
+      renderResponseLibrary();
+      resetResponseTemplateForm(null);
+      pick('#responseTemplateFeedback').textContent = 'Template deactivated.';
+    } catch (error) { pick('#responseTemplateFeedback').textContent = error.message; }
+    finally { button.disabled = false; }
+  }
 
   const localDateTimeValue = date => {
     const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -665,6 +745,11 @@
   pick('#followupMode').addEventListener('change', event => { pick('#followupTemplateField').hidden = event.target.value !== 'approved_template'; });
   pick('#openQuickMessages').addEventListener('click', () => renderComposerMenu('quick'));
   pick('#openSlashCommands').addEventListener('click', () => renderComposerMenu('commands'));
+  pick('#manageResponseLibrary').addEventListener('click', () => openResponseLibrary());
+  pick('#closeResponseLibrary').addEventListener('click', () => pick('#responseLibraryDialog').close());
+  pick('#newResponseTemplate').addEventListener('click', () => resetResponseTemplateForm(null));
+  pick('#responseTemplateForm').addEventListener('submit', saveResponseTemplate);
+  pick('#deactivateResponseTemplate').addEventListener('click', deactivateResponseTemplate);
   pick('#inboxComposer').addEventListener('submit', event => { event.preventDefault(); queueReplyForReview(); });
   pick('#messageDraft').addEventListener('input', () => {
     if (pendingReplyAction) renderReplyAction(null);

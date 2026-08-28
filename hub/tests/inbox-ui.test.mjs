@@ -24,7 +24,11 @@ describe('Unified Inbox UI', () => {
       'contextFollowup', 'conversationLabels', 'conversationLabelDraft', 'addConversationLabel',
       'conversationNotes', 'conversationNoteDraft', 'addConversationNote', 'markConversationRead',
       'archiveConversation', 'workflowFeedback', 'backToInboxQueue', 'followupDialog', 'followupForm',
-      'followupDueAt', 'followupMode', 'followupTemplate', 'followupStopOnReply', 'cancelExistingFollowup'
+      'followupDueAt', 'followupMode', 'followupTemplate', 'followupStopOnReply', 'cancelExistingFollowup',
+      'manageResponseLibrary', 'responseLibraryDialog', 'responseLibraryList', 'newResponseTemplate',
+      'responseTemplateForm', 'responseTemplateKind', 'responseTemplateScope', 'responseTemplateName',
+      'responseTemplateShortcut', 'responseTemplatePlatform', 'responseTemplateBody',
+      'deactivateResponseTemplate', 'saveResponseTemplate', 'closeResponseLibrary'
     ]) assert.ok(ids.has(id), `missing inbox control #${id}`);
     assert.match(html, /<script src="\/inbox\.js"><\/script>/);
   });
@@ -81,6 +85,24 @@ describe('Unified Inbox UI', () => {
     assert.match(js, /'DELETE'/);
     assert.match(html, /Nothing sends automatically/);
     assert.doesNotMatch(js, /https?:\/\/[^'"`]*c2/i);
+  });
+
+  test('provides a persistent managed response library with variable-safe draft insertion', () => {
+    assert.match(html, /Quick and stored messages/);
+    for (const variable of ['name', 'username', 'account', 'platform', 'operator']) {
+      assert.match(html, new RegExp(`\\{\\{${variable}\\}\\}`));
+    }
+    assert.match(js, /resolveTemplateText/);
+    assert.match(js, /data-template-command/);
+    assert.match(js, /renderComposerMenu\('stored'\)/);
+    assert.match(js, /message-templates[^\n]+payload[^\n]+'POST'/);
+    assert.match(js, /message-templates\/\$\{encodeURIComponent\(id\)\}[^\n]+payload[^\n]+'PUT'/);
+    assert.match(js, /message-templates\/\$\{encodeURIComponent\(id\)\}[^\n]+actor: 'operator'[^\n]+'DELETE'/);
+    assert.doesNotMatch(js, /localStorage/);
+    assert.doesNotMatch(js, /window\.prompt|\bprompt\(/);
+    assert.match(css, /\.responseLibraryDialog/);
+    assert.match(css, /\.responseLibraryGrid/);
+    assert.match(css, /@media\(max-width:760px\).*\.responseLibraryGrid/s);
   });
 
   test('escapes remote values and never renders secret-bearing account fields', () => {

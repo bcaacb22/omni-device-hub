@@ -266,9 +266,15 @@ async function handleApi(req, res, path) {
     if (req.method === 'POST' && path === '/api/platforms/tiktok/c2-shadow/sync-stages') {
       return send(res, 200, { ok: true, summary: await c2Shadow.syncStages({ actor: 'operator' }) });
     }
+    if (req.method === 'POST' && path === '/api/platforms/tiktok/message-templates') {
+      return send(res, 201, { ok: true, template: c2Shadow.createMessageTemplate(body, { actor: body.actor || 'operator' }) });
+    }
     const messageTemplateMatch = path.match(/^\/api\/platforms\/tiktok\/message-templates\/([^/]+)$/);
     if (req.method === 'PUT' && messageTemplateMatch) {
       return send(res, 200, { ok: true, template: c2Shadow.updateMessageTemplate(messageTemplateMatch[1], body, { actor: body.actor || 'operator' }) });
+    }
+    if (req.method === 'DELETE' && messageTemplateMatch) {
+      return send(res, 200, { ok: true, template: c2Shadow.deactivateMessageTemplate(messageTemplateMatch[1], { actor: body.actor || 'operator' }) });
     }
     const messageTemplateUseMatch = path.match(/^\/api\/platforms\/tiktok\/message-templates\/([^/]+)\/use$/);
     if (req.method === 'POST' && messageTemplateUseMatch) {

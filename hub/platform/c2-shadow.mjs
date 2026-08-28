@@ -338,22 +338,73 @@ export function createC2ShadowService({
       .all(String(platform || 'tiktok').toLowerCase()).map(publicTemplate);
   }
 
+  function cleanTemplateValues(values, current = {}) {
+    const kind = values.kind === undefined ? current.kind : String(values.kind || '').trim().toLowerCase();
+    const scope = values.scope === undefined ? (current.scope || 'team') : String(values.scope || '').trim().toLowerCase();
+    const platform = values.platform === undefined ? (current.platform ?? null) : (String(values.platform || '').trim().toLowerCase() || null);
+    const name = values.name === undefined ? current.name : String(values.name || '').trim();
+    const body = values.body === undefined ? current.body : String(values.body || '').trim();
+    const shortcut = values.shortcut === undefined ? (current.shortcut ?? null) : (String(values.shortcut || '').trim().toLowerCase() || null);
+    const owner = values.owner === undefined ? (current.owner ?? null) : (String(values.owner || '').trim() || null);
+    if (!['quick', 'stored'].includes(kind)) throw new Error('Template kind must be quick or stored.');
+    if (!['personal', 'team'].includes(scope)) throw new Error('Template scope must be personal or team.');
+    if (platform && !['instagram', 'facebook', 'tiktok', 'snapchat', 'telegram', 'discord'].includes(platform)) throw new Error('Unknown template platform.');
+    if (!name || name.length > 100) throw new Error('Template name must be between 1 and 100 characters.');
+    if (!body || body.length > 4000) throw new Error('Template body must be between 1 and 4000 characters.');
+    if (shortcut && !/^[a-z0-9_-]{1,30}$/.test(shortcut)) throw new Error('Template shortcut may use letters, numbers, dashes, and underscores.');
+    if (owner && owner.length > 100) throw new Error('Template owner is too long.');
+    return { kind, scope, platform, name, body, shortcut, owner };
+  }
+
+  function assertShortcutAvailable(platform, shortcut, exceptId = '') {
+    if (!shortcut) return;
+    const row = db.prepare(`SELECT id FROM message_templates
+      WHERE active = 1 AND shortcut = ? AND id != ?
+        AND (platform IS NULL OR ? IS NULL OR platform = ?)`)
+      .get(shortcut, exceptId, platform, platform);
+    if (row) throw new Error(`The /${shortcut} shortcut is already assigned.`);
+  }
+
+  function createMessageTemplate(values, { actor = 'operator' } = {}) {
+    const cleaned = cleanTemplateValues(values);
+    assertShortcutAvailable(cleaned.platform, cleaned.shortcut);
+    const id = randomUUID();
+    const stamp = nowIso(clock);
+    db.prepare(`INSERT INTO message_templates
+      (id, platform, kind, name, body, shortcut, scope, owner, active, metadata, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, '{}', ?, ?)`).run(id, cleaned.platform, cleaned.kind,
+        cleaned.name, cleaned.body, cleaned.shortcut, cleaned.scope, cleaned.owner, stamp, stamp);
+    db.prepare(`INSERT INTO device_events (actor, event_type, result, detail, created_at)
+      VALUES (?, 'message.template.created', 'ok', ?, ?)`).run(actor, `template=${id} kind=${cleaned.kind}`, stamp);
+    return publicTemplate(db.prepare(`SELECT * FROM message_templates WHERE id = ?`).get(id));
+  }
+
   function updateMessageTemplate(id, values, { actor = 'operator' } = {}) {
     const current = db.prepare(`SELECT * FROM message_templates WHERE id = ? AND active = 1`)
       .get(String(id || ''));
     if (!current) throw new Error('That message template does not exist.');
-    const name = values.name === undefined ? current.name : String(values.name || '').trim();
-    const body = values.body === undefined ? current.body : String(values.body || '').trim();
-    const shortcut = values.shortcut === undefined ? current.shortcut : (String(values.shortcut || '').trim().toLowerCase() || null);
-    if (!name || name.length > 100) throw new Error('Template name must be between 1 and 100 characters.');
-    if (!body || body.length > 4000) throw new Error('Template body must be between 1 and 4000 characters.');
-    if (shortcut && !/^[a-z0-9_-]{1,30}$/.test(shortcut)) throw new Error('Template shortcut may use letters, numbers, dashes, and underscores.');
+    const cleaned = cleanTemplateValues(values, current);
+    assertShortcutAvailable(cleaned.platform, cleaned.shortcut, current.id);
     const stamp = nowIso(clock);
-    db.prepare(`UPDATE message_templates SET name = ?, body = ?, shortcut = ?, updated_at = ? WHERE id = ?`)
-      .run(name, body, shortcut, stamp, current.id);
+    db.prepare(`UPDATE message_templates SET platform = ?, kind = ?, name = ?, body = ?, shortcut = ?,
+      scope = ?, owner = ?, updated_at = ? WHERE id = ?`).run(cleaned.platform, cleaned.kind, cleaned.name,
+        cleaned.body, cleaned.shortcut, cleaned.scope, cleaned.owner, stamp, current.id);
     db.prepare(`INSERT INTO device_events (actor, event_type, result, detail, created_at)
       VALUES (?, 'message.template.updated', 'ok', ?, ?)`).run(actor, `template=${current.id}`, stamp);
     return publicTemplate(db.prepare(`SELECT * FROM message_templates WHERE id = ?`).get(current.id));
+  }
+
+  function deactivateMessageTemplate(id, { actor = 'operator' } = {}) {
+    const current = db.prepare(`SELECT * FROM message_templates WHERE id = ? AND active = 1`).get(String(id || ''));
+    if (!current) throw new Error('That message template does not exist.');
+    const pending = db.prepare(`SELECT COUNT(*) AS count FROM conversation_followups
+      WHERE template_id = ? AND status = 'pending'`).get(current.id).count;
+    if (pending) throw new Error('Cancel or replace pending follow-ups that use this template first.');
+    const stamp = nowIso(clock);
+    db.prepare(`UPDATE message_templates SET active = 0, shortcut = NULL, updated_at = ? WHERE id = ?`).run(stamp, current.id);
+    db.prepare(`INSERT INTO device_events (actor, event_type, result, detail, created_at)
+      VALUES (?, 'message.template.deactivated', 'ok', ?, ?)`).run(actor, `template=${current.id}`, stamp);
+    return { id: current.id, active: false };
   }
 
   function recordMessageTemplateUse(id, { actor = 'operator' } = {}) {
@@ -651,7 +702,7 @@ export function createC2ShadowService({
   return {
     status, syncConversations, syncMessages, syncStages, listConversations, listMessages, listStages,
     getWorkflow, updateInternalWorkflow, setStage, setLabels, addNote, setConversationState,
-    listMessageTemplates, updateMessageTemplate, recordMessageTemplateUse,
+    listMessageTemplates, createMessageTemplate, updateMessageTemplate, deactivateMessageTemplate, recordMessageTemplateUse,
     getFollowup, scheduleFollowup, cancelFollowup,
     queueReply, getReplyAction, approveAndExecuteReply
   };
