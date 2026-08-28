@@ -45,19 +45,13 @@
   let selectedWorkflow = null;
   let loadingWorkflow = false;
   const localPriority = new Map();
-  const quickStorageKey = 'realomni-inbox-quick-messages';
   const starterMessages = [
-    { id: 'greeting', label: 'Greeting', text: 'Hi! Thanks for reaching out. How can I help?' },
-    { id: 'follow-up', label: 'Follow-up', text: 'Just checking back in—did you get a chance to review my last message?' },
-    { id: 'acknowledge', label: 'Acknowledgement', text: 'Got it—thank you for the update.' }
+    { id: 'quick-greeting', label: 'Greeting', text: 'Hi! Thanks for reaching out. How can I help?', shortcut: 'greeting' },
+    { id: 'quick-follow-up', label: 'Follow-up', text: 'Just checking back in—did you get a chance to review my last message?', shortcut: 'followup' },
+    { id: 'quick-acknowledge', label: 'Acknowledgement', text: 'Got it—thank you for the update.', shortcut: 'thanks' }
   ];
-  const getQuickMessages = () => {
-    try {
-      const stored = JSON.parse(localStorage.getItem(quickStorageKey) || 'null');
-      return Array.isArray(stored) && stored.length ? stored.slice(0, 20) : structuredClone(starterMessages);
-    } catch { return structuredClone(starterMessages); }
-  };
-  let quickMessages = getQuickMessages();
+  let quickMessages = structuredClone(starterMessages);
+  let messageTemplates = structuredClone(starterMessages);
 
   function selectedConversation() {
     return conversations.find(item => item.id === selectedId) || null;
@@ -77,6 +71,20 @@
     const node = pick(`#${id}`);
     node.className = `workflowControlFeedback ${kind}`.trim();
     node.textContent = message;
+  }
+
+  async function loadMessageTemplates() {
+    try {
+      const result = await request('/api/platforms/tiktok/message-templates');
+      messageTemplates = (Array.isArray(result.templates) ? result.templates : []).map(item => ({
+        ...item, label: item.name, text: item.body
+      }));
+      quickMessages = messageTemplates.filter(item => item.kind === 'quick');
+      if (!quickMessages.length) quickMessages = structuredClone(starterMessages);
+    } catch {
+      messageTemplates = structuredClone(starterMessages);
+      quickMessages = structuredClone(starterMessages);
+    }
   }
 
   function renderStageOptions() {
@@ -102,6 +110,11 @@
     pick('#archiveConversation').disabled = !present || loadingWorkflow;
     pick('#archiveConversation').textContent = workflow?.archived ? 'Unarchive' : 'Archive';
     pick('#archiveConversation').setAttribute('aria-pressed', String(Boolean(workflow?.archived)));
+    const followup = workflow?.followup || null;
+    pick('#contextFollowup').disabled = !present || loadingWorkflow;
+    pick('#contextFollowup').textContent = followup ? `Due ${timeLabel(followup.dueAt)}` : 'Schedule follow-up';
+    pick('#contextFollowup').classList.toggle('scheduled', Boolean(followup));
+    showControlFeedback('followupFeedback', followup ? `${String(followup.mode).replaceAll('_', ' ')} · stops on reply` : '');
     const labels = Array.isArray(workflow?.labels) ? workflow.labels : [];
     pick('#conversationLabels').innerHTML = labels.length
       ? labels.map(label => `<span class="workflowPill">${escapeHtml(label)}<button type="button" data-remove-label="${escapeHtml(label)}" aria-label="Remove ${escapeHtml(label)}">×</button></span>`).join('')
@@ -429,7 +442,7 @@
     setPriority(['high', 'urgent'].includes(current) ? 'normal' : 'high');
   }
 
-  function insertDraft(text) {
+  function insertDraft(text, templateId = '') {
     const draft = pick('#messageDraft');
     if (draft.disabled) return;
     const start = draft.selectionStart ?? draft.value.length;
@@ -439,6 +452,7 @@
     draft.setSelectionRange(start + text.length, start + text.length);
     pick('#sendTikTokMessage').disabled = !draft.value.trim();
     closeComposerMenu();
+    if (templateId) request(`/api/platforms/tiktok/message-templates/${encodeURIComponent(templateId)}/use`, { actor: 'operator' }).catch(() => {});
   }
 
   function renderComposerMenu(mode = 'quick') {
@@ -446,25 +460,88 @@
     if (mode === 'commands') {
       menu.innerHTML = '<header><strong>Commands</strong><span>Insert only · nothing sends</span></header><button type="button" data-command="quick"><kbd>/quick</kbd><span>Open quick messages</span></button><button type="button" data-command="followup"><kbd>/followup</kbd><span>Insert a follow-up draft</span></button><button type="button" data-command="thanks"><kbd>/thanks</kbd><span>Insert acknowledgement</span></button>';
       menu.querySelector('[data-command="quick"]').onclick = () => renderComposerMenu('quick');
-      menu.querySelector('[data-command="followup"]').onclick = () => insertDraft(quickMessages.find(item => item.id === 'follow-up')?.text || starterMessages[1].text);
-      menu.querySelector('[data-command="thanks"]').onclick = () => insertDraft(quickMessages.find(item => item.id === 'acknowledge')?.text || starterMessages[2].text);
+      menu.querySelector('[data-command="followup"]').onclick = () => { const item = quickMessages.find(entry => entry.shortcut === 'followup') || starterMessages[1]; insertDraft(item.text, item.id); };
+      menu.querySelector('[data-command="thanks"]').onclick = () => { const item = quickMessages.find(entry => entry.shortcut === 'thanks') || starterMessages[2]; insertDraft(item.text, item.id); };
     } else {
-      menu.innerHTML = `<header><strong>Quick messages</strong><span>Local starter set · editable</span></header>${quickMessages.map(item => `<div class="quickMessageRow"><button type="button" data-quick-id="${escapeHtml(item.id)}"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(item.text)}</span></button><button type="button" class="editQuickMessage" data-edit-quick="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.label)}">Edit</button></div>`).join('')}`;
-      menu.querySelectorAll('[data-quick-id]').forEach(button => button.onclick = () => insertDraft(quickMessages.find(item => item.id === button.dataset.quickId)?.text || ''));
+      menu.innerHTML = `<header><strong>Quick messages</strong><span>Omni team library · insert only</span></header>${quickMessages.map(item => `<div class="quickMessageRow"><button type="button" data-quick-id="${escapeHtml(item.id)}"><b>${escapeHtml(item.label)}</b><span>${escapeHtml(item.text)}</span></button><button type="button" class="editQuickMessage" data-edit-quick="${escapeHtml(item.id)}" aria-label="Edit ${escapeHtml(item.label)}">Edit</button></div>`).join('')}`;
+      menu.querySelectorAll('[data-quick-id]').forEach(button => button.onclick = () => { const item = quickMessages.find(entry => entry.id === button.dataset.quickId); insertDraft(item?.text || '', item?.id || ''); });
       menu.querySelectorAll('[data-edit-quick]').forEach(button => button.onclick = () => {
         const item = quickMessages.find(entry => entry.id === button.dataset.editQuick);
         if (!item) return;
         const revised = window.prompt(`Edit ${item.label}`, item.text);
         if (revised == null || !revised.trim()) return;
-        item.text = revised.trim();
-        try { localStorage.setItem(quickStorageKey, JSON.stringify(quickMessages)); } catch {}
-        renderComposerMenu('quick');
+        request(`/api/platforms/tiktok/message-templates/${encodeURIComponent(item.id)}`, { body: revised.trim(), actor: 'operator' }, 'PUT')
+          .then(async () => { await loadMessageTemplates(); renderComposerMenu('quick'); })
+          .catch(error => { pick('#threadSyncState').className = 'threadStatusBar stale'; pick('#threadSyncState').textContent = error.message; });
       });
     }
     menu.hidden = false;
   }
 
   function closeComposerMenu() { pick('#composerMenu').hidden = true; }
+
+  const localDateTimeValue = date => {
+    const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return shifted.toISOString().slice(0, 16);
+  };
+
+  function renderFollowupTemplateOptions(selected = '') {
+    const select = pick('#followupTemplate');
+    select.innerHTML = messageTemplates.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.label || item.name)}</option>`).join('');
+    if (selected) select.value = selected;
+  }
+
+  function openFollowupDialog() {
+    if (!selectedId) return;
+    const current = selectedWorkflow?.followup || null;
+    const due = current?.dueAt ? new Date(current.dueAt) : new Date(Date.now() + 24 * 60 * 60 * 1000);
+    pick('#followupDueAt').value = localDateTimeValue(due);
+    pick('#followupMode').value = current?.mode || 'reminder';
+    pick('#followupNote').value = current?.note || '';
+    pick('#followupStopOnReply').checked = current?.stopOnReply !== false;
+    renderFollowupTemplateOptions(current?.templateId || '');
+    pick('#followupTemplateField').hidden = pick('#followupMode').value !== 'approved_template';
+    pick('#cancelExistingFollowup').hidden = !current;
+    pick('#followupDialogFeedback').textContent = current ? 'Editing the currently scheduled follow-up.' : 'Reminder only is the safest default.';
+    pick('#followupDialog').showModal();
+  }
+
+  async function saveFollowup(event) {
+    event.preventDefault();
+    if (!selectedId) return;
+    const due = new Date(pick('#followupDueAt').value);
+    const mode = pick('#followupMode').value;
+    const button = pick('#saveFollowup');
+    button.disabled = true;
+    pick('#followupDialogFeedback').textContent = 'Saving…';
+    try {
+      const result = await request(workflowEndpoint('followup'), {
+        dueAt: due.toISOString(), mode,
+        templateId: mode === 'approved_template' ? pick('#followupTemplate').value : null,
+        note: pick('#followupNote').value.trim(), stopOnReply: pick('#followupStopOnReply').checked,
+        actor: 'operator'
+      }, 'PUT');
+      selectedWorkflow.followup = result.followup;
+      pick('#followupDialog').close();
+      showWorkflowFeedback('Follow-up scheduled', 'success');
+      renderWorkflow();
+    } catch (error) { pick('#followupDialogFeedback').textContent = error.message; }
+    finally { button.disabled = false; }
+  }
+
+  async function cancelFollowup() {
+    if (!selectedId || !selectedWorkflow?.followup) return;
+    const button = pick('#cancelExistingFollowup');
+    button.disabled = true;
+    try {
+      await request(workflowEndpoint('followup'), { actor: 'operator' }, 'DELETE');
+      selectedWorkflow.followup = null;
+      pick('#followupDialog').close();
+      showWorkflowFeedback('Follow-up cancelled', 'success');
+      renderWorkflow();
+    } catch (error) { pick('#followupDialogFeedback').textContent = error.message; }
+    finally { button.disabled = false; }
+  }
 
   function renderReplyAction(action) {
     pendingReplyAction = action || null;
@@ -581,6 +658,11 @@
   pick('#addConversationNote').addEventListener('click', addNote);
   pick('#markConversationRead').addEventListener('click', () => changeConversationState({ markRead: true }));
   pick('#archiveConversation').addEventListener('click', () => changeConversationState({ archived: !selectedWorkflow?.archived }));
+  pick('#contextFollowup').addEventListener('click', openFollowupDialog);
+  pick('#followupForm').addEventListener('submit', saveFollowup);
+  pick('#closeFollowup').addEventListener('click', () => pick('#followupDialog').close());
+  pick('#cancelExistingFollowup').addEventListener('click', cancelFollowup);
+  pick('#followupMode').addEventListener('change', event => { pick('#followupTemplateField').hidden = event.target.value !== 'approved_template'; });
   pick('#openQuickMessages').addEventListener('click', () => renderComposerMenu('quick'));
   pick('#openSlashCommands').addEventListener('click', () => renderComposerMenu('commands'));
   pick('#inboxComposer').addEventListener('submit', event => { event.preventDefault(); queueReplyForReview(); });
@@ -607,7 +689,7 @@
     if (event.key.toLowerCase() === 'p') { event.preventDefault(); togglePriority(); }
     if (event.key === '/') { event.preventDefault(); pick('#messageDraft').focus(); renderComposerMenu('commands'); }
   });
-  window.addEventListener('realomni:inbox-opened', () => { if (!loaded) Promise.all([loadStages(), loadConversations()]); });
+  window.addEventListener('realomni:inbox-opened', () => { if (!loaded) Promise.all([loadStages(), loadMessageTemplates(), loadConversations()]); });
   updateContext(null);
-  if (location.hash === '#inbox') Promise.all([loadStages(), loadConversations()]);
+  if (location.hash === '#inbox') Promise.all([loadStages(), loadMessageTemplates(), loadConversations()]);
 })();

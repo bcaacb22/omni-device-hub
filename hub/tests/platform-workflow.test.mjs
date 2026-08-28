@@ -43,7 +43,9 @@ describe('platform workflow persistence', () => {
     try {
       const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name));
       for (const name of ['platform_conversations', 'platform_messages', 'conversation_notes',
-        'conversation_labels', 'workflow_stages', 'platform_action_receipts']) assert.ok(names.has(name), name);
+        'conversation_labels', 'workflow_stages', 'platform_action_receipts',
+        'message_templates', 'conversation_followups']) assert.ok(names.has(name), name);
+      assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM message_templates WHERE kind = 'quick' AND active = 1`).get().count, 3);
 
       const stamp = '2026-08-26T12:00:00.000Z';
       const account = db.prepare(`INSERT INTO platform_accounts

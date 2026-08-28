@@ -12,7 +12,7 @@ const response = body => ({
   json: async () => structuredClone(body)
 });
 
-function harness({ sentMessage = null } = {}) {
+function harness({ sentMessage = null, inboundAt = stamp } = {}) {
   const db = openDatabase(':memory:');
   const accountId = Number(db.prepare(`INSERT INTO platform_accounts
     (platform, username, username_normalized, status, metadata, created_at, updated_at)
@@ -35,7 +35,7 @@ function harness({ sentMessage = null } = {}) {
     ]);
     if (url.includes('/api/messages?')) return response([
       { id: 'c2-message-1', account_id: 'c2-account-1', conversation_id: 'c2-thread-1', direction: 'inbound',
-        body: 'Hello', media_url: null, sent_at: stamp, status: 'delivered', tiktok_msg_id: 'platform-message-1' },
+        body: 'Hello', media_url: null, sent_at: inboundAt, status: 'delivered', tiktok_msg_id: 'platform-message-1' },
       ...(sentMessage ? [sentMessage] : [])
     ]);
     if (url.endsWith('/api/messages/send')) return response(sentMessage);
@@ -159,6 +159,63 @@ describe('C2 TikTok read-only shadow adapter', () => {
       const writes = h.calls.filter(call => call.options.method !== 'GET');
       assert.deepEqual(writes.map(call => call.options.method), ['PUT']);
       assert.match(writes[0].url, /\/api\/conversations\/c2-thread-1$/);
+    } finally { h.db.close(); }
+  });
+
+  test('persists the shared message library and tracks insertion without sending', async () => {
+    const h = harness();
+    try {
+      const templates = h.service.listMessageTemplates();
+      assert.equal(templates.length, 3);
+      const greeting = templates.find(item => item.shortcut === 'greeting');
+      assert.equal(greeting.kind, 'quick');
+      const updated = h.service.updateMessageTemplate(greeting.id, { body: 'Hello from the team.' }, { actor: 'tim' });
+      assert.equal(updated.body, 'Hello from the team.');
+      const used = h.service.recordMessageTemplateUse(greeting.id, { actor: 'tim' });
+      assert.equal(used.useCount, 1);
+      assert.equal(h.calls.length, 0, 'template work must remain Omni-native');
+      assert.equal(h.db.prepare(`SELECT COUNT(*) AS count FROM device_events
+        WHERE event_type IN ('message.template.updated', 'message.template.used')`).get().count, 2);
+    } finally { h.db.close(); }
+  });
+
+  test('schedules, replaces, exposes, and cancels a fail-safe follow-up without contacting C2', async () => {
+    const h = harness();
+    try {
+      await h.service.syncConversations();
+      const conversation = h.service.listConversations()[0];
+      const first = h.service.scheduleFollowup(conversation.id, {
+        mode: 'reminder', dueAt: '2026-08-26T14:00:00.000Z', note: 'Check in', stopOnReply: true
+      }, { actor: 'tim' });
+      assert.equal(first.mode, 'reminder');
+      assert.equal(first.stopOnReply, true);
+      assert.equal(h.service.getWorkflow(conversation.id).followup.id, first.id);
+
+      const template = h.service.listMessageTemplates().find(item => item.shortcut === 'followup');
+      const second = h.service.scheduleFollowup(conversation.id, {
+        mode: 'approved_template', templateId: template.id, dueAt: '2026-08-26T15:00:00.000Z'
+      }, { actor: 'tim' });
+      assert.notEqual(second.id, first.id);
+      assert.equal(h.db.prepare(`SELECT status FROM conversation_followups WHERE id = ?`).get(first.id).status, 'cancelled');
+      assert.equal(h.service.cancelFollowup(conversation.id, { actor: 'tim' }), null);
+      assert.equal(h.service.getFollowup(conversation.id), null);
+      assert.equal(h.calls.filter(call => call.options.method !== 'GET').length, 0);
+    } finally { h.db.close(); }
+  });
+
+  test('automatically cancels a stop-on-reply follow-up when a newer inbound message is observed', async () => {
+    const h = harness({ inboundAt: '2026-08-26T14:00:00.000Z' });
+    try {
+      await h.service.syncConversations();
+      const conversation = h.service.listConversations()[0];
+      h.service.scheduleFollowup(conversation.id, {
+        mode: 'reminder', dueAt: '2026-08-26T16:00:00.000Z', stopOnReply: true
+      }, { actor: 'tim' });
+      const sync = await h.service.syncMessages(conversation.id, { actor: 'tim' });
+      assert.equal(sync.followupsCancelled, 1);
+      assert.equal(h.service.getFollowup(conversation.id), null);
+      assert.equal(h.db.prepare(`SELECT COUNT(*) AS count FROM device_events
+        WHERE event_type = 'followup.cancelled_on_reply'`).get().count, 1);
     } finally { h.db.close(); }
   });
 });

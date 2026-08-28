@@ -333,6 +333,63 @@ export const migrations = [
         ON conversation_notes(conversation_id, source, external_id)
         WHERE external_id IS NOT NULL;
     `
+  },
+  {
+    name: '007_message_library_and_followups',
+    sql: `
+      CREATE TABLE message_templates (
+        id          TEXT PRIMARY KEY,
+        platform    TEXT CHECK (platform IS NULL OR platform IN (${list(PLATFORMS)})),
+        kind        TEXT NOT NULL CHECK (kind IN ('quick', 'stored')),
+        name        TEXT NOT NULL,
+        body        TEXT NOT NULL,
+        shortcut    TEXT,
+        scope       TEXT NOT NULL DEFAULT 'team' CHECK (scope IN ('personal', 'team')),
+        owner       TEXT,
+        active      INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        use_count   INTEGER NOT NULL DEFAULT 0 CHECK (use_count >= 0),
+        metadata    TEXT NOT NULL DEFAULT '{}',
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      );
+      CREATE INDEX idx_message_templates_library
+        ON message_templates(active, kind, platform, name);
+      CREATE UNIQUE INDEX idx_message_templates_shortcut
+        ON message_templates(COALESCE(platform, ''), shortcut)
+        WHERE active = 1 AND shortcut IS NOT NULL;
+
+      CREATE TABLE conversation_followups (
+        id              TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES platform_conversations(id) ON DELETE CASCADE,
+        account_id      INTEGER NOT NULL REFERENCES platform_accounts(id) ON DELETE CASCADE,
+        mode            TEXT NOT NULL CHECK (mode IN ('reminder', 'ai_draft', 'approved_template')),
+        due_at          TEXT NOT NULL,
+        template_id     TEXT REFERENCES message_templates(id) ON DELETE SET NULL,
+        note            TEXT,
+        status          TEXT NOT NULL DEFAULT 'pending'
+                          CHECK (status IN ('pending', 'completed', 'cancelled')),
+        stop_on_reply   INTEGER NOT NULL DEFAULT 1 CHECK (stop_on_reply IN (0, 1)),
+        actor           TEXT NOT NULL,
+        completed_at    TEXT,
+        cancelled_at    TEXT,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX idx_conversation_followups_pending
+        ON conversation_followups(conversation_id) WHERE status = 'pending';
+      CREATE INDEX idx_conversation_followups_queue
+        ON conversation_followups(status, due_at);
+
+      INSERT INTO message_templates
+        (id, platform, kind, name, body, shortcut, scope, active, created_at, updated_at)
+      VALUES
+        ('quick-greeting', NULL, 'quick', 'Greeting',
+         'Hi! Thanks for reaching out. How can I help?', 'greeting', 'team', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('quick-follow-up', NULL, 'quick', 'Follow-up',
+         'Just checking back in—did you get a chance to review my last message?', 'followup', 'team', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+        ('quick-acknowledge', NULL, 'quick', 'Acknowledgement',
+         'Got it—thank you for the update.', 'thanks', 'team', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+    `
   }
 ];
 

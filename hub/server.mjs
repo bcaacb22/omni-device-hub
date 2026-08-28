@@ -232,6 +232,7 @@ async function handleApi(req, res, path) {
     if (req.method === 'GET' && path === '/api/platforms/tiktok/c2-shadow/status') return send(res, 200, c2Shadow.status());
     if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') return send(res, 200, { conversations: c2Shadow.listConversations() });
     if (req.method === 'GET' && path === '/api/platforms/tiktok/stages') return send(res, 200, { stages: c2Shadow.listStages() });
+    if (req.method === 'GET' && path === '/api/platforms/tiktok/message-templates') return send(res, 200, { templates: c2Shadow.listMessageTemplates() });
     const platformMessagesMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/messages$/);
     if (req.method === 'GET' && platformMessagesMatch) {
       return send(res, 200, { messages: c2Shadow.listMessages(platformMessagesMatch[1]) });
@@ -239,6 +240,10 @@ async function handleApi(req, res, path) {
     const platformWorkflowMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/workflow$/);
     if (req.method === 'GET' && platformWorkflowMatch) {
       return send(res, 200, { workflow: c2Shadow.getWorkflow(platformWorkflowMatch[1]) });
+    }
+    const platformFollowupMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/followup$/);
+    if (req.method === 'GET' && platformFollowupMatch) {
+      return send(res, 200, { followup: c2Shadow.getFollowup(platformFollowupMatch[1]) });
     }
     const platformReplyActionMatch = path.match(/^\/api\/platforms\/tiktok\/reply-actions\/([^/]+)$/);
     if (req.method === 'GET' && platformReplyActionMatch) {
@@ -261,6 +266,14 @@ async function handleApi(req, res, path) {
     if (req.method === 'POST' && path === '/api/platforms/tiktok/c2-shadow/sync-stages') {
       return send(res, 200, { ok: true, summary: await c2Shadow.syncStages({ actor: 'operator' }) });
     }
+    const messageTemplateMatch = path.match(/^\/api\/platforms\/tiktok\/message-templates\/([^/]+)$/);
+    if (req.method === 'PUT' && messageTemplateMatch) {
+      return send(res, 200, { ok: true, template: c2Shadow.updateMessageTemplate(messageTemplateMatch[1], body, { actor: body.actor || 'operator' }) });
+    }
+    const messageTemplateUseMatch = path.match(/^\/api\/platforms\/tiktok\/message-templates\/([^/]+)\/use$/);
+    if (req.method === 'POST' && messageTemplateUseMatch) {
+      return send(res, 200, { ok: true, template: c2Shadow.recordMessageTemplateUse(messageTemplateUseMatch[1], { actor: body.actor || 'operator' }) });
+    }
     const c2MessageSyncMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/sync$/);
     if (req.method === 'POST' && c2MessageSyncMatch) {
       return send(res, 200, { ok: true, summary: await c2Shadow.syncMessages(c2MessageSyncMatch[1], { actor: 'operator' }) });
@@ -271,6 +284,12 @@ async function handleApi(req, res, path) {
     }
     if (req.method === 'PUT' && platformWorkflowMatch) {
       return send(res, 200, { ok: true, workflow: c2Shadow.updateInternalWorkflow(platformWorkflowMatch[1], body, { actor: body.actor || 'operator' }) });
+    }
+    if (req.method === 'PUT' && platformFollowupMatch) {
+      return send(res, 200, { ok: true, followup: c2Shadow.scheduleFollowup(platformFollowupMatch[1], body, { actor: body.actor || 'operator' }) });
+    }
+    if (req.method === 'DELETE' && platformFollowupMatch) {
+      return send(res, 200, { ok: true, followup: c2Shadow.cancelFollowup(platformFollowupMatch[1], { actor: body.actor || 'operator' }) });
     }
     const c2StageMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/stage$/);
     if (req.method === 'PUT' && c2StageMatch) {

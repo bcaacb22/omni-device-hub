@@ -213,18 +213,28 @@ export function createC2ShadowService({
       direction = ?, body = ?, media_json = ?, status = ?, sent_at = ?, observed_at = ?,
       metadata = ?, updated_at = ? WHERE id = ?`);
     const stamp = nowIso(clock);
-    const summary = { observed: messages.length, created: 0, updated: 0, ignored: 0 };
+    const summary = { observed: messages.length, created: 0, updated: 0, ignored: 0, followupsCancelled: 0 };
     transaction(db, () => {
+      const pendingFollowup = db.prepare(`SELECT * FROM conversation_followups
+        WHERE conversation_id = ? AND status = 'pending' AND stop_on_reply = 1
+        ORDER BY created_at DESC LIMIT 1`).get(conversation.id);
+      let replyAfterFollowup = false;
       for (const source of messages) {
         if (!source?.id) { summary.ignored += 1; continue; }
         const externalId = String(source.id);
         const direction = cleanDirection(source.direction);
+        const sourceSentAt = source.sent_at == null ? null : String(source.sent_at);
+        if (pendingFollowup && direction === 'inbound' && sourceSentAt) {
+          const sentTime = new Date(sourceSentAt).getTime();
+          const scheduledTime = new Date(pendingFollowup.created_at).getTime();
+          if (Number.isFinite(sentTime) && sentTime > scheduledTime) replyAfterFollowup = true;
+        }
         const values = [
           direction,
           source.body == null ? null : String(source.body),
           json(source.media_url ? [{ url: String(source.media_url), source: 'c2-shadow' }] : []),
           cleanMessageStatus(source.status, direction),
-          source.sent_at == null ? null : String(source.sent_at),
+          sourceSentAt,
           stamp,
           json({ source: 'c2-shadow', c2MessageId: source.tiktok_msg_id == null ? null : String(source.tiktok_msg_id) }),
           stamp
@@ -239,11 +249,19 @@ export function createC2ShadowService({
           summary.created += 1;
         }
       }
+      if (pendingFollowup && replyAfterFollowup) {
+        db.prepare(`UPDATE conversation_followups SET status = 'cancelled', cancelled_at = ?, updated_at = ?
+          WHERE id = ? AND status = 'pending'`).run(stamp, stamp, pendingFollowup.id);
+        summary.followupsCancelled = 1;
+        db.prepare(`INSERT INTO device_events (actor, account_id, event_type, result, detail, created_at)
+          VALUES (?, ?, 'followup.cancelled_on_reply', 'ok', ?, ?)`).run(actor, conversation.account_id,
+            `conversation=${conversation.id} followup=${pendingFollowup.id}`, stamp);
+      }
       db.prepare(`INSERT INTO device_events
         (actor, account_id, event_type, result, detail, created_at)
         VALUES (?, ?, 'c2.shadow.messages', 'ok', ?, ?)`)
         .run(actor, conversation.account_id,
-          `conversation=${conversation.id} observed=${summary.observed} created=${summary.created} updated=${summary.updated} ignored=${summary.ignored}`,
+          `conversation=${conversation.id} observed=${summary.observed} created=${summary.created} updated=${summary.updated} ignored=${summary.ignored} followupsCancelled=${summary.followupsCancelled}`,
           stamp);
     });
     return summary;
@@ -301,8 +319,111 @@ export function createC2ShadowService({
   function listStages() {
     return db.prepare(`SELECT id, key, name, color, position FROM workflow_stages
       WHERE platform = 'tiktok' AND active = 1 ORDER BY position, name`).all().map(row => ({
-        id: row.id, externalId: row.key, name: row.name, color: row.color, position: row.position
-      }));
+      id: row.id, externalId: row.key, name: row.name, color: row.color, position: row.position
+    }));
+  }
+
+  function publicTemplate(row) {
+    return row ? {
+      id: row.id, platform: row.platform, kind: row.kind, name: row.name, body: row.body,
+      shortcut: row.shortcut, scope: row.scope, owner: row.owner, useCount: row.use_count,
+      updatedAt: row.updated_at
+    } : null;
+  }
+
+  function listMessageTemplates({ platform = 'tiktok' } = {}) {
+    return db.prepare(`SELECT * FROM message_templates
+      WHERE active = 1 AND (platform IS NULL OR platform = ?)
+      ORDER BY CASE kind WHEN 'quick' THEN 0 ELSE 1 END, name`)
+      .all(String(platform || 'tiktok').toLowerCase()).map(publicTemplate);
+  }
+
+  function updateMessageTemplate(id, values, { actor = 'operator' } = {}) {
+    const current = db.prepare(`SELECT * FROM message_templates WHERE id = ? AND active = 1`)
+      .get(String(id || ''));
+    if (!current) throw new Error('That message template does not exist.');
+    const name = values.name === undefined ? current.name : String(values.name || '').trim();
+    const body = values.body === undefined ? current.body : String(values.body || '').trim();
+    const shortcut = values.shortcut === undefined ? current.shortcut : (String(values.shortcut || '').trim().toLowerCase() || null);
+    if (!name || name.length > 100) throw new Error('Template name must be between 1 and 100 characters.');
+    if (!body || body.length > 4000) throw new Error('Template body must be between 1 and 4000 characters.');
+    if (shortcut && !/^[a-z0-9_-]{1,30}$/.test(shortcut)) throw new Error('Template shortcut may use letters, numbers, dashes, and underscores.');
+    const stamp = nowIso(clock);
+    db.prepare(`UPDATE message_templates SET name = ?, body = ?, shortcut = ?, updated_at = ? WHERE id = ?`)
+      .run(name, body, shortcut, stamp, current.id);
+    db.prepare(`INSERT INTO device_events (actor, event_type, result, detail, created_at)
+      VALUES (?, 'message.template.updated', 'ok', ?, ?)`).run(actor, `template=${current.id}`, stamp);
+    return publicTemplate(db.prepare(`SELECT * FROM message_templates WHERE id = ?`).get(current.id));
+  }
+
+  function recordMessageTemplateUse(id, { actor = 'operator' } = {}) {
+    const template = db.prepare(`SELECT * FROM message_templates WHERE id = ? AND active = 1`).get(String(id || ''));
+    if (!template) throw new Error('That message template does not exist.');
+    const stamp = nowIso(clock);
+    db.prepare(`UPDATE message_templates SET use_count = use_count + 1, updated_at = ? WHERE id = ?`).run(stamp, template.id);
+    db.prepare(`INSERT INTO device_events (actor, event_type, result, detail, created_at)
+      VALUES (?, 'message.template.used', 'ok', ?, ?)`).run(actor, `template=${template.id}`, stamp);
+    return publicTemplate(db.prepare(`SELECT * FROM message_templates WHERE id = ?`).get(template.id));
+  }
+
+  function publicFollowup(row) {
+    return row ? {
+      id: row.id, conversationId: row.conversation_id, accountId: row.account_id,
+      mode: row.mode, dueAt: row.due_at, templateId: row.template_id, note: row.note,
+      status: row.status, stopOnReply: Boolean(row.stop_on_reply), actor: row.actor,
+      createdAt: row.created_at, updatedAt: row.updated_at
+    } : null;
+  }
+
+  function getFollowup(conversationId) {
+    sourceConversation(conversationId);
+    return publicFollowup(db.prepare(`SELECT * FROM conversation_followups
+      WHERE conversation_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1`)
+      .get(String(conversationId || '')));
+  }
+
+  function scheduleFollowup(conversationId, values, { actor = 'operator' } = {}) {
+    const conversation = sourceConversation(conversationId);
+    const mode = String(values.mode || 'reminder').trim().toLowerCase();
+    if (!['reminder', 'ai_draft', 'approved_template'].includes(mode)) throw new Error('Unknown follow-up mode.');
+    const due = new Date(String(values.dueAt || ''));
+    if (!Number.isFinite(due.getTime()) || due.getTime() <= clock().getTime()) throw new Error('Choose a future follow-up time.');
+    if (due.getTime() > clock().getTime() + 366 * 24 * 60 * 60 * 1000) throw new Error('Follow-ups may be scheduled up to one year ahead.');
+    const templateId = String(values.templateId || '').trim() || null;
+    if (mode === 'approved_template' && !templateId) throw new Error('Choose an approved message template.');
+    if (templateId && !db.prepare(`SELECT 1 FROM message_templates WHERE id = ? AND active = 1`).get(templateId)) {
+      throw new Error('That message template is unavailable.');
+    }
+    const note = String(values.note || '').trim() || null;
+    if (note && note.length > 2000) throw new Error('The follow-up note is too long.');
+    const stamp = nowIso(clock);
+    const id = randomUUID();
+    transaction(db, () => {
+      db.prepare(`UPDATE conversation_followups SET status = 'cancelled', cancelled_at = ?, updated_at = ?
+        WHERE conversation_id = ? AND status = 'pending'`).run(stamp, stamp, conversation.id);
+      db.prepare(`INSERT INTO conversation_followups
+        (id, conversation_id, account_id, mode, due_at, template_id, note, status, stop_on_reply, actor, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`)
+        .run(id, conversation.id, conversation.account_id, mode, due.toISOString(), templateId, note,
+          values.stopOnReply === false ? 0 : 1, actor, stamp, stamp);
+      db.prepare(`INSERT INTO device_events (actor, account_id, event_type, result, detail, created_at)
+        VALUES (?, ?, 'followup.scheduled', 'ok', ?, ?)`).run(actor, conversation.account_id,
+          `conversation=${conversation.id} mode=${mode} due=${due.toISOString()}`, stamp);
+    });
+    return getFollowup(conversation.id);
+  }
+
+  function cancelFollowup(conversationId, { actor = 'operator' } = {}) {
+    const conversation = sourceConversation(conversationId);
+    const current = getFollowup(conversation.id);
+    if (!current) return null;
+    const stamp = nowIso(clock);
+    db.prepare(`UPDATE conversation_followups SET status = 'cancelled', cancelled_at = ?, updated_at = ?
+      WHERE id = ? AND status = 'pending'`).run(stamp, stamp, current.id);
+    db.prepare(`INSERT INTO device_events (actor, account_id, event_type, result, detail, created_at)
+      VALUES (?, ?, 'followup.cancelled', 'ok', ?, ?)`).run(actor, conversation.account_id,
+        `conversation=${conversation.id} followup=${current.id}`, stamp);
+    return null;
   }
 
   function getWorkflow(conversationId) {
@@ -323,7 +444,8 @@ export function createC2ShadowService({
       status: conversation.status,
       unreadCount: conversation.unread_count,
       labels,
-      notes
+      notes,
+      followup: getFollowup(conversation.id)
     };
   }
 
@@ -529,6 +651,8 @@ export function createC2ShadowService({
   return {
     status, syncConversations, syncMessages, syncStages, listConversations, listMessages, listStages,
     getWorkflow, updateInternalWorkflow, setStage, setLabels, addNote, setConversationState,
+    listMessageTemplates, updateMessageTemplate, recordMessageTemplateUse,
+    getFollowup, scheduleFollowup, cancelFollowup,
     queueReply, getReplyAction, approveAndExecuteReply
   };
 }

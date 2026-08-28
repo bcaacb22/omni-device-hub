@@ -23,7 +23,8 @@ describe('Unified Inbox UI', () => {
       'sendTikTokMessage', 'replyApprovalCard', 'contextPriority', 'contextStage', 'contextOwner',
       'contextFollowup', 'conversationLabels', 'conversationLabelDraft', 'addConversationLabel',
       'conversationNotes', 'conversationNoteDraft', 'addConversationNote', 'markConversationRead',
-      'archiveConversation', 'workflowFeedback', 'backToInboxQueue'
+      'archiveConversation', 'workflowFeedback', 'backToInboxQueue', 'followupDialog', 'followupForm',
+      'followupDueAt', 'followupMode', 'followupTemplate', 'followupStopOnReply', 'cancelExistingFollowup'
     ]) assert.ok(ids.has(id), `missing inbox control #${id}`);
     assert.match(html, /<script src="\/inbox\.js"><\/script>/);
   });
@@ -72,8 +73,13 @@ describe('Unified Inbox UI', () => {
     assert.match(js, /assignedOperator: event\.target\.value\.trim\(\)/);
     assert.match(js, /markRead: true/);
     assert.match(js, /archived: !selectedWorkflow\?\.archived/);
-    assert.match(html, /Follow-ups next/);
+    assert.match(html, /Schedule follow-up/);
     assert.match(html, /id="contextFollowup"[^>]+disabled/);
+    assert.match(js, /message-templates/);
+    assert.match(js, /workflowEndpoint\('followup'\)/);
+    assert.match(js, /stopOnReply/);
+    assert.match(js, /'DELETE'/);
+    assert.match(html, /Nothing sends automatically/);
     assert.doesNotMatch(js, /https?:\/\/[^'"`]*c2/i);
   });
 
