@@ -16,9 +16,11 @@
       "extractDir": "/srv/redroid/duoplus-extracts/A2-kZC51/20260827T045046Z",
       "appArchiveSha256": "e39ca8e852635c39dd2cc8ea9998c1de2c628ff26d5d71b26fb32d9df4f8fba2",
       "identityArchiveSha256": "a91ff305db3856300a85f3ab8d5aea5e3906aaf7f6b314cbccf34922b72323bd",
-      "tiktok": { "username": "cardforlife6", "session": "authenticated", "versionCode": "2024503020" },
+      "tiktok": { "username": "cardforlife6", "session": "authenticated", "versionCode": "2024503020", "runtime": "authenticated_profile_proven;android15_video_renderer_defect_open" },
       "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
-      "proxyBinding": { "status": "unresolved", "proxyId": null }
+      "proxyBinding": { "status": "matched_from_preserved_assignment_and_checked", "proxyId": 50, "host": "72.1.182.188", "port": 5985, "protocol": "socks5" },
+      "mappingNote": "Recovered from archived assignment 13: account 13 -> retired Duo device 5 (kZC51/A2) -> proxy 13. Canonical SOCKS5 twin is proxy 50; both transports returned the exact endpoint IP.",
+      "validationNote": "Authenticated @cardforlife6 profile was visually proven on the Android 15 canary and the Omni session was confirmed. Two extended video-feed holds reproduced the upstream ReDroid 15 SurfaceFlinger YV12/ANGLE defect: RenderEngine aborts while importing format 0x32315659. This is an image-wide video renderer defect, not an account-profile or credential failure."
     },
     {
       "sourcePhone": "A3", "sourceId": "BzlI8", "android": "15",
@@ -41,7 +43,8 @@
       "identityArchiveSha256": "52367d43589a2a985bccd42a7e7cee0e8fc54488fa45ba54abcc6b16d55f6b32",
       "tiktok": { "username": "card4life38", "session": "authenticated", "versionCode": "2024503020" },
       "instagram": { "username": "meetspeedyy", "session": "authenticated", "versionCode": "383611231" },
-      "proxyBinding": { "status": "matched_and_checked", "proxyId": 1, "host": "107.180.182.243", "port": 5914 }
+      "proxyBinding": { "status": "canonical_socks5_checked;android_egress_reconnect_failed_2026-08-28", "proxyId": 55, "host": "107.180.182.243", "port": 5914, "protocol": "socks5" },
+      "validationNote": "The extracted TikTok and Instagram sessions remain cataloged as authenticated from prior visual validation. During the 2026-08-28 recheck, canonical SOCKS5 proxy 55 passed the worker-side exact exit check, but Android produced no egress after two VPN attempts; A5 was therefore not left active and A2 was restored."
     },
     {
       "sourcePhone": "A6", "sourceId": "awIpn", "android": "15",
@@ -81,12 +84,12 @@
         "session": "authenticated",
         "sourceVersionCode": "2024204030",
         "validatedVersionCode": "2024503020",
-        "runtime": "profile_visible_but_process_exits_during_extended_hold"
+        "runtime": "stable_after_verified_app_upgrade_and_cache_self_repair"
       },
       "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
       "proxyBinding": { "status": "matched_and_checked", "proxyId": 6, "host": "45.56.154.68", "port": 6266 },
       "mappingNote": "Observed username includes the final e in millionaire; imported username does not.",
-      "validationNote": "Authenticated profile was visually proven after upgrading the verified app binary. The extracted 42.4.3 build destabilized Android services; the upgraded app also exited during the 2026-08-28 45-second hold and system_server changed from PID 215533 to 218064, so A9 requires runtime repair before production actions."
+      "validationNote": "Authenticated profile was visually proven after upgrading the verified app binary. Initial runs exposed one corrupt, self-deleting KEVA cache record and transient Android service restarts. The clean 2026-08-28 retest held TikTok for 55 seconds with system_server unchanged at PID 218064 and TikTok still alive (PID 223112)."
     }
   ]
 }

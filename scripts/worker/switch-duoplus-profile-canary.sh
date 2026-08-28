@@ -6,6 +6,7 @@ extract_dir=${DUO_EXTRACT_DIR:?Set DUO_EXTRACT_DIR.}
 proxy_id=${OMNI_PROXY_ID:?Set OMNI_PROXY_ID.}
 proxy_host=${OMNI_PROXY_HOST:?Set OMNI_PROXY_HOST.}
 proxy_port=${OMNI_PROXY_PORT:?Set OMNI_PROXY_PORT.}
+proxy_protocol=${OMNI_PROXY_PROTOCOL:-retain}
 expected_ip=${OMNI_EXPECTED_EXIT_IP:?Set OMNI_EXPECTED_EXIT_IP.}
 tiktok_version=${OMNI_TIKTOK_VERSION:?Set OMNI_TIKTOK_VERSION.}
 serial=${OMNI_ADB_SERIAL:-127.0.0.1:5561}
@@ -19,6 +20,7 @@ env_file=$env_dir/omni-device-15-canary.env
 [[ "$proxy_id" =~ ^[0-9]+$ ]]
 [[ "$proxy_host" =~ ^[A-Za-z0-9.-]+$ ]]
 [[ "$proxy_port" =~ ^[0-9]+$ ]]
+[[ "$proxy_protocol" =~ ^(retain|http|socks5)$ ]]
 [[ "$expected_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$tiktok_version" =~ ^[0-9]+$ ]]
 [[ "$(docker inspect -f '{{.State.Status}}' "$container")" == running ]]
@@ -48,6 +50,7 @@ sleep 45
 focus=$(adb -s "$serial" shell dumpsys window | sed -n '/mCurrentFocus/{p;q;}')
 [[ "$focus" == *com.scheler.superproxy* ]] || { echo "FAILED=superproxy_not_foreground"; exit 1; }
 OMNI_ADB_SERIAL="$serial" OMNI_PROFILE_NAME="$profile" OMNI_PROXY_HOST="$proxy_host" OMNI_PROXY_PORT="$proxy_port" \
+  OMNI_PROXY_PROTOCOL="$proxy_protocol" \
   /usr/local/bin/edit-visible-superproxy.sh
 adb -s "$serial" shell am force-stop com.scheler.superproxy
 

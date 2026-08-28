@@ -4,11 +4,13 @@ serial=${OMNI_ADB_SERIAL:-127.0.0.1:5561}
 profile=${OMNI_PROFILE_NAME:?Set OMNI_PROFILE_NAME.}
 host=${OMNI_PROXY_HOST:?Set OMNI_PROXY_HOST.}
 port=${OMNI_PROXY_PORT:?Set OMNI_PROXY_PORT.}
+protocol=${OMNI_PROXY_PROTOCOL:-retain}
 adb=(adb -s "$serial")
 
 [[ "$profile" =~ ^A[0-9]+$ ]]
 [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]]
 [[ "$port" =~ ^[0-9]+$ ]]
+[[ "$protocol" =~ ^(retain|http|socks5)$ ]]
 focus=$("${adb[@]}" shell dumpsys window | sed -n '/mCurrentFocus/{p;q;}')
 [[ "$focus" == *com.scheler.superproxy* ]] || { echo FAILED=superproxy_not_foreground; exit 1; }
 
@@ -29,6 +31,20 @@ if "${adb[@]}" shell dumpsys connectivity | grep -q 'VPN CONNECTED'; then
 fi
 "${adb[@]}" shell input tap 672 104
 sleep 3
+case "$protocol" in
+  http)
+    "${adb[@]}" shell input tap 360 395
+    sleep 1
+    "${adb[@]}" shell input tap 120 512
+    sleep 1
+    ;;
+  socks5)
+    "${adb[@]}" shell input tap 360 395
+    sleep 1
+    "${adb[@]}" shell input tap 120 704
+    sleep 1
+    ;;
+esac
 clear_and_type 220 259 "Proxy%s${profile#A}"
 clear_and_type 220 531 "$host"
 clear_and_type 220 668 "$port"
@@ -37,5 +53,6 @@ clear_and_type 220 668 "$port"
 sleep 5
 echo "PROFILE=$profile"
 echo "PROXY_ENDPOINT=$host:$port"
+echo "PROTOCOL_MODE=$protocol"
 echo AUTH_MODE=retained
 echo VISIBLE_PROXY_EDIT=ok
