@@ -264,6 +264,8 @@
     if (filter === 'unread') return Number(conversation.unreadCount) > 0;
     if (filter === 'needs_reply') return conversation.status === 'needs_reply' || conversation.lastMessageDirection === 'inbound';
     if (filter === 'priority') return ['high', 'urgent'].includes(localPriority.get(conversation.id) || conversation.priority);
+    if (filter === 'followup') return Boolean(conversation.followup);
+    if (filter === 'overdue') return Boolean(conversation.followup?.dueAt) && new Date(conversation.followup.dueAt).getTime() <= Date.now();
     if (filter === 'archived') return Boolean(conversation.archived);
     return !conversation.archived;
   }
@@ -286,11 +288,13 @@
       const peer = conversation.peerDisplayName || conversation.peerUsername || 'Unknown peer';
       const priority = localPriority.get(conversation.id) || conversation.priority || 'normal';
       const needsReply = conversation.status === 'needs_reply' || conversation.lastMessageDirection === 'inbound';
+      const followupDue = conversation.followup?.dueAt ? new Date(conversation.followup.dueAt).getTime() : 0;
+      const followupOverdue = followupDue > 0 && followupDue <= Date.now();
       return `<button type="button" class="conversationRow ${conversation.id === selectedId ? 'selected' : ''}" data-conversation-id="${escapeHtml(conversation.id)}" aria-pressed="${conversation.id === selectedId}">
         <span class="conversationRail ${priority === 'urgent' ? 'urgent' : priority === 'high' ? 'high' : ''}" aria-hidden="true"></span>
         <span class="queueAvatar">${escapeHtml(initial(peer))}</span>
         <span class="conversationCopy"><span class="conversationTopline"><strong>${escapeHtml(peer)}</strong><time datetime="${escapeHtml(conversation.lastMessageAt || '')}">${escapeHtml(timeLabel(conversation.lastMessageAt))}</time></span><span class="conversationAccount">@${escapeHtml(conversation.accountUsername || 'unknown')} → @${escapeHtml(conversation.peerUsername || 'unknown')}</span><span class="conversationPreview ${needsReply ? 'needsReply' : ''}">${conversation.lastMessageDirection === 'outbound' ? '<b>You:</b> ' : ''}${escapeHtml(conversation.lastMessageText || 'No message preview')}</span></span>
-        <span class="conversationSignals">${Number(conversation.unreadCount) > 0 ? `<b class="unreadCount">${escapeHtml(conversation.unreadCount)}</b>` : ''}${needsReply ? '<em>reply</em>' : ''}</span>
+        <span class="conversationSignals">${Number(conversation.unreadCount) > 0 ? `<b class="unreadCount">${escapeHtml(conversation.unreadCount)}</b>` : ''}${conversation.followup ? `<em class="followupSignal ${followupOverdue ? 'overdue' : ''}" title="${escapeHtml(conversation.followup.note || 'Scheduled follow-up')}">${followupOverdue ? 'overdue' : escapeHtml(timeLabel(conversation.followup.dueAt))}</em>` : ''}${needsReply ? '<em>reply</em>' : ''}</span>
       </button>`;
     }).join('');
     queue.querySelectorAll('[data-conversation-id]').forEach(button => {
@@ -602,6 +606,9 @@
         actor: 'operator'
       }, 'PUT');
       selectedWorkflow.followup = result.followup;
+      const conversation = selectedConversation();
+      if (conversation) conversation.followup = result.followup;
+      renderQueue();
       pick('#followupDialog').close();
       showWorkflowFeedback('Follow-up scheduled', 'success');
       renderWorkflow();
@@ -616,6 +623,9 @@
     try {
       await request(workflowEndpoint('followup'), { actor: 'operator' }, 'DELETE');
       selectedWorkflow.followup = null;
+      const conversation = selectedConversation();
+      if (conversation) conversation.followup = null;
+      renderQueue();
       pick('#followupDialog').close();
       showWorkflowFeedback('Follow-up cancelled', 'success');
       renderWorkflow();

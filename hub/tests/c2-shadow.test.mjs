@@ -225,6 +225,8 @@ describe('C2 TikTok read-only shadow adapter', () => {
       assert.equal(first.mode, 'reminder');
       assert.equal(first.stopOnReply, true);
       assert.equal(h.service.getWorkflow(conversation.id).followup.id, first.id);
+      assert.equal(h.service.listConversations()[0].followup.id, first.id);
+      assert.equal(h.service.listConversations()[0].followup.dueAt, '2026-08-26T14:00:00.000Z');
 
       const template = h.service.listMessageTemplates().find(item => item.shortcut === 'followup');
       const second = h.service.scheduleFollowup(conversation.id, {
@@ -234,6 +236,7 @@ describe('C2 TikTok read-only shadow adapter', () => {
       assert.equal(h.db.prepare(`SELECT status FROM conversation_followups WHERE id = ?`).get(first.id).status, 'cancelled');
       assert.equal(h.service.cancelFollowup(conversation.id, { actor: 'tim' }), null);
       assert.equal(h.service.getFollowup(conversation.id), null);
+      assert.equal(h.service.listConversations()[0].followup, null);
       assert.equal(h.calls.filter(call => call.options.method !== 'GET').length, 0);
     } finally { h.db.close(); }
   });

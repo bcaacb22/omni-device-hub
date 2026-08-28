@@ -270,9 +270,14 @@ export function createC2ShadowService({
   function listConversations({ accountId = null } = {}) {
     const where = accountId ? 'WHERE c.account_id = ?' : '';
     const parameters = accountId ? [Number(accountId)] : [];
-    return db.prepare(`SELECT c.*, a.username, a.display_name AS account_display_name
+    return db.prepare(`SELECT c.*, a.username, a.display_name AS account_display_name,
+      f.id AS followup_id, f.mode AS followup_mode, f.due_at AS followup_due_at,
+      f.template_id AS followup_template_id, f.note AS followup_note,
+      f.stop_on_reply AS followup_stop_on_reply, f.actor AS followup_actor,
+      f.created_at AS followup_created_at, f.updated_at AS followup_updated_at
       FROM platform_conversations c
       JOIN platform_accounts a ON a.id = c.account_id
+      LEFT JOIN conversation_followups f ON f.conversation_id = c.id AND f.status = 'pending'
       ${where}
       ORDER BY COALESCE(c.last_message_at, c.updated_at) DESC`).all(...parameters).map(row => ({
         id: row.id,
@@ -292,7 +297,13 @@ export function createC2ShadowService({
         lastMessageText: row.last_message_text,
         lastMessageAt: row.last_message_at,
         lastMessageDirection: row.last_message_direction,
-        updatedAt: row.updated_at
+        updatedAt: row.updated_at,
+        followup: row.followup_id ? {
+          id: row.followup_id, conversationId: row.id, accountId: row.account_id,
+          mode: row.followup_mode, dueAt: row.followup_due_at, templateId: row.followup_template_id,
+          note: row.followup_note, status: 'pending', stopOnReply: Boolean(row.followup_stop_on_reply),
+          actor: row.followup_actor, createdAt: row.followup_created_at, updatedAt: row.followup_updated_at
+        } : null
       }));
   }
 

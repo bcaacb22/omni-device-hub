@@ -37,7 +37,7 @@ describe('Unified Inbox UI', () => {
     assert.match(js, /\/api\/platforms\/tiktok\/c2-shadow\/sync/);
     assert.match(js, /conversations\/\$\{encodeURIComponent\(conversationId\)\}\/sync/);
     assert.match(js, /conversations\/\$\{encodeURIComponent\(conversationId\)\}\/messages/);
-    for (const filter of ['all', 'unread', 'needs_reply', 'priority', 'archived']) {
+    for (const filter of ['all', 'unread', 'needs_reply', 'priority', 'followup', 'overdue', 'archived']) {
       assert.match(html, new RegExp(`data-inbox-filter="${filter}"`));
     }
     assert.match(js, /accountUsername, conversation\.peerUsername, conversation\.peerDisplayName, conversation\.lastMessageText/);
@@ -82,6 +82,9 @@ describe('Unified Inbox UI', () => {
     assert.match(js, /message-templates/);
     assert.match(js, /workflowEndpoint\('followup'\)/);
     assert.match(js, /stopOnReply/);
+    assert.match(js, /conversation\.followup\?\.dueAt/);
+    assert.match(js, /filter === 'overdue'/);
+    assert.match(css, /\.followupSignal\.overdue/);
     assert.match(js, /'DELETE'/);
     assert.match(html, /Nothing sends automatically/);
     assert.doesNotMatch(js, /https?:\/\/[^'"`]*c2/i);
