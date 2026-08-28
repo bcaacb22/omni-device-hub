@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+serial=${OMNI_ADB_SERIAL:-127.0.0.1:5561}
+profile=${OMNI_PROFILE_NAME:?Set OMNI_PROFILE_NAME.}
+host=${OMNI_PROXY_HOST:?Set OMNI_PROXY_HOST.}
+port=${OMNI_PROXY_PORT:?Set OMNI_PROXY_PORT.}
+adb=(adb -s "$serial")
+
+[[ "$profile" =~ ^A[0-9]+$ ]]
+[[ "$host" =~ ^[A-Za-z0-9.-]+$ ]]
+[[ "$port" =~ ^[0-9]+$ ]]
+focus=$("${adb[@]}" shell dumpsys window | sed -n '/mCurrentFocus/{p;q;}')
+[[ "$focus" == *com.scheler.superproxy* ]] || { echo FAILED=superproxy_not_foreground; exit 1; }
+
+clear_and_type() {
+  local x=$1 y=$2 value=$3
+  "${adb[@]}" shell input tap "$x" "$y"
+  "${adb[@]}" shell input keycombination 113 29
+  "${adb[@]}" shell input text "$value"
+}
+
+# Super Proxy may resume on its proxy list or on profile detail. The row body
+# runs a browser test; the chevron opens detail and is inert on detail fields.
+"${adb[@]}" shell input tap 672 250
+sleep 3
+if "${adb[@]}" shell dumpsys connectivity | grep -q 'VPN CONNECTED'; then
+  "${adb[@]}" shell input tap 360 882
+  sleep 3
+fi
+"${adb[@]}" shell input tap 672 104
+sleep 3
+clear_and_type 220 259 "Proxy%s${profile#A}"
+clear_and_type 220 531 "$host"
+clear_and_type 220 668 "$port"
+"${adb[@]}" shell input keyevent 4
+"${adb[@]}" shell input tap 672 104
+sleep 5
+echo "PROFILE=$profile"
+echo "PROXY_ENDPOINT=$host:$port"
+echo AUTH_MODE=retained
+echo VISIBLE_PROXY_EDIT=ok

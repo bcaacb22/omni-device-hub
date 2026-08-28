@@ -1,0 +1,18 @@
+[Unit]
+Description=RealOmni Super Proxy VPN guard for Android 15 canary
+Documentation=https://github.com/remote-android/redroid-doc
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+Environment=OMNI_CONTAINER=omni-device-15-canary
+EnvironmentFile=-/etc/realomni/omni-device-15-canary.env
+ExecStart=/usr/local/bin/omni-pilot-vpn-guard.sh
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

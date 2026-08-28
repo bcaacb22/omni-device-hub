@@ -4,11 +4,15 @@ set -euo pipefail
 package_name="${1:-}"
 version_code="${2:-}"
 adb_serial="${3:-}"
-archive_root="/var/lib/omni-hub/apks"
+archive_root=${OMNI_ARCHIVE_ROOT:-/var/lib/omni-hub/apks}
 
 case "$package_name" in
   com.instagram.android|com.zhiliaoapp.musically) ;;
   *) echo "FAILED=package_not_approved"; exit 2 ;;
+esac
+case "$archive_root" in
+  /var/lib/omni-hub/apks|/srv/redroid/apks/duoplus-source) ;;
+  *) echo "FAILED=archive_root_not_approved"; exit 2 ;;
 esac
 [[ "$version_code" =~ ^[0-9]+$ ]] || { echo "FAILED=invalid_version_code"; exit 2; }
 [[ "$adb_serial" =~ ^127\.0\.0\.1:[0-9]+$ ]] || { echo "FAILED=invalid_adb_serial"; exit 2; }
@@ -32,7 +36,10 @@ mapfile -t apks < <(find "$work" -maxdepth 1 -type f -name '*.apk' -print | sort
 (( ${#apks[@]} > 0 )) || { echo "FAILED=no_apks"; exit 4; }
 
 adb -s "$adb_serial" get-state | grep -qx device
-adb -s "$adb_serial" install-multiple -r "${apks[@]}"
+# Account profiles must run against the exact package version they were
+# extracted from. Allow a downgrade only after the approved archive and every
+# APK in it have passed the checksum gate above.
+adb -s "$adb_serial" install-multiple -r -d "${apks[@]}"
 installed_code="$(adb -s "$adb_serial" shell dumpsys package "$package_name" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1 | tr -d '\r')"
 [[ "$installed_code" == "$version_code" ]] || {
   echo "FAILED=installed_version_mismatch expected=$version_code observed=${installed_code:-missing}"

@@ -16,7 +16,7 @@ export const WORKER = {
 
 // Every worker-local ADB endpoint the Hub should connect to. Additional ReDroid
 // devices belong here (for example device 2 on the lockdown-safe bridge at 5558).
-export const DEFAULT_ADB_ENDPOINTS = (process.env.OMNI_ADB_ENDPOINTS || '127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557')
+export const DEFAULT_ADB_ENDPOINTS = (process.env.OMNI_ADB_ENDPOINTS || '127.0.0.1:5556,127.0.0.1:5555,127.0.0.1:5557,127.0.0.1:5558,127.0.0.1:5561')
   .split(',')
   .map(value => value.trim())
   .filter(Boolean);
@@ -84,7 +84,7 @@ export function classifyAdbDevice(device) {
 
 export function acceptLiveAdbDevice(device, registeredSerials = []) {
   const serial = String(device?.serial || '').trim();
-  if (!serial || isEmulatorSerial(serial)) return false;
+  if (!serial || device?.state !== 'device' || isEmulatorSerial(serial) || !isWorkerSerial(serial)) return false;
   const registered = new Set((registeredSerials || []).map(value => String(value || '').trim()).filter(Boolean));
   if (registered.has(serial)) return true;
   if (isWorkerSerial(serial) && [...registered].some(value => isWorkerSerial(value))) return true;

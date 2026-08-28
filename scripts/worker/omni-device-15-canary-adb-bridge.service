@@ -1,0 +1,17 @@
+[Unit]
+Description=RealOmni lockdown-safe ADB bridge for Android 15 canary
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+Environment=OMNI_CONTAINER=omni-device-15-canary
+Environment=OMNI_BRIDGE_PORT=5561
+ExecStart=/usr/bin/python3 /usr/local/bin/omni-adb-bridge.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

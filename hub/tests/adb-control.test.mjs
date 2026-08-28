@@ -21,6 +21,13 @@ describe('in-process ADB control', () => {
     assert.deepEqual(live.map(device => device.serial), ['127.0.0.1:5557']);
   });
 
+  test('rejects offline and unconfigured ReDroid transports', () => {
+    const redroid = { details: { product: 'redroid_x86_64_only', model: 'redroid15_x86_64_only' } };
+    assert.equal(acceptLiveAdbDevice({ ...redroid, serial: '127.0.0.1:5561', state: 'offline' }), false);
+    assert.equal(acceptLiveAdbDevice({ ...redroid, serial: '127.0.0.1:5599', state: 'device' }), false);
+    assert.equal(acceptLiveAdbDevice({ ...redroid, serial: '127.0.0.1:5561', state: 'device' }), true);
+  });
+
   test('collapses worker ADB aliases to the lockdown-safe bridge', () => {
     const collapsed = preferredWorkerDevice([
       { serial: '127.0.0.1:5557', state: 'device' },

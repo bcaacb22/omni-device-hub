@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "authority": "observed application sessions",
+  "profiles": [
+    {
+      "sourcePhone": "A1", "sourceId": "Qg56Y", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A1-Qg56Y/20260825T205928Z",
+      "appArchiveSha256": "3902a376eddcf1d3585ceccbc684243577cf53032f1ed3d78440f7ace8b3be86",
+      "identityArchiveSha256": "dfb0f9495e0025909cbf6484529b7b3e22742c8106a04e07aeaa25fb4148b817",
+      "tiktok": { "username": "rocketlegend123", "session": "authenticated", "versionCode": "2024204030" },
+      "instagram": { "username": null, "session": "not_validated", "versionCode": "383611231" },
+      "proxyBinding": { "status": "matched_and_checked", "proxyId": 14, "host": "9.142.30.169", "port": 5827 }
+    },
+    {
+      "sourcePhone": "A2", "sourceId": "kZC51", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A2-kZC51/20260827T045046Z",
+      "appArchiveSha256": "e39ca8e852635c39dd2cc8ea9998c1de2c628ff26d5d71b26fb32d9df4f8fba2",
+      "identityArchiveSha256": "a91ff305db3856300a85f3ab8d5aea5e3906aaf7f6b314cbccf34922b72323bd",
+      "tiktok": { "username": "cardforlife6", "session": "authenticated", "versionCode": "2024503020" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "unresolved", "proxyId": null }
+    },
+    {
+      "sourcePhone": "A3", "sourceId": "BzlI8", "android": "15",
+      "excluded": true, "reason": "TikTok account banned; no profile extraction requested"
+    },
+    {
+      "sourcePhone": "A4", "sourceId": "TAngT", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A4-TAngT/20260827T050719Z",
+      "appArchiveSha256": "cde8e09a71cb1f5ec8ad675b0b3c14cae8a22d9c8504919db65475e5d3df1f22",
+      "identityArchiveSha256": "484b12dcddfd6ab93889ffd9da52be1259596eee198c99bc53880298080bb156",
+      "tiktok": { "username": "funnypokerguy", "session": "authenticated", "versionCode": "2024503020" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "matched_and_checked", "proxyId": 28, "host": "45.56.176.92", "port": 7670 },
+      "mappingNote": "Observed username conflicts with imported A4/A5 labels; observed app identity is authoritative."
+    },
+    {
+      "sourcePhone": "A5", "sourceId": "ErOlw", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A5-ErOlw/20260827T052648Z",
+      "appArchiveSha256": "4bce06db9ea8489637f7b1f2b991c560af7ee3e0c16eb9b9c604320fe96f9038",
+      "identityArchiveSha256": "52367d43589a2a985bccd42a7e7cee0e8fc54488fa45ba54abcc6b16d55f6b32",
+      "tiktok": { "username": "card4life38", "session": "authenticated", "versionCode": "2024503020" },
+      "instagram": { "username": "meetspeedyy", "session": "authenticated", "versionCode": "383611231" },
+      "proxyBinding": { "status": "matched_and_checked", "proxyId": 1, "host": "107.180.182.243", "port": 5914 }
+    },
+    {
+      "sourcePhone": "A6", "sourceId": "awIpn", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A6-awIpn/20260827T123250Z",
+      "appArchiveSha256": "46192272dfa588faca4019248ca475b055caab7410ab3b6520a6025acc2ef595",
+      "identityArchiveSha256": "5480fcc4d3d4d3cab1d79328ac99786299770136a573310786aaddc8c84caa34",
+      "tiktok": { "username": "funnyguy2483", "session": "authenticated", "versionCode": "2024503020" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "matched_and_checked", "proxyId": 2, "host": "45.56.130.187", "port": 6976 }
+    },
+    {
+      "sourcePhone": "A7", "sourceId": "KF9CY", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A7-KF9CY/20260827T124802Z",
+      "appArchiveSha256": "2515a9012172c799fff0bfda51ce9fe66514f48de7f668ad82a4df32af3fe67e",
+      "identityArchiveSha256": "d130ff2b2b96a68376f1aa7de857fe280f259f44c8595dbef187b5854444b9be",
+      "tiktok": { "username": "cardguylife", "session": "authenticated", "versionCode": "2024503020" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "matched_and_checked", "proxyId": 9, "host": "45.56.171.156", "port": 7657 }
+    },
+    {
+      "sourcePhone": "A8", "sourceId": "N5hao", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A8-N5hao/20260827T125724Z",
+      "appArchiveSha256": "473dd2b2311331652457c4786a80e3f9bf49b68331f65a7d50469602764973be",
+      "identityArchiveSha256": "9ec803e86cb6f4e1958bd598684112350c87743326d3e77bd8b4bcccece7f551",
+      "tiktok": { "username": "funny4life8", "session": "authenticated", "versionCode": "2024503020" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "matched_and_checked", "proxyId": 58, "host": "45.56.136.249", "port": 8681, "protocol": "socks5" },
+      "validationNote": "HTTP produced no Android egress. SOCKS5 produced the exact assigned exit IP with lockdown enabled."
+    },
+    {
+      "sourcePhone": "A9", "sourceId": "1afFy", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A9-1afFy/20260827T130940Z",
+      "appArchiveSha256": "8e62d6ba17b8b4244a7689234e485d09534545a576f54b7a13d7166ce464ed77",
+      "identityArchiveSha256": "4197eafc819226c4d02a09b5fdb032f3fb8a603b0c7161065974063b7400d064",
+      "tiktok": {
+        "username": "futuremillionairepkr",
+        "session": "authenticated",
+        "sourceVersionCode": "2024204030",
+        "validatedVersionCode": "2024503020",
+        "runtime": "profile_visible_but_process_exits_during_extended_hold"
+      },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "matched_and_checked", "proxyId": 6, "host": "45.56.154.68", "port": 6266 },
+      "mappingNote": "Observed username includes the final e in millionaire; imported username does not.",
+      "validationNote": "Authenticated profile was visually proven after upgrading the verified app binary. The extracted 42.4.3 build destabilized Android services; the upgraded app still exited during the 45-second hold, so A9 requires runtime repair before production actions."
+    }
+  ]
+}
