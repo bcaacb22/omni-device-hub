@@ -164,6 +164,10 @@
       "validationNote": "Extraction completed with 5,734 app-profile files and 114 identity files; archive and checksum tests passed. The live TikTok profile screen visually proved the authenticated @card4life3 session. Instagram opened the Join Instagram screen and is recorded as logged out. Canonical SOCKS5 proxy 47 returned the exact endpoint exit IP in 266 ms."
     },
     {
+      "sourcePhone": "A18", "sourceId": null, "android": "15",
+      "excluded": true, "reason": "TikTok account banned; operator explicitly excluded A18 from extraction"
+    },
+    {
       "sourcePhone": "A19", "sourceId": "j6d29", "android": "15",
       "extractDir": "/srv/redroid/duoplus-extracts/A19-j6d29/20260829T173256Z",
       "appArchiveSha256": "f2ea3633020fa2907817003f837a98a5dfb001d8a6d4e9bafe9b1f6004fd872a",
