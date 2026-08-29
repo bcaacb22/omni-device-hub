@@ -142,6 +142,16 @@
       "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 45, "host": "23.229.21.201", "port": 8423, "protocol": "socks5" },
       "mappingNote": "The imported A15 username is perfenov.fm51, while the live authenticated TikTok identity is @parfenov.fm51o. The live identity is authoritative for the migration record.",
       "validationNote": "Extraction completed with 5,565 app-profile files and 114 identity files; archive and checksum tests passed. The live TikTok profile screen visually proved the authenticated @parfenov.fm51o session. Instagram opened its login screen and is recorded as logged out. Canonical SOCKS5 proxy 45 returned the exact endpoint exit IP in 122 ms."
+    },
+    {
+      "sourcePhone": "A16", "sourceId": "t10Kp", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A16-t10Kp/20260829T171252Z",
+      "appArchiveSha256": "584f71e736659bc106da44abf4995136da796d14a71fa003bfee0076639acfed",
+      "identityArchiveSha256": "a258350fa3114cb9ffee49366af5273e861cc897ce5c21861ec8a2b9d3061b5d",
+      "tiktok": { "username": "card4life5", "session": "logged_out_recognized_account", "versionCode": "2024204030" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 46, "host": "45.56.151.112", "port": 7465, "protocol": "socks5" },
+      "validationNote": "Extraction completed with 4,748 app-profile files and 114 identity files; archive and checksum tests passed. TikTok opened a Welcome back card4life5 login screen, proving remembered account identity but not an authenticated session. Instagram opened its login screen. Canonical SOCKS5 proxy 46 returned the exact endpoint exit IP in 265 ms."
     }
   ]
 }
