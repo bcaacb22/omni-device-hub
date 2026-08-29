@@ -186,6 +186,16 @@
       "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
       "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 51, "host": "45.56.160.40", "port": 7583, "protocol": "socks5" },
       "validationNote": "Extraction completed with 3,567 app-profile files and 114 identity files; archive and checksum tests passed. TikTok opened its generic login screen with no remembered account identity displayed, and Instagram opened its login screen; both are recorded as logged out. Canonical SOCKS5 proxy 51 returned the exact endpoint exit IP in 276 ms."
+    },
+    {
+      "sourcePhone": "A21", "sourceId": "xnU5U", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A21-xnU5U/20260829T192514Z",
+      "appArchiveSha256": "42362e56f0a02ffaf232d36ad826ad2da2c549e490dde6c19e8924a6242a9a59",
+      "identityArchiveSha256": "a5b1f81746befe0c5fef3c134f5e5f572eb9bc14bdb668d418ccf5a923abf695",
+      "tiktok": { "username": "gameguy217", "displayName": "gameguy", "session": "authenticated", "versionCode": "2024503020" },
+      "instagram": { "username": "funnyspeedyy", "displayName": "Pooer speedy", "session": "authenticated", "versionCode": "383611231" },
+      "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 52, "host": "45.56.159.36", "port": 7825, "protocol": "socks5" },
+      "validationNote": "Extraction completed with 10,396 app-profile entries and 114 identity entries; both archives opened successfully and every SHA256SUMS entry passed. The live TikTok profile screen visually proved the authenticated @gameguy217 session. The live Instagram profile screen visually proved the authenticated @funnyspeedyy session. Canonical SOCKS5 proxy 52 returned the exact endpoint exit IP in 275 ms."
     }
   ]
 }
