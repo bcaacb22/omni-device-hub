@@ -100,6 +100,17 @@
       "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
       "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 40, "host": "45.56.150.134", "port": 7054, "protocol": "socks5" },
       "validationNote": "The original DuoPlus A10/qXvJn instance was restored. Extraction completed with 8,526 app-profile files and 114 identity files; archive and checksum tests passed. The live TikTok feed and profile screen visually proved the authenticated @satisfyingasmr202 session. Instagram opened the Join Instagram screen and is recorded as logged out. Canonical SOCKS5 proxy 40 returned the exact endpoint exit IP."
+    },
+    {
+      "sourcePhone": "A11", "sourceId": "2B3qe", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A11-2B3qe/20260829T141215Z",
+      "appArchiveSha256": "fbe9f5e8b04a78d550e40387d3d1c44a319310575568c82dd6199d9f3c8968f2",
+      "identityArchiveSha256": "3104504d1a5434440bf79a2990940e6dd5492408c6c28554ab1a4ac3fee13cfc",
+      "tiktok": { "username": "catturd_officiall", "displayName": "Catturd", "session": "authenticated", "versionCode": "2024204030" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 41, "host": "9.142.30.88", "port": 5746, "protocol": "socks5" },
+      "mappingNote": "The imported A11 account row is catturd, while the live authenticated TikTok identity is @catturd_officiall. They remain separate until a controlled inventory reconciliation.",
+      "validationNote": "Extraction completed with 5,684 app-profile files and 114 identity files; both archives and every SHA256SUMS entry passed. The live profile screen visually proved the authenticated @catturd_officiall session. Instagram opened the Join Instagram screen and is recorded as logged out. Canonical SOCKS5 proxy 41 returned the exact endpoint exit IP in 159 ms."
     }
   ]
 }
