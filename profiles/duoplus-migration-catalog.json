@@ -121,6 +121,16 @@
       "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
       "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 43, "host": "72.1.179.192", "port": 6586, "protocol": "socks5" },
       "validationNote": "Extraction completed with 5,984 app-profile files and 114 identity files; archive and checksum tests passed. TikTok displayed an explicit account-status dialog stating that the account was logged out. Instagram opened the Join Instagram screen and is also recorded as logged out. Canonical SOCKS5 proxy 43 returned the exact endpoint exit IP in 257 ms."
+    },
+    {
+      "sourcePhone": "A14", "sourceId": "CLrzx", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A14-CLrzx/20260829T162217Z",
+      "appArchiveSha256": "1c5919100cb1b33067a975de94017ec22b996b0399fdc07e03802cdd014bc210",
+      "identityArchiveSha256": "a2ece6575668e05f0a0c8c91fc71e6cf38a040d3ca2e84c270d92f576879ebc6",
+      "tiktok": { "username": "shuttheflopup", "displayName": "ShutTheFlopUp", "session": "authenticated", "versionCode": "2024204030" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 44, "host": "45.56.178.141", "port": 8486, "protocol": "socks5" },
+      "validationNote": "Extraction completed with 5,370 app-profile files and 114 identity files; archive and checksum tests passed. The live TikTok profile screen visually proved the authenticated @shuttheflopup session. Instagram opened its login screen and is recorded as logged out. Canonical SOCKS5 proxy 44 returned the exact endpoint exit IP in 277 ms."
     }
   ]
 }
