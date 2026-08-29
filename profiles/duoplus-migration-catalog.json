@@ -90,6 +90,16 @@
       "proxyBinding": { "status": "matched_and_checked", "proxyId": 6, "host": "45.56.154.68", "port": 6266 },
       "mappingNote": "Observed username includes the final e in millionaire; imported username does not.",
       "validationNote": "Authenticated profile was visually proven after upgrading the verified app binary. Initial runs exposed one corrupt, self-deleting KEVA cache record and transient Android service restarts. The clean 2026-08-28 retest held TikTok for 55 seconds with system_server unchanged at PID 218064 and TikTok still alive (PID 223112)."
+    },
+    {
+      "sourcePhone": "A10", "sourceId": "qXvJn", "android": "15",
+      "extractDir": "/srv/redroid/duoplus-extracts/A10-qXvJn/20260829T052726Z",
+      "appArchiveSha256": "231c97344b3679ae7363e16148ad996f7e4ab7a41f0843e609b5e600f0804655",
+      "identityArchiveSha256": "3d08bfc48ba7c1dbf811d963cd7fb20350e3388e3c8842bcd54066dc3a4ecbc6",
+      "tiktok": { "username": "satisfyingasmr202", "displayName": "Theunderdog", "session": "authenticated", "versionCode": "2024204030" },
+      "instagram": { "username": null, "session": "logged_out", "versionCode": "383611231" },
+      "proxyBinding": { "status": "canonical_socks5_checked", "proxyId": 40, "host": "45.56.150.134", "port": 7054, "protocol": "socks5" },
+      "validationNote": "The original DuoPlus A10/qXvJn instance was restored. Extraction completed with 8,526 app-profile files and 114 identity files; archive and checksum tests passed. The live TikTok feed and profile screen visually proved the authenticated @satisfyingasmr202 session. Instagram opened the Join Instagram screen and is recorded as logged out. Canonical SOCKS5 proxy 40 returned the exact endpoint exit IP."
     }
   ]
 }
