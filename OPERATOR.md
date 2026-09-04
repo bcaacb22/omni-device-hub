@@ -779,6 +779,7 @@ Windows `connect-gcp-worker.ps1` must remain tunnel-only. Do not restore the old
 | Cloudflare config/credential | `/etc/cloudflared-realomni` |
 | ReDroid data | `/srv/redroid/device-1` and `/srv/redroid/device-2` |
 | TikTok APK evidence | `/var/lib/omni-hub/apks/com.zhiliaoapp.musically/2024606030` |
+| Native TikTok worker (followers, inbox snapshot, reply) | `/usr/local/bin/omni-tiktok-native.py`, socket `/run/realomni/tiktok-native.sock` |
 | Instagram APK evidence | `/var/lib/omni-hub/apks/com.instagram.android/384910610` |
 
 Relevant deployment commands:
@@ -816,3 +817,34 @@ The following work remains before RealOmni meets the broader TikTok + Instagram 
 6. Prove Instagram independently through the same sequence.
 7. Replace the shared public login with per-user access and revocation/audit identity.
 8. Perform and record a full VM-restart acceptance test for the public domain services.
+
+## 22. Follower discovery (TikTok)
+
+Discovery collects platform results through a bound account and stores them once, deduplicated, so they can be qualified into Omni leads. As of 2026-09-04 the only live adapter is **TikTok followers**. Every other target and every Instagram target has no adapter yet and will not run; seed lists run without a device.
+
+What a live follower run does on the phone: returns to the launcher, opens the seed profile, taps its **Followers** stat, reads the list while scrolling within a fixed cap, and returns to the launcher. It never taps Follow, never opens a chat, never posts or comments. The server rejects the run if the seed's follow button state changed during the run.
+
+### Run a bounded follower job
+
+1. Open **Discovery**.
+2. Job name, Platform **TikTok**, Target **Followers**.
+3. Query: exactly one handle or profile URL (`@catturd_officiall` or `https://www.tiktok.com/@catturd_officiall`).
+4. Execution binding: the active TikTok assignment whose profile is loaded on the device.
+5. Maximum results: the job total. Each run collects at most 100 followers and 25 scrolls; run the job again to continue, duplicates are counted, not stored twice.
+6. **Queue job**, then select **Run now** on the job card and confirm the dialog.
+7. The server re-checks the proxy, re-inspects Android safety, and requires `READY` before the app opens. A `BLOCKED` reason is shown on the card and the job is marked failed; fix the blocker (section 10) and select **Retry now**.
+8. Findings appear under **Deduplicated results** with their source job; **Convert to lead** is a separate, explicit step.
+
+Typical duration: 70–90 seconds for 25 followers.
+
+### Reading a job card
+
+- **Observed / Stored / Duplicates / Rejected**: rows the adapter returned, new rows stored, rows already known, rows that failed validation.
+- **Failure** text is the sanitized server reason. `did not expose a Followers control` or `left the Followers list unexpectedly` mean the TikTok layout did not match; the run stopped without side effects.
+- Queued means waiting for an operator; nothing runs on a timer.
+
+### Evidence recorded per run
+
+Job progress stores the seed, device, scroll and screen counts, the follow state before/after, `sideEffects: none`, and the SHA-256 of a final screenshot (the image is not kept). Activity records `scrape.job.created`, `scrape.job.state`, and `scrape.results.ingested` with the actor.
+
+Acceptance record: `docs/DISCOVERY_ACCEPTANCE_2026-09-04.md`.
