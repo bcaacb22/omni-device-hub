@@ -17,6 +17,7 @@ import { createNativeTikTokService } from './platform/native-tiktok.mjs';
 import { createContentLibrary } from './platform/content-library.mjs';
 import { createScrapingService } from './platform/scraping.mjs';
 import { createDiscoveryRunner } from './platform/discovery-runner.mjs';
+import { createTikTokDiscoveryAdapter } from './platform/tiktok-discovery.mjs';
 
 const port = Number(process.env.PORT || 3036);
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -208,7 +209,7 @@ function callProfileWorker(payload) {
   });
 }
 
-function callTikTokNativeWorker(payload) {
+function callTikTokNativeWorker(payload, { timeoutMs = 120000 } = {}) {
   return new Promise((resolve, reject) => {
     const socket = createConnection(tiktokNativeSocket);
     const chunks = [];
@@ -220,7 +221,7 @@ function callTikTokNativeWorker(payload) {
       clearTimeout(timer);
       if (error) reject(error); else resolve(result);
     };
-    const timer = setTimeout(() => socket.destroy(new Error('The native TikTok worker timed out.')), 120000);
+    const timer = setTimeout(() => socket.destroy(new Error('The native TikTok worker timed out.')), timeoutMs);
     socket.setEncoding('utf8');
     socket.on('connect', () => socket.end(`${JSON.stringify(payload)}\n`));
     socket.on('data', chunk => {
@@ -308,7 +309,17 @@ const nativeTikTok = createNativeTikTokService({
   sendDeviceMessage: payload => callTikTokNativeWorker(payload),
   assignmentReady: (assignmentId, actor) => requireReadyAssignment(assignmentId, actor, 'TikTok execution')
 });
-const discoveryRunner = createDiscoveryRunner({ scraping, authorize: authorizeDiscoveryJob });
+// Live discovery adapters. Each one drives the real app on the assigned ReDroid
+// device through the native worker and is only reachable after
+// authorizeDiscoveryJob has proved a READY assignment for that exact binding.
+const tiktokDiscovery = createTikTokDiscoveryAdapter({
+  callWorker: payload => callTikTokNativeWorker(payload, { timeoutMs: 10 * 60 * 1000 })
+});
+const discoveryRunner = createDiscoveryRunner({
+  scraping,
+  authorize: authorizeDiscoveryJob,
+  adapters: { tiktok: { followers: tiktokDiscovery.followers } }
+});
 const nativeTikTokSyncIntervalMs = Math.max(30000, Number(process.env.OMNI_TIKTOK_SYNC_INTERVAL_MS) || 120000);
 let nativeTikTokSyncRunning = false;
 async function runNativeTikTokBackgroundSync() {

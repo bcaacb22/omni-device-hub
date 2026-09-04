@@ -230,6 +230,164 @@ def send_message(device_id, conversation_id, peer_username, peer_display_name, b
     return {**verified, "verified": True, "verification": "native-tiktok-im-db",
       "screenshotSha256": hashlib.sha256(screenshot).hexdigest(), "deviceId": device_id}
 
+
+HANDLE = re.compile(r"[a-z0-9._]{2,24}")
+ROW_BUTTONS = ("Follow", "Follow back", "Following", "Friends", "Requested", "Remove", "Message")
+ROW_BADGES = ("Follows you", "Friends", "Suggested", "New", "Verified")
+PROFILE_STATES = ("Follow back", "Following", "Friends", "Requested", "Edit profile", "Edit", "Follow")
+CONTAINER_SUFFIXES = ("ViewGroup", "LinearLayout", "RelativeLayout", "FrameLayout", "ConstraintLayout", "RecyclerView")
+
+def node_rect(node):
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if not match: return None
+    return tuple(map(int, match.groups()))
+
+def dump_root(device_id):
+    adb(device_id, "shell", "uiautomator", "dump", "/sdcard/omni-window.xml", timeout=20)
+    xml = adb(device_id, "shell", "cat", "/sdcard/omni-window.xml", timeout=10)
+    return ET.fromstring(xml)
+
+def handle_visible(nodes, seed):
+    for node in nodes:
+        for value in (node.get("text"), node.get("content-desc")):
+            if value and value.strip().lstrip("@").lower() == seed:
+                return True
+    return False
+
+def profile_follow_state(nodes, upper_y=820):
+    """State of the profile's follow button. Only actionable controls count, so the
+    'Following' stats label next to the counts can never be mistaken for a button."""
+    for node in nodes:
+        actionable = node.get("clickable") == "true" or (node.get("class") or "").endswith("Button")
+        if not actionable: continue
+        rect = node_rect(node)
+        if not rect or rect[1] >= upper_y: continue
+        for value in (node.get("text"), node.get("content-desc")):
+            if value and value.strip() in PROFILE_STATES: return value.strip()
+    return "unknown"
+
+def follower_rows(root, seed):
+    """Rows of the follower list: smallest container holding exactly one row button and a handle."""
+    best = {}
+    for node in root.iter("node"):
+        cls = node.get("class") or ""
+        if not cls.endswith(CONTAINER_SUFFIXES): continue
+        rect = node_rect(node)
+        if not rect: continue
+        buttons, texts = [], []
+        for child in node.iter("node"):
+            text = (child.get("text") or "").strip()
+            child_rect = node_rect(child)
+            if not text or not child_rect: continue
+            if text in ROW_BUTTONS: buttons.append((child_rect, text))
+            elif text not in ROW_BADGES: texts.append((child_rect, text))
+        if len(buttons) != 1 or not texts: continue
+        handles = [(r, t) for r, t in texts if HANDLE.fullmatch(t.lstrip("@").lower())]
+        if not handles: continue
+        area = (rect[2] - rect[0]) * (rect[3] - rect[1])
+        key = buttons[0][0]
+        if key not in best or best[key][0] > area:
+            best[key] = (area, rect, texts, handles)
+    rows = []
+    for area, rect, texts, handles in sorted(best.values(), key=lambda item: item[1][1]):
+        handles.sort(key=lambda item: item[0][1])
+        username = handles[-1][1].lstrip("@").lower()
+        if username == seed: continue
+        above = [t for r, t in sorted(texts, key=lambda item: item[0][1]) if r[1] < handles[-1][0][1] and t.lstrip("@").lower() != username]
+        rows.append({"username": username, "displayName": above[0] if above else None, "y": rect[1]})
+    return rows
+
+def followers_control(nodes, upper_y=820):
+    """The Followers stat control: a plain label, or a combined count label, above the video grid."""
+    for node in nodes:
+        for value in (node.get("text"), node.get("content-desc")):
+            if value and re.fullmatch(r"(?:\S+\s+)?Followers(?:\s+\S+)?", value.strip()):
+                rect = node_rect(node)
+                if rect and rect[1] < upper_y: return node
+    return None
+
+def open_profile(device_id, seed):
+    # Deliver the link from the launcher so TikTok routes it the same way every time
+    # instead of pushing a second profile page over whatever it was showing.
+    adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(2)
+    adb(device_id, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+        "-d", f"https://www.tiktok.com/@{seed}", "-p", TIKTOK_PACKAGE, timeout=30)
+    time.sleep(6)
+    dismiss_known_prompts(device_id)
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        try:
+            nodes = dump_nodes(device_id)
+            if handle_visible(nodes, seed): return nodes
+        except Exception:
+            pass
+        time.sleep(2)
+    raise RuntimeError(f"TikTok did not open the @{seed} profile.")
+
+def scrape_followers(device_id, seed, limit, max_scrolls):
+    require(device_id in SERIALS, "Device is not an approved TikTok execution slot.")
+    require(HANDLE.fullmatch(seed) is not None, "TikTok seed handle is invalid.")
+    require(isinstance(limit, int) and 1 <= limit <= 500, "Follower limit must be between 1 and 500.")
+    require(isinstance(max_scrolls, int) and 1 <= max_scrolls <= 100, "Scroll limit must be between 1 and 100.")
+    nodes = open_profile(device_id, seed)
+    # The handle renders before the stats row; wait for the Followers label itself.
+    label = None
+    deadline = time.monotonic() + 20
+    while label is None and time.monotonic() < deadline:
+        try:
+            nodes = dump_nodes(device_id)
+            label = followers_control(nodes)
+        except Exception:
+            pass
+        if label is None: time.sleep(2)
+    require(label is not None, "TikTok profile did not expose a Followers control.")
+    state_before = profile_follow_state(nodes)
+    tap(device_id, label)
+    time.sleep(4)
+    dismiss_known_prompts(device_id)
+    found, order, samples = {}, [], []
+    scrolls = screens = stagnant = 0
+    exhausted = False
+    while len(order) < limit:
+        root = dump_root(device_id)
+        screens += 1
+        require(followers_control(list(root.iter("node")), upper_y=400) is not None, "TikTok left the Followers list unexpectedly.")
+        fresh = 0
+        for row in follower_rows(root, seed):
+            if row["username"] in found: continue
+            found[row["username"]] = row["displayName"]
+            order.append(row["username"])
+            fresh += 1
+            if len(samples) < 3: samples.append({"username": row["username"], "displayName": row["displayName"]})
+            if len(order) >= limit: break
+        stagnant = stagnant + 1 if fresh == 0 else 0
+        if len(order) >= limit: break
+        if stagnant >= 2 or scrolls >= max_scrolls:
+            exhausted = stagnant >= 2
+            break
+        adb(device_id, "shell", "input", "swipe", 360, 1000, 360, 420, 500)
+        scrolls += 1
+        time.sleep(2)
+    screenshot = adb(device_id, "exec-out", "screencap", "-p", timeout=20, binary=True)
+    adb(device_id, "shell", "input", "keyevent", "KEYCODE_BACK"); time.sleep(3)
+    state_after = "unknown"
+    for _ in range(3):
+        try:
+            nodes = dump_nodes(device_id)
+            if handle_visible(nodes, seed):
+                state_after = profile_follow_state(nodes); break
+        except Exception:
+            pass
+        time.sleep(2)
+    adb(device_id, "shell", "input", "keyevent", "KEYCODE_BACK")
+    return {"seedUsername": seed, "deviceId": device_id,
+        "followers": [{"username": name, "displayName": found[name]} for name in order],
+        "scrolls": scrolls, "screens": screens, "exhausted": exhausted,
+        "followStateBefore": state_before, "followStateAfter": state_after,
+        "sideEffects": "none", "sampleRows": samples,
+        "screenshotSha256": hashlib.sha256(screenshot).hexdigest()}
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         try:
@@ -245,6 +403,11 @@ class Handler(socketserver.StreamRequestHandler):
                   "Unexpected native TikTok send fields.")
                 response = {"ok": True, "result": send_message(data["deviceId"], data["conversationExternalId"],
                   data["peerUsername"], data["peerDisplayName"], data["body"], data["actionId"])}
+            elif data.get("action") == "followers":
+                require(set(data) == {"action", "deviceId", "seedUsername", "limit", "maxScrolls"},
+                  "Unexpected native TikTok follower fields.")
+                response = {"ok": True, "result": scrape_followers(data["deviceId"], str(data["seedUsername"]),
+                  data["limit"], data["maxScrolls"])}
             else:
                 raise ValueError("Unsupported native TikTok action.")
         except Exception as error:

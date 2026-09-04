@@ -127,12 +127,14 @@
     preview.innerHTML = `<span><b>ACCOUNT</b>${escapeHtml(binding.account)}</span><i aria-hidden="true">→</i><span><b>REDROID</b>${escapeHtml(binding.device)}</span><i aria-hidden="true">→</i><span><b>PROXY</b>${escapeHtml(binding.proxy)}</span><em>${binding.ready ? 'READY' : 'BLOCKED'}</em>`;
   }
 
+  const runnable = job => job.targetType === 'seed_list' || (state.adapters || []).some(entry => entry.platform === job.platform && (entry.target === '*' || entry.target === job.targetType));
   const jobActions = job => {
-    if (job.status === 'draft') return [{ status: 'queued', label: 'Queue', primary: true }, { status: 'cancelled', label: 'Cancel' }];
-    if (job.status === 'queued') return [{ status: 'paused', label: 'Pause' }, { status: 'cancelled', label: 'Cancel' }];
+    const run = runnable(job) ? [{ run: true, label: job.status === 'failed' ? 'Retry now' : 'Run now', primary: true }] : [];
+    if (job.status === 'draft') return [...run, { status: 'queued', label: 'Queue' }, { status: 'cancelled', label: 'Cancel' }];
+    if (job.status === 'queued') return [...run, { status: 'paused', label: 'Pause' }, { status: 'cancelled', label: 'Cancel' }];
     if (job.status === 'running') return [{ status: 'paused', label: 'Pause' }, { status: 'cancelled', label: 'Cancel' }];
-    if (job.status === 'paused') return [{ status: 'queued', label: 'Resume queue', primary: true }, { status: 'cancelled', label: 'Cancel' }];
-    if (job.status === 'failed') return [{ status: 'queued', label: 'Requeue', primary: true }, { status: 'cancelled', label: 'Cancel' }];
+    if (job.status === 'paused') return [...run, { status: 'queued', label: 'Resume queue' }, { status: 'cancelled', label: 'Cancel' }];
+    if (job.status === 'failed') return [...run, { status: 'queued', label: 'Requeue' }, { status: 'cancelled', label: 'Cancel' }];
     return [];
   };
 
@@ -156,7 +158,9 @@
       const observed = Number(counts.observed || 0);
       const max = Number(job.maxResults || 0);
       const progress = Math.min(100, Math.max(0, Number(job.progress?.percent ?? (max ? observed / max * 100 : 0))));
-      const actions = jobActions(job).map(action => `<button type="button" class="${action.primary ? 'primary' : 'ghost'}" data-job-id="${escapeHtml(job.id)}" data-job-state="${escapeHtml(action.status)}">${escapeHtml(action.label)}</button>`).join('');
+      const actions = jobActions(job).map(action => action.run
+        ? `<button type="button" class="primary" data-job-id="${escapeHtml(job.id)}" data-job-run="1">${escapeHtml(action.label)}</button>`
+        : `<button type="button" class="${action.primary ? 'primary' : 'ghost'}" data-job-id="${escapeHtml(job.id)}" data-job-state="${escapeHtml(action.status)}">${escapeHtml(action.label)}</button>`).join('');
       return `<article class="discoveryJob state-${escapeHtml(job.status)}">
         <header><div><span class="discoveryState ${escapeHtml(job.status)}"><i></i>${escapeHtml(job.status)}</span><strong>${escapeHtml(job.name)}</strong></div><time>${escapeHtml(timeLabel(job.updatedAt || job.createdAt))}</time></header>
         <div class="discoveryJobQuery"><b>${escapeHtml(job.platform)} · ${escapeHtml(titleCase(job.targetType))}</b><span>${escapeHtml(job.query)}</span></div>
@@ -164,12 +168,38 @@
         <div class="discoveryJobProgress"><span style="width:${progress.toFixed(1)}%"></span></div>
         <dl><div><dt>Observed</dt><dd>${number(counts.observed)}</dd></div><div><dt>Stored</dt><dd>${number(counts.stored)}</dd></div><div><dt>Duplicates</dt><dd>${number(counts.duplicates)}</dd></div><div class="${Number(counts.rejected) ? 'attention' : ''}"><dt>Rejected</dt><dd>${number(counts.rejected)}</dd></div></dl>
         ${job.error ? `<p class="discoveryJobError"><b>Failure</b>${escapeHtml(job.error)}</p>` : ''}
-        ${job.status === 'queued' ? '<p class="discoveryQueueNotice">Queued means waiting for a platform adapter; it does not mean results were collected.</p>' : ''}
+        ${job.status === 'queued' ? `<p class="discoveryQueueNotice">${runnable(job) ? 'Queued jobs run only when an operator selects Run now; nothing runs on a timer.' : 'Queued means waiting for a platform adapter; it does not mean results were collected.'}</p>` : ''}
         <footer><span>${number(observed)} / ${number(max)} maximum</span><div>${actions}</div></footer>
       </article>`;
     }).join('');
     queue.querySelectorAll('[data-job-state]').forEach(button => button.addEventListener('click', () => transitionJob(button)));
+    queue.querySelectorAll('[data-job-run]').forEach(button => button.addEventListener('click', () => runJob(button)));
     populateJobFilter();
+  }
+
+  async function runJob(button) {
+    const job = state.jobs.find(item => item.id === button.dataset.jobId);
+    if (!job) return;
+    if (job.targetType !== 'seed_list') {
+      const maps = inventoryMaps();
+      const account = maps.accounts.get(Number(job.accountId));
+      const device = maps.devices.get(Number(job.deviceId));
+      const who = `${account?.platform || job.platform}/${account?.username || `account ${job.accountId}`} on ${device?.displayName || `device ${job.deviceId}`}`;
+      if (!window.confirm(`Run live ${titleCase(job.targetType)} discovery for "${job.query}" through ${who}?\n\nThe server re-checks the proxy, VPN lockdown, and Android egress first. The app opens on the assigned ReDroid phone, reads the list, and leaves. No follow, message, post, or comment is performed.`)) return;
+    }
+    const buttons = [...button.parentElement.querySelectorAll('button')];
+    buttons.forEach(item => { item.disabled = true; });
+    button.textContent = 'Running…';
+    setStatus(`${job.name} is running on the assigned phone. This can take a few minutes.`, 'busy');
+    try {
+      const result = await jsonRequest(`/api/discovery/jobs/${encodeURIComponent(job.id)}/run`, 'POST', { actor: 'operator' });
+      await refreshCore();
+      const summary = result.summary || {};
+      setStatus(`${job.name} finished: ${number(summary.stored)} new, ${number(summary.duplicates)} already known, ${number(summary.rejected)} rejected.`, 'ready');
+    } catch (error) {
+      await refreshCore().catch(() => {});
+      setStatus(`${job.name} did not complete: ${error.message}`, 'error');
+    }
   }
 
   function populateJobFilter() {
@@ -268,10 +298,12 @@
   }
 
   async function refreshCore() {
-    const [summary, jobs, leads] = await Promise.all([
-      api('/api/discovery/summary'), api('/api/discovery/jobs'), api('/api/discovery/leads')
+    const [summary, jobs, leads, status] = await Promise.all([
+      api('/api/discovery/summary'), api('/api/discovery/jobs'), api('/api/discovery/leads'),
+      api('/api/discovery/status').catch(() => ({ availableAdapters: [] }))
     ]);
     state.summary = summary;
+    state.adapters = Array.isArray(status.availableAdapters) ? status.availableAdapters : [];
     state.jobs = Array.isArray(jobs.items) ? jobs.items : [];
     state.leads = Array.isArray(leads.items) ? leads.items : [];
     renderSummary();

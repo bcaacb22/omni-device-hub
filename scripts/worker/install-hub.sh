@@ -193,7 +193,11 @@ if [ -f "$SOURCE_DIR/omni-profile-worker.py" ]; then
   sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-profile-worker.service" /etc/systemd/system/omni-profile-worker.service \
     || fail "install_profile_worker_unit"
 fi
+TIKTOK_NATIVE_CHANGED=false
 if [ -f "$SOURCE_DIR/omni-tiktok-native.py" ]; then
+  if ! sudo cmp -s "$SOURCE_DIR/omni-tiktok-native.py" /usr/local/bin/omni-tiktok-native.py; then
+    TIKTOK_NATIVE_CHANGED=true
+  fi
   sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-tiktok-native.py" /usr/local/bin/omni-tiktok-native.py \
     || fail "install_tiktok_native_worker"
   sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-tiktok-native.service" /etc/systemd/system/omni-tiktok-native.service \
@@ -216,6 +220,11 @@ if sudo test -f /etc/systemd/system/omni-profile-worker.service; then
 fi
 if sudo test -f /etc/systemd/system/omni-tiktok-native.service; then
   sudo systemctl enable --now omni-tiktok-native.service >/dev/null 2>&1 || fail "start_tiktok_native_worker"
+  # A running worker keeps the old script in memory; restart only when it changed.
+  if [ "$TIKTOK_NATIVE_CHANGED" = true ]; then
+    sudo systemctl restart omni-tiktok-native.service || fail "restart_tiktok_native_worker"
+    echo "TIKTOK_NATIVE_WORKER_RESTARTED=true"
+  fi
   echo "TIKTOK_NATIVE_WORKER_ACTIVE=$(systemctl is-active omni-tiktok-native.service)"
 fi
 sudo systemctl enable omni-hub.service >/dev/null 2>&1 || fail "enable_hub"
