@@ -330,6 +330,15 @@ def scrape_followers(device_id, seed, limit, max_scrolls):
     require(HANDLE.fullmatch(seed) is not None, "TikTok seed handle is invalid.")
     require(isinstance(limit, int) and 1 <= limit <= 500, "Follower limit must be between 1 and 500.")
     require(isinstance(max_scrolls, int) and 1 <= max_scrolls <= 100, "Scroll limit must be between 1 and 100.")
+    try:
+        return _scrape_followers(device_id, seed, limit, max_scrolls)
+    finally:
+        # Always leave the app in the background so the next run starts from the
+        # launcher and no follower list or profile page is left on screen.
+        try: adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
+        except Exception: pass
+
+def _scrape_followers(device_id, seed, limit, max_scrolls):
     nodes = open_profile(device_id, seed)
     # The handle renders before the stats row; wait for the Followers label itself.
     label = None
@@ -380,7 +389,6 @@ def scrape_followers(device_id, seed, limit, max_scrolls):
         except Exception:
             pass
         time.sleep(2)
-    adb(device_id, "shell", "input", "keyevent", "KEYCODE_BACK")
     return {"seedUsername": seed, "deviceId": device_id,
         "followers": [{"username": name, "displayName": found[name]} for name in order],
         "scrolls": scrolls, "screens": screens, "exhausted": exhausted,
