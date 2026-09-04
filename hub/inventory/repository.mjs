@@ -145,6 +145,28 @@ export function toPublicAssignment(row) {
   };
 }
 
+export function toPublicAccountProfile(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    sourceLabel: row.source_label,
+    sourceProvider: row.source_provider,
+    sourceDeviceId: row.source_device_id || null,
+    archiveRegistered: Boolean(row.extract_dir && row.app_archive_sha256 && row.identity_archive_sha256),
+    preferredProxyId: row.preferred_proxy_id,
+    preferredAndroid: row.preferred_android || null,
+    status: row.status,
+    loadedDeviceId: row.loaded_device_id,
+    lastValidatedAt: row.last_validated_at || null,
+    lastLoadedAt: row.last_loaded_at || null,
+    lastError: row.last_error ? redact(row.last_error) : null,
+    metadata: fromJson(row.metadata),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
 export function toPublicEvent(row) {
   if (!row) return null;
   return {
@@ -546,6 +568,80 @@ export function createRepository(db) {
         nowIso(), id
       );
       return repository.findAccountById(id);
+    },
+
+    // ---- durable account profiles
+    listAccountProfiles() {
+      return many('SELECT * FROM account_profiles ORDER BY source_label').map(toPublicAccountProfile);
+    },
+    findAccountProfileById(id) { return one('SELECT * FROM account_profiles WHERE id = ?', id); },
+    findAccountProfileByAccountId(accountId) {
+      return one('SELECT * FROM account_profiles WHERE account_id = ?', accountId);
+    },
+    upsertAccountProfile(profile) {
+      const timestamp = nowIso();
+      const existing = one(
+        'SELECT * FROM account_profiles WHERE account_id = ? OR source_label = ?',
+        profile.accountId, profile.sourceLabel
+      );
+      if (!existing) {
+        const info = run(
+          `INSERT INTO account_profiles
+             (account_id, source_label, source_provider, source_device_id, extract_dir,
+              app_archive_sha256, identity_archive_sha256, preferred_proxy_id,
+              preferred_android, status, loaded_device_id, last_validated_at,
+              last_loaded_at, last_error, metadata, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, ?, ?, ?)`,
+          profile.accountId, profile.sourceLabel, profile.sourceProvider || 'duoplus',
+          profile.sourceDeviceId || null, profile.extractDir,
+          profile.appArchiveSha256, profile.identityArchiveSha256,
+          profile.preferredProxyId || null, profile.preferredAndroid || null,
+          profile.status || 'archived', profile.lastValidatedAt || null,
+          toJson(profile.metadata), timestamp, timestamp
+        );
+        return { id: Number(info.lastInsertRowid), created: true };
+      }
+      if (existing.account_id !== profile.accountId || existing.source_label !== profile.sourceLabel) {
+        throw new Error('The source label or account is already registered to a different profile.');
+      }
+      run(
+        `UPDATE account_profiles
+            SET source_provider = ?, source_device_id = ?, extract_dir = ?,
+                app_archive_sha256 = ?, identity_archive_sha256 = ?,
+                preferred_proxy_id = ?, preferred_android = ?, status = ?,
+                last_validated_at = ?, metadata = ?, updated_at = ?
+          WHERE id = ?`,
+        profile.sourceProvider || existing.source_provider,
+        profile.sourceDeviceId || existing.source_device_id,
+        profile.extractDir, profile.appArchiveSha256, profile.identityArchiveSha256,
+        profile.preferredProxyId || null, profile.preferredAndroid || null,
+        profile.status || existing.status, profile.lastValidatedAt || existing.last_validated_at,
+        toJson({ ...fromJson(existing.metadata), ...(profile.metadata || {}) }), timestamp, existing.id
+      );
+      return { id: existing.id, created: false };
+    },
+    markAccountProfileState(id, { status, loadedDeviceId = null, error = null, validated = false, loaded = false }) {
+      const timestamp = nowIso();
+      run(
+        `UPDATE account_profiles
+            SET status = ?, loaded_device_id = ?, last_error = ?,
+                last_validated_at = CASE WHEN ? THEN ? ELSE last_validated_at END,
+                last_loaded_at = CASE WHEN ? THEN ? ELSE last_loaded_at END,
+                updated_at = ?
+          WHERE id = ?`,
+        status, loadedDeviceId, error ? redact(String(error)).slice(0, 500) : null,
+        validated ? 1 : 0, timestamp, loaded ? 1 : 0, timestamp, timestamp, id
+      );
+      return repository.findAccountProfileById(id);
+    },
+    clearLoadedProfilesForDevice(deviceId, exceptProfileId) {
+      const timestamp = nowIso();
+      run(
+        `UPDATE account_profiles
+            SET status = 'validated', loaded_device_id = NULL, updated_at = ?
+          WHERE loaded_device_id = ? AND id <> ?`,
+        timestamp, deviceId, exceptProfileId
+      );
     },
 
     // ---- assignments

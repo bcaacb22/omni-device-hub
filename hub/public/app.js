@@ -6,17 +6,18 @@ const toast = text => { const node = $('#toast'); node.textContent = text || 'Do
 const output = text => { $('#output').textContent = text || 'Done.'; toast(text); };
 function selected() { return $('#agnesDeviceSelect')?.value || $('#deviceSelect').value; }
 
-const viewLabels = { overview: 'Overview', inbox: 'Unified Inbox', devices: 'ReDroid Fleet', assignments: 'Assignments', login: 'Supervised Login', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', integrations: 'Assistant & integrations' };
+const viewLabels = { overview: 'Overview', inbox: 'Unified Inbox', discovery: 'Discovery', content: 'Content Library', devices: 'ReDroid Fleet', assignments: 'Assignments', login: 'Supervised Login', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', integrations: 'Assistant & integrations' };
 function showView(name, updateHash = true) {
   const safeName = viewLabels[name] ? name : 'overview';
   document.querySelectorAll('[data-view-panel]').forEach(panel => { panel.hidden = panel.dataset.viewPanel !== safeName; panel.classList.toggle('active', panel.dataset.viewPanel === safeName); });
   document.querySelectorAll('[data-view]').forEach(button => { const active = button.dataset.view === safeName; button.classList.toggle('active', active); active ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current'); });
   $('#viewTitle').textContent = viewLabels[safeName];
-  document.querySelector('.globalFilters').hidden = safeName === 'inbox';
+  document.querySelector('.globalFilters').hidden = ['inbox', 'discovery', 'content'].includes(safeName);
   $('#sidebar').classList.remove('open'); $('#mobileMenu').setAttribute('aria-expanded', 'false');
   if (['devices', 'accounts', 'proxies', 'assignments'].includes(safeName)) document.querySelector(`.tab[data-tab="${safeName}"]`)?.click();
   if (updateHash) history.replaceState(null, '', safeName === 'overview' ? '#overview' : `#${safeName}`);
   if (safeName === 'inbox') window.dispatchEvent(new CustomEvent('realomni:inbox-opened'));
+  if (safeName === 'discovery') window.dispatchEvent(new CustomEvent('realomni:discovery-opened'));
 }
 document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => showView(button.dataset.view));
 document.querySelectorAll('[data-view-jump]').forEach(button => button.onclick = () => showView(button.dataset.viewJump));

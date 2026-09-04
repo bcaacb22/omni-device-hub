@@ -12,7 +12,9 @@ import {
   parseProxyInput, parseAccountInput, findBatchDuplicates,
   proxyIdentity, accountIdentity, proxyDisplay
 } from './parse.mjs';
-import { toPublicProxy, toPublicAccount, toPublicDevice, toPublicAssignment } from './repository.mjs';
+import {
+  toPublicProxy, toPublicAccount, toPublicDevice, toPublicAssignment, toPublicAccountProfile
+} from './repository.mjs';
 import { openSecret } from '../storage/secrets.mjs';
 import { checkProxyReachability } from './proxy-check.mjs';
 import {
@@ -37,6 +39,7 @@ const normalizeIp = value => {
   const candidate = String(value || '').trim().toLowerCase();
   return isIP(candidate) ? candidate : null;
 };
+const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
 function currentTotp(seed, at = Date.now()) {
   const normalized = String(seed || '').toUpperCase().replace(/[^A-Z2-7]/g, '');
@@ -93,7 +96,8 @@ export function createInventoryService({
   inspectDevicePackage = null,
   launchDeviceApp = null,
   captureDeviceScreen = null,
-  controlDeviceInput = null
+  controlDeviceInput = null,
+  loadAccountProfile = null
 }) {
   const nowIso = () => clock().toISOString();
   const recentScreenCaptures = new Map();
@@ -701,6 +705,27 @@ export function createInventoryService({
       return { ok: false, status: 409, error: 'The server-side launch gate is BLOCKED.', blockers };
     }
 
+    // A launch is an operator request to make the whole assignment current. Do
+    // not force a separate proxy button click when the saved check is missing or
+    // stale: refresh it here, fail closed on a bad result, then bind the Android
+    // safety inspection to that exact check below.
+    const proxy = context.proxy;
+    const proxyCheckedAt = proxy?.last_checked_at ? new Date(proxy.last_checked_at).getTime() : NaN;
+    const proxyFresh = proxy?.last_check_result === 'ok'
+      && normalizeIp(proxy.verified_exit_ip)
+      && Number.isFinite(proxyCheckedAt)
+      && (clock().getTime() - proxyCheckedAt) < HEALTH_CHECK_MAX_AGE_MS;
+    if (!proxyFresh) {
+      if (!proxy) {
+        return { ok: false, status: 409, error: 'The server-side launch gate is BLOCKED.', blockers: ['No proxy is assigned.'] };
+      }
+      const refreshed = await checkProxy(proxy.id, { actor });
+      if (!refreshed.ok || refreshed.check?.passed !== true) {
+        const blocker = refreshed.check?.error || refreshed.error || 'The assigned proxy did not pass its health check.';
+        return { ok: false, status: 409, error: 'The server-side launch gate is BLOCKED.', blockers: [blocker] };
+      }
+    }
+
     const inspection = await inspectSafety(device.id, { actor });
     if (!inspection.ok) return inspection;
     const detailed = buildInventory().assignments.find(assignment => assignment.id === context.assignment.id);
@@ -894,13 +919,19 @@ export function createInventoryService({
     if (typeof captureDeviceScreen !== 'function') {
       return { ok: false, status: 503, error: 'The supervised device screen is not configured.' };
     }
-    try {
-      const screen = await captureDeviceScreen(device.adb_serial);
-      recentScreenCaptures.set(device.id, clock().getTime());
-      return { ok: true, status: 200, ...screen, observedAt: nowIso() };
-    } catch {
-      return { ok: false, status: 502, error: 'Android could not capture the device screen.' };
+    let lastError;
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const screen = await captureDeviceScreen(device.adb_serial);
+        recentScreenCaptures.set(device.id, clock().getTime());
+        return { ok: true, status: 200, ...screen, observedAt: nowIso(), attempts: attempt };
+      } catch (error) {
+        lastError = error;
+        if (attempt < maxAttempts) await delay(attempt * 500);
+      }
     }
+    return { ok: false, status: 502, error: `Android could not capture the device screen after ${maxAttempts} attempts.`, detail: lastError?.message || null };
   }
 
   async function controlScreen(deviceId, input) {
@@ -923,6 +954,102 @@ export function createInventoryService({
     }
   }
 
+  // ------------------------------------------------------------ account profiles
+
+  function registerAccountProfile(input = {}, { actor = 'operator' } = {}) {
+    const accountId = Number(input.accountId);
+    const proxyId = Number(input.preferredProxyId);
+    const sourceLabel = String(input.sourceLabel || '').trim().toUpperCase();
+    const sourceDeviceId = String(input.sourceDeviceId || '').trim() || null;
+    const extractDir = String(input.extractDir || '').trim();
+    const appHash = String(input.appArchiveSha256 || '').trim().toLowerCase();
+    const identityHash = String(input.identityArchiveSha256 || '').trim().toLowerCase();
+    const preferredAndroid = String(input.preferredAndroid || '').trim() || null;
+    const account = repository.findAccountById(accountId);
+    const proxy = repository.findProxyById(proxyId);
+    if (!account) return { ok: false, status: 400, error: 'Choose an existing account for this profile.' };
+    if (!/^A(?:[1-9]|[1-9][0-9]{1,2})$/.test(sourceLabel)) {
+      return { ok: false, status: 400, error: 'The profile source label must look like A1 or A21.' };
+    }
+    if (!proxy) return { ok: false, status: 400, error: 'Choose an existing preferred proxy for this profile.' };
+    if (!/^\/srv\/redroid\/duoplus-extracts\/[A-Za-z0-9._-]+\/20[0-9]{6}T[0-9]{6}Z$/.test(extractDir)) {
+      return { ok: false, status: 400, error: 'The profile archive path is outside the approved extraction root.' };
+    }
+    if (!/^[a-f0-9]{64}$/.test(appHash) || !/^[a-f0-9]{64}$/.test(identityHash)) {
+      return { ok: false, status: 400, error: 'Both profile archive SHA-256 values are required.' };
+    }
+    try {
+      const saved = repository.inTransaction(() => {
+        const result = repository.upsertAccountProfile({
+          accountId, sourceLabel, sourceProvider: 'duoplus', sourceDeviceId,
+          extractDir, appArchiveSha256: appHash, identityArchiveSha256: identityHash,
+          preferredProxyId: proxyId, preferredAndroid, status: input.validated ? 'validated' : 'archived',
+          lastValidatedAt: input.validated ? nowIso() : null,
+          metadata: input.metadata || {}
+        });
+        repository.recordEvent({
+          actor, accountId, proxyId, eventType: result.created ? 'account.profile.registered' : 'account.profile.updated',
+          result: 'ok', detail: `${sourceLabel} profile registry updated; archive checksums recorded.`
+        });
+        return result;
+      });
+      return {
+        ok: true, status: 200, created: saved.created,
+        profile: toPublicAccountProfile(repository.findAccountProfileById(saved.id))
+      };
+    } catch (error) {
+      return { ok: false, status: 409, error: error.message || 'That account profile could not be registered.' };
+    }
+  }
+
+  async function loadProfile(profileId, deviceId, { override = false, actor = 'operator' } = {}) {
+    const row = repository.findAccountProfileById(Number(profileId));
+    if (!row) return { ok: false, status: 404, error: `Profile ${profileId} does not exist.` };
+    const profile = toPublicAccountProfile(row);
+    const account = repository.findAccountById(profile.accountId);
+    let proxy = repository.findProxyById(profile.preferredProxyId);
+    const device = repository.findDeviceById(Number(deviceId));
+    if (!account || !proxy) return { ok: false, status: 409, error: 'The profile account or preferred proxy is missing.' };
+    if (!device || device.provider !== OPERATIONAL_PROVIDER || device.status !== 'online') {
+      return { ok: false, status: 409, error: 'Choose an online ReDroid execution slot.' };
+    }
+    const conflicts = repository.findActiveAssignmentsFor({ accountId: account.id, deviceId: device.id, proxyId: proxy.id });
+    if (conflicts.length && !override) {
+      return { ok: false, status: 409, error: 'That account, device, or proxy is already active. Confirm the profile switch.', conflicts: conflicts.map(toPublicAssignment) };
+    }
+    if (typeof loadAccountProfile !== 'function') {
+      return { ok: false, status: 503, error: 'The worker profile loader is not configured.' };
+    }
+    const proxyCheck = await checkProxy(proxy.id, { actor });
+    if (!proxyCheck.ok) return proxyCheck;
+    proxy = repository.findProxyById(proxy.id);
+    repository.clearLoadedProfilesForDevice(device.id, profile.id);
+    repository.markAccountProfileState(profile.id, { status: 'loading', loadedDeviceId: device.id });
+    repository.recordEvent({ actor, accountId: account.id, deviceId: device.id, proxyId: proxy.id, eventType: 'account.profile.load', result: 'requested', detail: `${profile.sourceLabel} requested on ReDroid device ${device.id}.` });
+    try {
+      const loadResult = await loadAccountProfile({
+        profile: {
+          ...profile,
+          extractDir: row.extract_dir,
+          appArchiveSha256: row.app_archive_sha256,
+          identityArchiveSha256: row.identity_archive_sha256
+        },
+        account: toPublicAccount(account), device: toPublicDevice(device), proxy: toPublicProxy(proxy)
+      });
+      const assignment = createAssignment({ accountId: account.id, deviceId: device.id, proxyId: proxy.id, override: true, notes: `${profile.sourceLabel} durable account profile loaded by Omni.`, actor });
+      if (!assignment.ok) throw new Error(assignment.error || 'The loaded profile could not be assigned.');
+      const safety = await inspectSafety(device.id, { actor });
+      if (!safety.ok || !safety.safety?.launchVerified) throw new Error(safety.error || 'The loaded profile did not pass the Android safety gate.');
+      const updated = repository.markAccountProfileState(profile.id, { status: 'loaded', loadedDeviceId: device.id, validated: true, loaded: true });
+      repository.recordEvent({ actor, accountId: account.id, deviceId: device.id, proxyId: proxy.id, eventType: 'account.profile.loaded', result: 'ok', detail: `${profile.sourceLabel} loaded and passed proxy/VPN safety verification.` });
+      return { ok: true, status: 200, profile: toPublicAccountProfile(updated), assignment: assignment.assignment, safety: safety.safety, loader: loadResult };
+    } catch (error) {
+      repository.markAccountProfileState(profile.id, { status: 'error', loadedDeviceId: null, error: error.message });
+      repository.recordEvent({ actor, accountId: account.id, deviceId: device.id, proxyId: proxy.id, eventType: 'account.profile.load', result: 'failed', detail: error.message || 'Profile load failed.' });
+      return { ok: false, status: 502, error: error.message || 'The account profile could not be loaded.' };
+    }
+  }
+
   // ------------------------------------------------------------ read model
 
   function buildInventory() {
@@ -931,6 +1058,7 @@ export function createInventoryService({
     const proxies = repository.listProxies();
     const accounts = repository.listAccounts();
     const assignments = repository.listAssignments();
+    const profiles = repository.listAccountProfiles();
     const active = assignments.filter(assignment => assignment.active && !assignment.archived);
     const archivedAssignments = assignments.filter(assignment => assignment.archived);
     const redroidDevices = devices.filter(device => device.provider === OPERATIONAL_PROVIDER && device.status !== 'retired');
@@ -1084,6 +1212,7 @@ export function createInventoryService({
       fleet,
       proxies,
       accounts,
+      profiles,
       assignments: redroidAssignments,
       assignmentHistory: assignments.filter(assignment => !assignment.active).slice(0, 50),
       historicalAssignments: archivedAssignments.slice(0, 50),
@@ -1126,6 +1255,13 @@ export function createInventoryService({
           loginVerificationRequired: accounts.filter(account => account.loginVerificationRequired).length,
           androidSessionConfirmed: accounts.filter(account => account.androidSessionConfirmed).length
         },
+        profiles: {
+          total: profiles.length,
+          archived: profiles.filter(profile => profile.status === 'archived').length,
+          validated: profiles.filter(profile => profile.status === 'validated').length,
+          loaded: profiles.filter(profile => profile.status === 'loaded').length,
+          blocked: profiles.filter(profile => ['blocked', 'error'].includes(profile.status)).length
+        },
         assignments: {
           active: redroidAssignments.length,
           activeRedroid: redroidAssignments.length,
@@ -1164,10 +1300,12 @@ export function createInventoryService({
     clearAccountSession,
     captureScreen,
     controlScreen,
+    registerAccountProfile,
+    loadProfile,
     buildInventory,
     // Exposed for the router and tests.
     repository
   };
 }
 
-export { toPublicProxy, toPublicAccount, toPublicDevice, toPublicAssignment };
+export { toPublicProxy, toPublicAccount, toPublicDevice, toPublicAssignment, toPublicAccountProfile };

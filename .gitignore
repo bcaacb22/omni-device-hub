@@ -34,6 +34,13 @@ Thumbs.db
 
 # Misc
 *.tsbuildinfo
+.tmp/
+.tmp_patch_*
+**/__pycache__/
+*.py[cod]
+
+# Raw browser/device evidence can contain account or session data. Keep it local.
+artifacts/
 
 # Existing platform apps are tracked in their own repositories for now.
 # We are building the new unified layer on top (single DB + transformers).

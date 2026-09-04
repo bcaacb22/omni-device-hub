@@ -15,6 +15,8 @@
         <button class="navItem active" data-view="overview" aria-current="page"><span class="navIcon">⌂</span><span>Overview</span></button>
         <p class="navLabel">Operations</p>
         <button class="navItem" data-view="inbox"><span class="navIcon">▥</span><span>Unified Inbox</span></button>
+        <button class="navItem" data-view="discovery"><span class="navIcon">⌖</span><span>Discovery</span></button>
+        <button class="navItem" data-view="content"><span class="navIcon">▦</span><span>Content Library</span></button>
         <button class="navItem" data-view="devices"><span class="navIcon">▣</span><span>ReDroid Fleet</span></button>
         <button class="navItem" data-view="assignments"><span class="navIcon">⇄</span><span>Assignments</span></button>
         <button class="navItem" data-view="login"><span class="navIcon">▤</span><span>Supervised Login</span></button>
@@ -66,7 +68,7 @@
 
         <section class="appView inboxView" data-view-panel="inbox" aria-labelledby="inboxHeading" hidden>
           <div class="pageHead inboxPageHead">
-            <div><div class="inboxTitleLine"><p class="eyebrow">CONVERSATION OPERATIONS</p><span class="inboxScope">TikTok · C2 shadow</span></div><h1 id="inboxHeading">Unified Inbox</h1><p class="sub">Work synchronized conversations with account identity and execution context visible before any action.</p></div>
+            <div><div class="inboxTitleLine"><p class="eyebrow">CONVERSATION OPERATIONS</p><span class="inboxScope">TikTok · native ReDroid</span></div><h1 id="inboxHeading">Unified Inbox</h1><p class="sub">Work conversations read from the authenticated account profile loaded on its assigned ReDroid phone.</p></div>
             <div class="pageActions"><span id="inboxStaleState" class="inboxFreshness">Not synchronized</span><button id="syncTikTokInbox" class="primary" type="button">Sync TikTok</button></div>
           </div>
           <div class="inboxBindingRail" aria-label="Selected conversation identity binding"><span><b>ACCOUNT</b><strong id="bindingAccount">No account selected</strong></span><i aria-hidden="true">→</i><span><b>CONVERSATION</b><strong id="bindingConversation">Choose a thread</strong></span><i aria-hidden="true">→</i><span><b>ACCOUNT PROFILE</b><strong id="bindingProfile">Pending selection</strong></span><i aria-hidden="true">→</i><span><b>EXECUTION CONTEXT</b><strong id="bindingExecution">Approval gated</strong></span></div>
@@ -102,8 +104,92 @@
           </div>
         </section>
 
+        <section class="appView discoveryView" data-view-panel="discovery" aria-labelledby="discoveryHeading" hidden>
+          <div class="pageHead discoveryHead">
+            <div><p class="eyebrow">PLATFORM-NEUTRAL ACQUISITION</p><h1 id="discoveryHeading">Discovery</h1><p class="sub">Collect platform results through a bound account, deduplicate them permanently, and qualify the right findings into Omni leads.</p></div>
+            <div class="pageActions"><span id="discoveryFreshness" class="discoveryFreshness"><i aria-hidden="true"></i><span>Not loaded</span></span><button id="refreshDiscovery" class="primary" type="button">Refresh discovery</button></div>
+          </div>
+
+          <div id="discoveryStatus" class="discoveryStatus" role="status" aria-live="polite">Discovery loads when this workspace opens.</div>
+          <ol class="discoveryFlow" aria-label="Discovery operating flow">
+            <li><span class="flowIndex">01</span><div><b>SOURCE QUERY</b><strong id="discoveryJobsKpi">—</strong><small id="discoveryJobsMeta">Queued and running jobs</small></div></li>
+            <li><span class="flowArrow" aria-hidden="true">→</span><span class="flowIndex">02</span><div><b>BOUND EXECUTION</b><strong id="discoveryBindingsKpi">—</strong><small id="discoveryBindingsMeta">Account → phone → proxy</small></div></li>
+            <li><span class="flowArrow" aria-hidden="true">→</span><span class="flowIndex">03</span><div><b>DEDUPED RESULTS</b><strong id="discoveryResultsKpi">—</strong><small id="discoveryResultsMeta">Persistent records</small></div></li>
+            <li><span class="flowArrow" aria-hidden="true">→</span><span class="flowIndex">04</span><div><b>QUALIFIED LEADS</b><strong id="discoveryLeadsKpi">—</strong><small id="discoveryLeadsMeta">Explicit conversions</small></div></li>
+            <li class="flowAttention"><div><b>ATTENTION</b><strong id="discoveryAttentionKpi">—</strong><small id="discoveryAttentionMeta">Failed or rejected</small></div></li>
+          </ol>
+
+          <div class="discoveryWorkbench">
+            <article class="surface discoveryBuilder" aria-labelledby="newDiscoveryJobHeading">
+              <header class="discoverySectionHead"><div><p class="eyebrow">NEW ACQUISITION</p><h2 id="newDiscoveryJobHeading">Build a discovery job</h2></div><span class="discoverySafeLabel">NO AUTO-CONVERSION</span></header>
+              <form id="discoveryJobForm" autocomplete="off">
+                <label>Job name<input id="discoveryJobName" maxlength="120" required placeholder="Example: Creator prospects · fitness"></label>
+                <div class="discoveryFormPair">
+                  <label>Platform<select id="discoveryJobPlatform" required><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="snapchat">Snapchat</option><option value="telegram">Telegram</option><option value="discord">Discord</option></select></label>
+                  <label>Target<select id="discoveryJobTarget" required><option value="profile">Profile</option><option value="keyword">Keyword</option><option value="hashtag">Hashtag</option><option value="post">Post</option><option value="comments">Comments</option><option value="followers">Followers</option><option value="following">Following</option><option value="seed_list">Seed list</option></select></label>
+                </div>
+                <label>Query or source<textarea id="discoveryJobQuery" rows="3" maxlength="1000" required placeholder="@profile, #hashtag, keyword, post URL, or one seed per line"></textarea></label>
+                <div class="discoveryFormPair boundPair">
+                  <label>Execution binding<select id="discoveryJobAssignment" required><option value="">Loading active assignments…</option></select></label>
+                  <label>Maximum results<input id="discoveryJobLimit" type="number" min="1" max="100000" value="100" required></label>
+                </div>
+                <div id="discoveryBindingPreview" class="discoveryBindingPreview" aria-live="polite"><span>Choose an active assignment to bind the account, ReDroid phone, and proxy.</span></div>
+                <p id="discoveryJobFeedback" class="discoveryFormFeedback" role="status" aria-live="polite"></p>
+                <footer class="discoveryBuilderActions"><button type="submit" class="ghost" value="draft">Create as draft</button><button type="submit" class="primary" value="queue">Queue job</button></footer>
+              </form>
+            </article>
+
+            <article class="surface discoveryQueue" aria-labelledby="discoveryQueueHeading">
+              <header class="discoverySectionHead"><div><p class="eyebrow">EXECUTION QUEUE</p><h2 id="discoveryQueueHeading">Jobs</h2></div><div class="discoveryQueueFilters"><label>Platform<select id="discoveryJobsPlatform"><option value="">All platforms</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="snapchat">Snapchat</option><option value="telegram">Telegram</option><option value="discord">Discord</option></select></label><label>Status<select id="discoveryJobsStatus"><option value="">All states</option><option value="draft">Draft</option><option value="queued">Queued</option><option value="running">Running</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select></label></div></header>
+              <div id="discoveryJobQueue" class="discoveryJobQueue" aria-live="polite"><div class="discoveryLoading"><span></span>Loading job queue…</div></div>
+            </article>
+          </div>
+
+          <article class="surface discoveryResults" aria-labelledby="discoveryResultsHeading">
+            <header class="discoverySectionHead discoveryResultsHead"><div><p class="eyebrow">PERSISTENT FINDINGS</p><h2 id="discoveryResultsHeading">Deduplicated results</h2></div><span id="discoveryResultCount" class="discoveryCount">— results</span></header>
+            <form id="discoveryResultFilters" class="discoveryFilterBar" role="search">
+              <label>Search<input id="discoveryResultQuery" type="search" autocomplete="off" placeholder="Identity, body, URL"></label>
+              <label>Platform<select id="discoveryResultPlatform"><option value="">All platforms</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="snapchat">Snapchat</option><option value="telegram">Telegram</option><option value="discord">Discord</option></select></label>
+              <label>Result type<select id="discoveryResultType"><option value="">All types</option><option value="profile">Profile</option><option value="post">Post</option><option value="comment">Comment</option><option value="hashtag">Hashtag</option><option value="sound">Sound</option></select></label>
+              <label>Lead state<select id="discoveryResultLead"><option value="">All results</option><option value="no">Not a lead</option><option value="yes">Converted to lead</option></select></label>
+              <label>Source job<select id="discoveryResultJob"><option value="">All jobs</option></select></label>
+              <button id="clearDiscoveryFilters" class="ghost" type="button">Clear</button>
+            </form>
+            <div class="discoveryTableWrap"><table class="discoveryTable"><thead><tr><th>Finding</th><th>Platform / type</th><th>Signals</th><th>Last observed</th><th>Lead</th><th class="actions">Action</th></tr></thead><tbody id="discoveryResultRows"><tr><td colspan="6"><div class="discoveryLoading"><span></span>Loading persistent results…</div></td></tr></tbody></table></div>
+            <footer class="discoveryPager"><span id="discoveryPageStatus">—</span><div><button id="discoveryPreviousPage" class="ghost" type="button" disabled>← Previous</button><button id="discoveryNextPage" class="ghost" type="button" disabled>Next →</button></div></footer>
+          </article>
+
+          <article class="surface discoveryLeads" aria-labelledby="discoveryLeadsHeading">
+            <header class="discoverySectionHead"><div><p class="eyebrow">INTERNAL OMNI QUEUE</p><h2 id="discoveryLeadsHeading">Qualified leads</h2></div><p>Leads are internal workflow records. Creating one does not contact the platform.</p></header>
+            <div id="discoveryLeadQueue" class="discoveryLeadQueue" aria-live="polite"><div class="discoveryLoading"><span></span>Loading lead queue…</div></div>
+          </article>
+        </section>
+
+        <section class="appView contentLibraryView" data-view-panel="content" aria-labelledby="contentLibraryHeading" hidden>
+          <div class="pageHead contentLibraryHead">
+            <div><p class="eyebrow">SHARED OPERATOR MATERIALS</p><h1 id="contentLibraryHeading">Shared Content Library</h1><p class="sub">Find approved messages, captions, notes, and media without leaving the active workflow.</p></div>
+            <div class="pageActions"><span id="contentLibraryCount" class="contentLibraryCount">— items</span><button id="uploadContentAsset" type="button">Upload file</button><button id="createContentItem" class="primary" type="button">Create text item</button></div>
+          </div>
+          <div class="contentSafetyNote" role="note"><span aria-hidden="true">SAFE</span><p><strong>Selection is draft-only.</strong> Choosing library content never sends, posts, comments, or uploads to a platform by itself.</p></div>
+          <div class="contentLibraryWorkspace">
+            <aside class="contentFilterRail surface" aria-labelledby="contentFiltersHeading">
+              <div class="contentFilterHead"><div><p class="eyebrow">FIND MATERIAL</p><h2 id="contentFiltersHeading">Library filters</h2></div><button id="clearContentFilters" class="textButton" type="button">Clear</button></div>
+              <label>Search<input id="contentLibrarySearch" type="search" autocomplete="off" placeholder="Title, body, filename, tags"></label>
+              <label>Type<select id="contentLibraryType"><option value="all">All types</option><option value="message">Message</option><option value="caption">Caption</option><option value="note">Note</option><option value="image">Image</option><option value="video">Video</option><option value="document">Document</option></select></label>
+              <label>Platform<select id="contentLibraryPlatform"><option value="all">All platforms</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="snapchat">Snapchat</option><option value="discord">Discord</option><option value="telegram">Telegram</option></select></label>
+              <label>Approval<select id="contentLibraryApproval"><option value="all">All states</option><option value="draft">Draft</option><option value="approved">Approved</option><option value="retired">Retired</option></select></label>
+              <dl id="contentLibraryCounts" class="contentFilterCounts"><div><dt>Approved</dt><dd>—</dd></div><div><dt>Draft</dt><dd>—</dd></div><div><dt>Files</dt><dd>—</dd></div></dl>
+            </aside>
+            <section class="contentShelf" aria-label="Content assets">
+              <div id="contentLibraryStatus" class="contentLibraryStatus" role="status" aria-live="polite">Loading shared content…</div>
+              <div id="contentLibraryGrid" class="contentLibraryGrid" aria-live="polite"></div>
+            </section>
+          </div>
+        </section>
+
         <section class="appView" data-view-panel="devices" aria-labelledby="devicesHeading" hidden>
           <div class="pageHead"><div><p class="eyebrow">REDROID FLEET</p><h1 id="devicesHeading">ReDroid Fleet</h1><p class="sub">GCP ReDroid workers only: identity, boot, ADB bridge, Super Proxy lockdown, assignment, and launch readiness.</p></div><button id="openAllCommands" class="ghost">Control policy</button></div>
+          <p class="bindingExplainer" role="note">A1/A2 labels identify account profiles; live execution runs on assigned ReDroid devices.</p>
           <div class="sectionSplit">
             <article class="surface liveDevices"><div class="sectionHead"><div><p class="eyebrow">LIVE ADB</p><h2>Registered ReDroid</h2></div><span class="metadata">Personal-computer emulators are ignored</span></div><div id="devices" class="items loadingState">Discovering ReDroid devices…</div></article>
             <article class="surface deviceActions"><div class="sectionHead"><div><p class="eyebrow">ROUTINE CONTROLS</p><h2>Selected device</h2></div></div><label>Device<select id="deviceSelect"><option value="">Choose a device</option></select></label><div class="actionGrid"><button data-action="wake">Wake</button><button data-action="sleep">Lock</button><button data-action="home">Home</button><button data-action="back">Back</button></div><div class="dangerZone"><div><strong>Restart Android</strong><span>Requires explicit confirmation. Does not weaken VPN lockdown.</span></div><button data-action="reboot" class="danger">Restart device</button></div><pre id="output" aria-live="polite">Ready.</pre></article>
@@ -113,15 +199,16 @@
 
         <section class="appView" data-view-panel="assignments" aria-labelledby="assignmentsHeading" hidden>
           <div class="pageHead"><div><p class="eyebrow">IDENTITY ROUTING</p><h1 id="assignmentsHeading">Assignments</h1><p class="sub">Conflict-protected account → device → dedicated proxy relationships.</p></div></div>
+          <p class="bindingExplainer" role="note">A1/A2 labels identify account profiles; live execution runs on assigned ReDroid devices.</p>
           <article class="surface composer"><div class="sectionHead"><div><p class="eyebrow">NEW ASSIGNMENT</p><h2>Compose safely</h2></div><span class="metadata">Normal conflict protection is on</span></div><div class="assignForm"><label>Account<select id="assignAccount"></select></label><label>Android device<select id="assignDevice"></select></label><label>Dedicated proxy<select id="assignProxy"></select></label><div class="overrideReview"><label class="inline check"><input type="checkbox" id="assignOverride"><span><strong>Override conflicts</strong><small>Releases existing links and records the change in audit history.</small></span></label><button id="createAssignment" class="primary">Create assignment</button></div></div></article>
           <article class="surface resourceSurface"><div class="resourceToolbar"><div><h2>Active ReDroid assignments</h2><span>Authoritative launch state and blockers</span></div></div><div id="panelAssignments" class="panel" role="tabpanel" aria-labelledby="tabAssignments"><div class="panelBody"></div></div></article>
-          <article class="surface resourceSurface" style="margin-top:18px"><div class="resourceToolbar"><div><h2>Historical DuoPlus assignments</h2><span>Archived, excluded from active capacity</span></div></div><div id="panelHistorical" class="panel"><div class="panelBody"></div></div></article>
+          <article class="surface resourceSurface historicalSurface" style="margin-top:18px"><div class="resourceToolbar"><div><h2>Historical DuoPlus source records</h2><span>Source records only — never live execution phones</span></div></div><div id="panelHistorical" class="panel"><div class="panelBody"></div></div></article>
         </section>
 
         <section class="appView loginView" data-view-panel="login" aria-labelledby="loginHeading" hidden>
           <div class="pageHead loginPageHead"><div><p class="eyebrow">SECURE SESSION WORKSPACE</p><h1 id="loginHeading">Supervised Login</h1><p class="sub">Complete TikTok and Instagram sign-in with a human in control. Credentials are write-only; CAPTCHA and 2FA are never automated.</p></div><span id="loginOverallState" class="tag warn">Choose assignment</span></div>
           <div class="loginAssignmentBar surface">
-            <label>Active TikTok or Instagram assignment<select id="loginAssignment"><option value="">Choose an assignment</option></select></label>
+            <label>Active ReDroid assignment<select id="loginAssignment"><option value="">Choose an assignment</option></select></label>
             <div id="loginAssignmentSummary" class="loginAssignmentSummary" aria-live="polite">Select an assignment to bind every action to one account, device, and proxy.</div>
           </div>
           <div class="loginConsoleGrid">
@@ -181,6 +268,7 @@
         <section class="appView" data-view-panel="accounts" aria-labelledby="accountsHeading" hidden>
           <div class="pageHead"><div><p class="eyebrow">PLATFORM IDENTITIES</p><h1 id="accountsHeading">Accounts</h1><p class="sub">Search connection state, assignment use, and credential presence.</p></div><div class="pageActions"><a class="buttonLink ghost" href="/templates/RealOmni_Account_Import_Template.xlsx" download aria-label="Download account import template as an Excel workbook">Download template</a><button id="importAccounts" class="primary">Import accounts</button></div></div>
           <article class="surface resourceSurface"><div class="resourceToolbar"><div><h2>Account inventory</h2><span>Secrets are never rendered</span></div></div><div id="panelAccounts" class="panel" role="tabpanel" aria-labelledby="tabAccounts"><div class="panelActions" hidden></div><div class="panelBody"></div></div></article>
+          <article class="surface resourceSurface" style="margin-top:18px"><div class="resourceToolbar"><div><h2>Recovered account profiles</h2><span>Durable app data · load into an available ReDroid execution slot</span></div></div><div id="panelProfiles" class="panel"><div class="panelBody"></div></div></article>
         </section>
 
         <section class="appView" data-view-panel="proxies" aria-labelledby="proxiesHeading" hidden>
@@ -232,11 +320,31 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog id="discoveryLeadDialog" class="discoveryLeadDialog">
+    <form id="discoveryLeadForm">
+      <header><div><p class="eyebrow">EXPLICIT CONVERSION</p><h2>Convert finding to lead</h2><p id="discoveryLeadIdentity">Select a discovery result.</p></div><button id="closeDiscoveryLead" class="ghost" type="button" aria-label="Close lead conversion">×</button></header>
+      <input id="discoveryLeadResultId" type="hidden">
+      <input id="discoveryLeadSourceJobId" type="hidden">
+      <div class="discoveryLeadFormGrid">
+        <label>Priority<select id="discoveryLeadPriority"><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option><option value="low">Low</option></select></label>
+        <label>Status<select id="discoveryLeadStatus"><option value="new">New</option><option value="reviewing">Reviewing</option><option value="qualified">Qualified</option><option value="suppressed">Suppressed</option></select></label>
+        <label>Stage<input id="discoveryLeadStage" maxlength="100" placeholder="New, Engaged, Qualified"></label>
+        <label>Owner<input id="discoveryLeadOwner" maxlength="100" placeholder="Operator name"></label>
+        <label class="wide">Tags<input id="discoveryLeadTags" maxlength="500" placeholder="creator, fitness, high-intent"></label>
+        <label class="wide">Internal notes<textarea id="discoveryLeadNotes" rows="4" maxlength="4000" placeholder="Why this finding matters and the next action…"></textarea></label>
+      </div>
+      <p id="discoveryLeadFeedback" class="discoveryFormFeedback" role="status" aria-live="polite">This creates an internal Omni lead only. No message is sent.</p>
+      <footer><button id="cancelDiscoveryLead" class="ghost" type="button">Cancel</button><span></span><button id="saveDiscoveryLead" class="primary" type="submit">Convert to lead</button></footer>
+    </form>
+  </dialog>
+  <dialog id="contentEditorDialog" class="contentLibraryDialog"><form id="contentEditorForm"><header class="contentDialogHead"><div><p class="eyebrow">TEXT MATERIAL</p><h2 id="contentEditorTitle">Create library item</h2></div><button id="closeContentEditor" type="button" class="ghost" aria-label="Close editor">×</button></header><input id="contentEditorId" type="hidden"><div class="contentFormGrid"><label class="wide">Title<input id="contentEditorName" maxlength="140" required></label><label>Type<select id="contentEditorKind"><option value="message">Message</option><option value="caption">Caption</option><option value="note">Note</option></select></label><label>Platform<select id="contentEditorPlatform"><option value="all">All platforms</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="snapchat">Snapchat</option><option value="discord">Discord</option><option value="telegram">Telegram</option></select></label><label>Approval<select id="contentEditorApproval"><option value="draft">Draft</option><option value="approved">Approved</option><option value="retired">Retired</option></select></label><label class="wide">Tags<input id="contentEditorTags" placeholder="lead, follow-up, product"></label><label class="wide">Body<textarea id="contentEditorBody" maxlength="12000" required></textarea></label><label class="wide">Source / rights note<textarea id="contentEditorSource" maxlength="2000" placeholder="Ownership, source, campaign, or usage restrictions"></textarea></label></div><p id="contentEditorFeedback" class="workflowFeedback" role="status"></p><footer class="contentDialogActions"><button id="retireContentFromEditor" type="button" class="danger" hidden>Retire item</button><span></span><button type="submit" class="primary">Save item</button></footer></form></dialog>
+  <dialog id="contentUploadDialog" class="contentLibraryDialog"><form id="contentUploadForm"><header class="contentDialogHead"><div><p class="eyebrow">FILE MATERIAL</p><h2>Upload asset</h2></div><button id="closeContentUpload" type="button" class="ghost" aria-label="Close upload">×</button></header><div class="contentFormGrid"><label class="wide">Title<input id="contentUploadTitle" maxlength="140" required></label><label>Type<select id="contentUploadKind"><option value="image">Image</option><option value="video">Video</option><option value="document">Document</option></select></label><label>Platform<select id="contentUploadPlatform"><option value="all">All platforms</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="snapchat">Snapchat</option><option value="discord">Discord</option><option value="telegram">Telegram</option></select></label><label>Approval<select id="contentUploadApproval"><option value="draft">Draft</option><option value="approved">Approved</option></select></label><label class="wide">Tags<input id="contentUploadTags" placeholder="campaign, product, vertical-video"></label><label class="wide contentFilePicker">Choose file<input id="contentUploadFile" type="file" required><span id="contentUploadFileMeta">No file selected</span></label><label class="wide">Source / rights note<textarea id="contentUploadSource" maxlength="2000" placeholder="Ownership, license, source, or usage restrictions"></textarea></label></div><p id="contentUploadFeedback" class="workflowFeedback" role="status"></p><footer class="contentDialogActions"><span></span><span></span><button type="submit" class="primary">Upload asset</button></footer></form></dialog>
+  <dialog id="contentDetailDialog" class="contentLibraryDialog contentDetailDialog"><div id="contentDetailBody"></div></dialog>
   <dialog id="keyDialog"><form method="dialog"><p class="eyebrow">OPTIONAL INTEGRATION</p><h2>Connect Agnes</h2><p>Paste your Agnes access key. It stays only in this running hub and is never saved to disk.</p><label>Access key<input id="agnesKey" type="password" autocomplete="off" placeholder="Agnes access key"></label><div class="row end"><button value="cancel">Cancel</button><button id="saveKey" value="default" class="primary">Connect</button></div></form></dialog>
   <dialog id="responseLibraryDialog" class="responseLibraryDialog"><div class="sectionHead"><div><p class="eyebrow">TEAM RESPONSE LIBRARY</p><h2>Quick and stored messages</h2></div><button id="closeResponseLibrary" type="button" class="ghost" aria-label="Close response library">×</button></div><p class="hint">Templates insert into a draft and never send automatically. Variables: <code>{{name}}</code>, <code>{{username}}</code>, <code>{{account}}</code>, <code>{{platform}}</code>, <code>{{operator}}</code>.</p><div class="responseLibraryGrid"><section><div class="libraryToolbar"><strong>Available messages</strong><button id="newResponseTemplate" type="button">New template</button></div><div id="responseLibraryList" class="responseLibraryList"></div></section><form id="responseTemplateForm"><input id="responseTemplateId" type="hidden"><div class="templateFormGrid"><label>Type<select id="responseTemplateKind"><option value="quick">Quick message</option><option value="stored">Stored message</option></select></label><label>Scope<select id="responseTemplateScope"><option value="team">Team</option><option value="personal">Personal</option></select></label><label class="wide">Name<input id="responseTemplateName" maxlength="100" required></label><label>Slash shortcut<input id="responseTemplateShortcut" maxlength="30" pattern="[a-z0-9_-]+" placeholder="followup"></label><label>Platform<select id="responseTemplatePlatform"><option value="">All platforms</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="facebook">Facebook</option><option value="snapchat">Snapchat</option><option value="discord">Discord</option><option value="telegram">Telegram</option></select></label><label class="wide">Message<textarea id="responseTemplateBody" maxlength="4000" required></textarea></label></div><p id="responseTemplateFeedback" class="workflowFeedback" role="status"></p><div class="libraryFormActions"><button id="deactivateResponseTemplate" type="button" class="danger" hidden>Deactivate</button><span></span><button id="saveResponseTemplate" type="submit" class="primary">Save template</button></div></form></div></dialog>
   <dialog id="followupDialog" class="followupDialog"><form id="followupForm"><div class="sectionHead"><div><p class="eyebrow">FOLLOW-UP</p><h2>Schedule next action</h2></div><button id="closeFollowup" type="button" class="ghost" aria-label="Close follow-up dialog">×</button></div><p class="hint">Nothing sends automatically. Omni will place this conversation in the due queue and stop the follow-up if a reply is observed.</p><label>Due date and time<input id="followupDueAt" type="datetime-local" required></label><label>Mode<select id="followupMode"><option value="reminder">Reminder only</option><option value="ai_draft">Prepare AI draft for approval</option><option value="approved_template">Approved template for review</option></select></label><label id="followupTemplateField" hidden>Message template<select id="followupTemplate"></select></label><label>Operator note<textarea id="followupNote" maxlength="2000" placeholder="What should happen next?"></textarea></label><label class="inline check"><input id="followupStopOnReply" type="checkbox" checked><span><strong>Cancel when the recipient replies</strong><small>Prevents stale follow-ups after a new inbound message.</small></span></label><p id="followupDialogFeedback" class="workflowFeedback" role="status"></p><div class="followupActions"><button id="cancelExistingFollowup" type="button" class="danger" hidden>Cancel follow-up</button><span></span><button id="saveFollowup" type="submit" class="primary">Schedule</button></div></form></dialog>
   <dialog id="importDialog" class="importer"><div class="sectionHead"><div><p class="eyebrow">PREVIEW-FIRST IMPORT</p><h2 id="importTitle">Import</h2></div><button id="closeImport" class="ghost" aria-label="Close import">×</button></div><aside class="templatePrompt" aria-labelledby="importTemplateTitle"><span class="fileTypeBadge" aria-hidden="true">.XLSX</span><div class="templatePromptCopy"><strong id="importTemplateTitle">Start with the import template</strong><span id="importTemplateDescription">Use the prepared columns so every row validates cleanly.</span></div><a id="importTemplateDownload" class="buttonLink ghost" href="/templates/RealOmni_Account_Import_Template.xlsx" download>Download template</a></aside><p class="hint" id="importHint">Choose an Excel or CSV file, or paste rows. Nothing is saved until review.</p><p class="secureImportNote" id="secureImportNote"><strong>Secrets stay private.</strong> Passwords and 2FA seeds are write-only, encrypted on import, and never returned in preview.</p><div class="importOptions"><label class="inline">Excel or CSV file<input type="file" id="importFile" accept=".xlsx,.csv,.tsv,.txt"></label><label class="inline" id="protocolField">Default protocol<select id="importProtocol"><option value="http">http</option><option value="https">https</option><option value="socks5">socks5</option><option value="socks4">socks4</option></select></label><label class="inline" id="platformField" hidden>Platform<select id="importPlatform"><option value="">From the file</option><option value="instagram">instagram</option><option value="facebook">facebook</option><option value="tiktok">tiktok</option><option value="snapchat">snapchat</option><option value="telegram">telegram</option><option value="discord">discord</option></select></label></div><textarea id="importText" spellcheck="false" aria-label="Paste import rows as an alternative to choosing a file" placeholder="host:port:user:pass&#10;protocol://user:pass@host:port&#10;host:port"></textarea><p class="importFallbackHint">Prefer the template for full fields. Pasted CSV, TSV, and line-based formats remain supported.</p><div class="row"><button id="previewImport" class="ghost">Preview</button><button id="commitImport" class="primary" disabled>Import</button></div><div id="importResult" class="plan empty">Preview results will appear here.</div></dialog>
   <dialog id="commandsDialog" class="commands"><button id="closeCommands" class="ghost close">Close</button><p class="eyebrow">CONTROL POLICY</p><h2>Server-enforced device controls</h2><p>Generic ADB launch commands are blocked. Social applications can start only through the assignment-bound server gate after fresh VPN, lockdown, proxy-health, and Android-egress evidence passes.</p><div class="policyList"><span>✓ Routine device actions remain available</span><span>✓ Launch-capable generic commands are denied</span><span>✓ Destructive actions require confirmation</span></div></dialog>
-  <script src="/app.js"></script><script src="/inventory.js"></script><script src="/inbox.js"></script>
+  <script src="/app.js"></script><script src="/inventory.js"></script><script src="/inbox.js"></script><script src="/discovery.js"></script><script src="/content-library.js"></script>
 </body>
 </html>

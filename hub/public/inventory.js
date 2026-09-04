@@ -68,6 +68,7 @@
   let loginAssignmentId = null;
   let screenDimensions = null;
   let screenRefreshTimer = null;
+  let screenRefreshInFlight = false;
   let screenCaptureBinding = null;
   let screenCaptureExpiryTimer = null;
 
@@ -194,6 +195,58 @@
     return empty;
   }
 
+  const eligibleLoginAssignments = () => (state?.assignments || [])
+    .filter(assignment => assignment.active !== false && assignment.deviceId);
+
+  const loginAssignmentForDevice = deviceId => eligibleLoginAssignments()
+    .find(assignment => Number(assignment.deviceId) === Number(deviceId)) || null;
+
+  const accountForAssignment = assignment => state?.accounts.find(account => account.id === assignment?.accountId) || null;
+  const deviceForAssignment = assignment => state?.devices.find(device => device.id === assignment?.deviceId) || null;
+  const profileIdentity = assignment => {
+    const account = accountForAssignment(assignment);
+    const sourceId = account?.externalId ? `${account.externalId} · ` : '';
+    const platform = account?.platform || assignment?.accountPlatform || 'account';
+    const username = account?.username || assignment?.accountUsername || assignment?.accountLabel?.split('/').slice(1).join('/') || assignment?.accountId || 'unknown';
+    return `${sourceId}${platform[0].toUpperCase()}${platform.slice(1)}/${username}`;
+  };
+  const bindingIdentity = assignment => {
+    const account = accountForAssignment(assignment);
+    const source = account?.externalId ? `${account.externalId} profile` : `${assignment?.accountPlatform || 'Account'} profile`;
+    return `${source} → ReDroid ${assignment?.deviceId || 'unassigned'} → Proxy ${assignment?.proxyId || 'unassigned'}`;
+  };
+
+  function clearLoginScreen() {
+    screenDimensions = null;
+    screenCaptureBinding = null;
+    clearTimeout(screenCaptureExpiryTimer);
+    pick('#deviceScreen').hidden = true;
+    pick('#deviceScreen').removeAttribute('src');
+    pick('#deviceScreenEmpty').hidden = false;
+    pick('#deviceScreenEmpty').innerHTML = '<strong>Screen unavailable</strong><small>Choose an assignment, then refresh the device screen.</small>';
+    pick('#screenLiveDot').classList.add('off');
+    pick('#screenObservedAt').textContent = 'No screen captured';
+  }
+
+  async function openAssignedDeviceConsole(deviceId) {
+    const assignment = loginAssignmentForDevice(deviceId);
+    if (!assignment) {
+      say('This device needs an active account-profile assignment before its live console can open.');
+      return;
+    }
+
+    loginAssignmentId = assignment.id;
+    clearLoginScreen();
+    showView('login');
+    renderSupervisedLogin();
+    const autoRefresh = pick('#autoRefreshScreen');
+    autoRefresh.checked = true;
+    clearInterval(screenRefreshTimer);
+    screenRefreshTimer = setInterval(() => refreshLoginScreen(true), 30000);
+    setLoginStatus('Opening live console', 'The assignment is selected. Capturing a fresh Android screen now.');
+    await refreshLoginScreen();
+  }
+
   function renderDevices() {
     const hostById = new Map(state.hosts.map(host => [host.id, host]));
     const allowed = allowedIds('devices');
@@ -207,11 +260,12 @@
     if (board) {
       board.classList.remove('loadingState');
       board.innerHTML = fleet.length ? fleet.map(device => {
-        const account = device.account ? `${device.account.platform}/${device.account.username}` : 'unassigned';
         const worker = device.worker ? `${device.worker.name}${device.worker.address ? ` (${device.worker.address})` : ''}` : 'unknown worker';
+        const consoleAssignment = loginAssignmentForDevice(device.id);
+        const profile = consoleAssignment ? profileIdentity(consoleAssignment) : 'Unassigned ReDroid device';
         return `<article class="fleetCard">
           <header>
-            <div><strong>${escape(device.displayName)}</strong><span>${escape(device.providerDeviceId)} · ${escape(device.model || 'ReDroid')}</span></div>
+            <div class="fleetIdentity"><strong>${escape(profile)}</strong>${consoleAssignment ? `<span class="bindingLine">${escape(bindingIdentity(consoleAssignment))}</span>` : ''}<span>ReDroid device ${escape(device.id)} · ${escape(device.displayName)} · Android ${escape(device.androidVersion || 'unknown')}</span></div>
             <span class="tag ${device.status === 'online' ? 'good' : 'bad'}">${escape(device.status)}</span>
             <span class="tag ${device.launchState === 'READY' ? 'good' : (device.launchState === 'BLOCKED' ? 'bad' : 'warn')}">${escape(device.launchState)}</span>
           </header>
@@ -220,7 +274,7 @@
             <div><dt>Android / boot</dt><dd>${escape(device.androidVersion || 'unknown')} · boot ${escape(yn(device.bootCompleted, 'complete', 'incomplete'))}</dd></div>
             <div><dt>Container</dt><dd>${escape(device.container?.name || 'unknown')} · ${escape(device.container?.status || 'unknown')}</dd></div>
             <div><dt>ADB bridge</dt><dd>${escape(device.adbSerial || 'none')} · ${escape(device.adbState || device.status)} · ${device.adbBridgeHealthy ? 'healthy' : 'down'}</dd></div>
-            <div><dt>Account</dt><dd>${escape(account)}</dd></div>
+            <div><dt>Account profile</dt><dd>${escape(consoleAssignment ? profileIdentity(consoleAssignment) : 'unassigned')}</dd></div>
             <div><dt>Proxy</dt><dd>${escape(device.proxy?.display || 'none')}</dd></div>
             <div><dt>Super Proxy</dt><dd>${escape(yn(device.superProxyInstalled, 'installed', 'missing'))}</dd></div>
             <div><dt>Always-on VPN</dt><dd>${escape(yn(device.alwaysOnVpn))}</dd></div>
@@ -232,7 +286,7 @@
           <div class="fleetActions">
             ${device.adbSerial ? `<button data-inspect-safety="${device.id}"${device.status === 'online' ? '' : ' disabled'}>Inspect</button>
             <button data-restart-device="${escape(device.adbSerial)}"${device.status === 'online' ? '' : ' disabled'}>Restart</button>
-            <button data-open-device="${escape(device.adbSerial)}">Open device</button>` : ''}
+            <button data-open-console="${device.id}" class="primary"${consoleAssignment ? ` aria-label="Open Device for ${escape(profileIdentity(consoleAssignment))}" title="Open this assignment in Supervised Login"` : ' disabled aria-disabled="true" title="Assign an active account profile before opening this device."'}>Open Device</button>` : ''}
           </div>
         </article>`;
       }).join('') : '<div class="emptyState">No active ReDroid devices. Register a GCP ReDroid device and sync.</div>';
@@ -267,7 +321,7 @@
         ? `<details class="retiredFold"><summary>Retired legacy devices (${retiredDevices.length})</summary>`
           + retiredDevices.map(device => `<div class="record retired">
               <div class="recordMain"><strong>${escape(device.displayName || device.providerDeviceId)}</strong>
-              <span>${escape(device.provider)} · ${escape(device.providerDeviceId)} · archived historical record</span></div>
+              <span>${escape(device.provider)} · ${escape(device.providerDeviceId)} · source record only — never a live execution phone</span></div>
               <div class="recordSide"><span class="tag">${escape(device.status)}</span></div>
             </div>`).join('')
           + '</details>'
@@ -306,18 +360,8 @@
           } catch (error) { say(error.message); button.disabled = false; }
         };
       });
-      board.querySelectorAll('[data-open-device]').forEach(button => {
-        button.onclick = async () => {
-          const serial = button.dataset.openDevice;
-          const select = pick('#deviceSelect');
-          if (select) select.value = serial;
-          const agnes = pick('#agnesDeviceSelect');
-          if (agnes) agnes.value = serial;
-          try {
-            const result = await request('/api/adb/open', { serial });
-            say(result.message || `Selected ${serial}.`);
-          } catch (error) { say(error.message); }
-        };
+      board.querySelectorAll('[data-open-console]').forEach(button => {
+        button.onclick = () => openAssignedDeviceConsole(Number(button.dataset.openConsole));
       });
     }
   }
@@ -362,6 +406,54 @@
         </div>
       </div>`;
     }).join('') : emptyMessage('accounts');
+  }
+
+  function renderProfiles() {
+    const panel = pick('#panelProfiles .panelBody');
+    if (!panel) return;
+    const profiles = state.profiles || [];
+    const accountById = new Map(state.accounts.map(account => [account.id, account]));
+    const slots = state.devices.filter(device => device.provider === 'redroid' && device.status === 'online');
+    panel.innerHTML = profiles.length ? profiles.map(profile => {
+      const account = accountById.get(profile.accountId);
+      const loaded = profile.loadedDeviceId ? state.devices.find(device => device.id === profile.loadedDeviceId) : null;
+      return `<div class="record">
+        <div class="recordMain">
+          <strong>${escape(profile.sourceLabel)} · ${escape(account ? `${account.platform}/${account.username}` : `account ${profile.accountId}`)}</strong>
+          <span>${profile.archiveRegistered ? 'verified archive registered' : 'archive missing'} · preferred proxy ${escape(profile.preferredProxyId || 'none')} · Android ${escape(profile.preferredAndroid || 'unspecified')}</span>
+          <span>${loaded ? `loaded on ReDroid device ${escape(loaded.id)} (${escape(loaded.displayName)})` : 'stored and ready to load into a ReDroid slot'}${profile.lastError ? ` · ${escape(profile.lastError)}` : ''}</span>
+        </div>
+        <div class="recordSide">
+          <span class="tag ${profile.status === 'loaded' ? 'good' : profile.status === 'error' ? 'bad' : 'warn'}">${escape(profile.status)}</span>
+          <select data-profile-device="${profile.id}" aria-label="ReDroid slot for ${escape(profile.sourceLabel)}">
+            <option value="">Choose slot</option>${slots.map(device => `<option value="${device.id}">Device ${escape(device.id)} · Android ${escape(device.androidVersion || 'unknown')}</option>`).join('')}
+          </select>
+          <button data-load-profile="${profile.id}" class="primary">Load profile</button>
+        </div>
+      </div>`;
+    }).join('') : '<p class="muted">No recovered account profiles are registered yet.</p>';
+
+    panel.querySelectorAll('[data-load-profile]').forEach(button => {
+      button.onclick = async () => {
+        const profileId = Number(button.dataset.loadProfile);
+        const select = panel.querySelector(`[data-profile-device="${profileId}"]`);
+        const deviceId = Number(select?.value);
+        if (!deviceId) { say('Choose a ReDroid execution slot first.'); return; }
+        if (!confirm('Load this durable account profile into the selected slot? Any existing assignment on that slot will be safely released and audited.')) return;
+        button.disabled = true;
+        button.textContent = 'Loading…';
+        try {
+          const result = await request(`/api/inventory/profiles/${profileId}/load`, { deviceId, override: true });
+          say(`${result.profile.sourceLabel} loaded on device ${deviceId} and passed the proxy/VPN gate.`);
+          await load();
+        } catch (error) {
+          say(`Profile load failed: ${error.message}`);
+          button.disabled = false;
+          button.textContent = 'Load profile';
+          await load();
+        }
+      };
+    });
   }
 
   function renderProxies() {
@@ -418,16 +510,19 @@
 
     pick('#panelAssignments .panelBody').innerHTML = rows.length ? rows.map(assignment => {
       const launch = SOCIAL_LAUNCH[assignment.accountPlatform];
+      const device = deviceForAssignment(assignment);
       return `<div class="record">
         <div class="recordMain">
-          <strong>${escape(assignment.accountLabel)}</strong>
-          <span>device ${escape(assignment.deviceLabel || 'none')} · proxy ${escape(assignment.proxyLabel || 'none')}</span>
+          <strong>${escape(profileIdentity(assignment))}</strong>
+          <span class="bindingLine">${escape(bindingIdentity(assignment))}</span>
+          <span>ReDroid device ${escape(assignment.deviceId || 'none')} · ${escape(assignment.deviceLabel || 'unnamed')} · Android ${escape(device?.androidVersion || 'unknown')}</span>
           ${(assignment.blockers || []).length
             ? `<ul class="blockers">${assignment.blockers.map(reason => `<li>${escape(reason)}</li>`).join('')}</ul>`
             : (assignment.launchState === 'READY' ? '<span>All authoritative launch checks passed.</span>' : '<span>Launch is blocked; no blocker detail was returned.</span>')}
         </div>
         <div class="recordSide">
           <span class="tag ${assignment.launchState === 'READY' ? 'good' : 'bad'}">${escape(assignment.launchState)}</span>
+          ${assignment.deviceId ? `<button data-open-assignment-device="${assignment.deviceId}" class="primary" aria-label="Open Device for ${escape(profileIdentity(assignment))}">Open Device</button>` : ''}
           ${launch && assignment.deviceId ? `<button
             data-launch-device="${assignment.deviceId}"
             data-launch-package="${escape(launch.packageName)}"
@@ -464,6 +559,10 @@
       };
     });
 
+    pick('#panelAssignments').querySelectorAll('[data-open-assignment-device]').forEach(button => {
+      button.onclick = () => openAssignedDeviceConsole(Number(button.dataset.openAssignmentDevice));
+    });
+
     pick('#panelAssignments').querySelectorAll('[data-release]').forEach(button => {
       button.onclick = async () => {
         if (!confirm('Release this assignment? The device and proxy become free to reassign.')) return;
@@ -491,7 +590,7 @@
       <div class="recordMain">
         <strong>Assignment ${escape(assignment.id)}</strong>
         <span>account ${escape(assignment.accountId)} · device ${escape(assignment.deviceId || 'none')} · proxy ${escape(assignment.proxyId || 'none')}</span>
-        <span>archived historical DuoPlus assignment · not counted as fleet capacity</span>
+        <span>Source record only — never a live execution phone. Archived and excluded from fleet capacity.</span>
       </div>
       <div class="recordSide"><span class="tag">archived</span></div>
     </div>`).join('') : '<p class="muted">No historical DuoPlus assignments are archived.</p>';
@@ -531,6 +630,7 @@
     renderOverview();
     renderDevices();
     renderAccounts();
+    renderProfiles();
     renderProxies();
     renderAssignments();
     renderHistorical();
@@ -560,7 +660,7 @@
 
   function renderSupervisedLogin() {
     const select = pick('#loginAssignment');
-    const eligible = (state?.assignments || []).filter(item => SOCIAL_LAUNCH[item.accountPlatform] && item.active !== false);
+    const eligible = eligibleLoginAssignments();
     select.innerHTML = '<option value="">Choose an assignment</option>' + eligible.map(assignment =>
       `<option value="${assignment.id}">${escape(assignment.accountPlatform)} · ${escape(assignment.accountUsername || `account ${assignment.accountId}`)} · device ${escape(assignment.deviceId)}</option>`).join('');
     if (loginAssignmentId && eligible.some(item => item.id === loginAssignmentId)) select.value = String(loginAssignmentId);
@@ -579,7 +679,7 @@
     const safetyOk = Boolean(safety.launchVerified || (safety.lockdownEnabled && safety.vpnTransportVisible && safety.egressMatchesAssignedProxy));
     const blockers = assignment?.blockers || [];
     const packageMissing = blockers.some(reason => /not installed|package.*missing/i.test(reason));
-    const packageOk = hasSelection && !packageMissing;
+    const packageOk = hasSelection && Boolean(loginPackage(assignment)) && !packageMissing;
     const ready = assignment?.launchState === 'READY';
     const freshScreen = Boolean(screenCaptureBinding
       && screenCaptureBinding.assignmentId === assignment?.id
@@ -612,7 +712,7 @@
     pick('#fillLoginUsername').disabled = !hasSelection;
     pick('#fillLoginPassword').disabled = !hasSelection || !account?.hasCredentials;
     pick('#fillLoginTotp').disabled = !hasSelection || !account?.hasTotp;
-    pick('#loginGatedLaunch').disabled = !hasSelection;
+    pick('#loginGatedLaunch').disabled = !hasSelection || !loginPackage(assignment);
     pick('#deviceViewport').disabled = !hasSelection || !screenDimensions;
     pick('#credentialState').className = `tag ${CREDENTIAL_TONES[credentialState] || ''}`;
     pick('#credentialState').textContent = account?.credentialStateLabel || CREDENTIAL_FALLBACK_LABELS[credentialState] || 'Credentials missing';
@@ -627,6 +727,8 @@
   async function refreshLoginScreen(quiet = false) {
     const assignment = selectedLoginAssignment();
     if (!assignment?.deviceId) return;
+    if (screenRefreshInFlight) return;
+    screenRefreshInFlight = true;
     const button = pick('#refreshScreen');
     if (!quiet) setLoginBusy(button, true, 'Refresh screen');
     try {
@@ -651,10 +753,12 @@
       pick('#deviceScreen').hidden = true;
       pick('#deviceScreen').removeAttribute('src');
       pick('#deviceScreenEmpty').hidden = false;
+      pick('#deviceScreenEmpty').innerHTML = `<strong>Screen temporarily unavailable</strong><small>${escape(error.message)} Selected assignment retained. Use Refresh screen to retry.</small>`;
       pick('#screenLiveDot').classList.add('off');
       renderSupervisedLogin();
       if (!quiet) setLoginStatus('Screen unavailable', error.message, 'bad');
     } finally {
+      screenRefreshInFlight = false;
       if (!quiet) setLoginBusy(button, false, 'Refresh screen');
     }
   }
@@ -667,22 +771,18 @@
 
   pick('#loginAssignment').onchange = event => {
     loginAssignmentId = Number(event.target.value) || null;
-    screenDimensions = null;
-    screenCaptureBinding = null;
-    clearTimeout(screenCaptureExpiryTimer);
-    pick('#deviceScreen').hidden = true;
-    pick('#deviceScreen').removeAttribute('src');
-    pick('#deviceScreenEmpty').hidden = false;
-    pick('#screenLiveDot').classList.add('off');
-    pick('#screenObservedAt').textContent = 'No screen captured';
+    clearInterval(screenRefreshTimer);
+    screenRefreshTimer = null;
+    pick('#autoRefreshScreen').checked = false;
+    clearLoginScreen();
     renderSupervisedLogin();
     setLoginStatus(loginAssignmentId ? 'Assignment selected' : 'Waiting for an assignment', loginAssignmentId ? 'Refresh the screen and work through the readiness rail.' : 'The next safe action will appear here.');
   };
   pick('#refreshScreen').onclick = () => refreshLoginScreen();
   pick('#autoRefreshScreen').onchange = event => {
     clearInterval(screenRefreshTimer);
-    screenRefreshTimer = event.target.checked ? setInterval(() => refreshLoginScreen(true), 4000) : null;
-    setLoginStatus(event.target.checked ? 'Auto refresh enabled' : 'Auto refresh stopped', event.target.checked ? 'The device image updates every four seconds.' : 'Use Refresh screen for a new capture.');
+    screenRefreshTimer = event.target.checked ? setInterval(() => refreshLoginScreen(true), 30000) : null;
+    setLoginStatus(event.target.checked ? 'Auto refresh enabled' : 'Auto refresh stopped', event.target.checked ? 'The device image updates every thirty seconds without overlapping captures.' : 'Use Refresh screen for a new capture.');
   };
   pick('#deviceViewport').onclick = async event => {
     if (!screenDimensions) return;

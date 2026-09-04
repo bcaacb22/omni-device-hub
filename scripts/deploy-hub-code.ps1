@@ -24,6 +24,18 @@ $stagedTests = Join-Path $staging 'hub\tests'
 if (Test-Path $stagedTests) { Remove-Item $stagedTests -Recurse -Force }
 Copy-Item (Join-Path $repo 'scripts\worker') (Join-Path $staging 'scripts\worker') -Recurse -Force
 
+# Publish the home connector as a small authenticated download so a Linux host
+# does not need a checkout of this repository before it can enroll.
+$downloads = Join-Path $staging 'hub\public\downloads'
+$homeScripts = Join-Path $repo 'scripts\home'
+New-Item -ItemType Directory -Path $downloads -Force | Out-Null
+& tar.exe -czf (Join-Path $downloads 'realomni-owner-connector-linux.tar.gz') `
+    -C $homeScripts 'install-owner-connector.sh' 'realomni-home-connector.mjs'
+if ($LASTEXITCODE -ne 0) { throw 'Linux connector archive creation failed.' }
+& tar.exe -czf (Join-Path $downloads 'realomni-owner-connector-macos.tar.gz') `
+    -C $homeScripts 'install-owner-connector-macos.sh' 'realomni-home-connector.mjs'
+if ($LASTEXITCODE -ne 0) { throw 'macOS connector archive creation failed.' }
+
 $leaked = Get-ChildItem $staging -Recurse -File |
     Where-Object { $_.Name -match '\.key$' -or $_.Name -match '\.db(-wal|-shm)?$' }
 if ($leaked) {
@@ -33,6 +45,8 @@ if ($leaked) {
 Write-Output ("PAYLOAD_FILES={0}" -f (Get-ChildItem $staging -Recurse -File).Count)
 Write-Output 'PAYLOAD_CONTAINS_SECRETS=false'
 Write-Output 'PAYLOAD_EXCLUDES_TESTS=true'
+Write-Output 'LINUX_CONNECTOR_DOWNLOAD_INCLUDED=true'
+Write-Output 'MACOS_CONNECTOR_DOWNLOAD_INCLUDED=true'
 
 & gcloud compute ssh $instance --zone $zone --project $project --command 'rm -rf /tmp/omni-hub-code' | Out-Null
 & gcloud compute scp --recurse $staging "${instance}:/tmp/" --zone $zone --project $project | Out-Null

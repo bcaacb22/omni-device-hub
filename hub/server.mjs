@@ -1,9 +1,11 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
-import { join, extname } from 'node:path';
+import { dirname, join, extname } from 'node:path';
 import { isIP } from 'node:net';
+import { createConnection } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import { pipeline } from 'node:stream/promises';
 import { openDatabase } from './storage/db.mjs';
 import { createInventoryRouter, isInventoryPath } from './inventory/router.mjs';
 import { createAdbControl } from './adb-control.mjs';
@@ -11,12 +13,18 @@ import { OPERATIONAL_PROVIDER } from './redroid-policy.mjs';
 import { createOwnerRoom } from './owner/service.mjs';
 import { createAgnesService } from './agnes/service.mjs';
 import { createC2ShadowService } from './platform/c2-shadow.mjs';
+import { createNativeTikTokService } from './platform/native-tiktok.mjs';
+import { createContentLibrary } from './platform/content-library.mjs';
+import { createScrapingService } from './platform/scraping.mjs';
+import { createDiscoveryRunner } from './platform/discovery-runner.mjs';
 
 const port = Number(process.env.PORT || 3036);
 const here = fileURLToPath(new URL('.', import.meta.url));
 const publicDir = join(here, 'public');
 const ownerPublicDir = join(here, 'owner', 'public');
 const adbControl = createAdbControl();
+const profileWorkerSocket = process.env.OMNI_PROFILE_WORKER_SOCKET || '/run/realomni/profile-worker.sock';
+const tiktokNativeSocket = process.env.OMNI_TIKTOK_NATIVE_SOCKET || '/run/realomni/tiktok-native.sock';
 const agnesKeyPath = process.env.AGNES_API_KEY_PATH || '';
 let agnesKey = process.env.AGNES_API_KEY || '';
 delete process.env.AGNES_API_KEY;
@@ -179,6 +187,82 @@ async function inspectDevicePackage(serial, packageName) {
   return String(result?.output || '').split(/\r?\n/).some(line => line.trim() === `package:${packageName}`);
 }
 
+function callProfileWorker(payload) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(profileWorkerSocket);
+    const chunks = [];
+    const timer = setTimeout(() => socket.destroy(new Error('The profile worker timed out.')), 15 * 60 * 1000);
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.end(`${JSON.stringify(payload)}\n`));
+    socket.on('data', chunk => chunks.push(chunk));
+    socket.on('error', error => { clearTimeout(timer); reject(error); });
+    socket.on('close', () => {
+      clearTimeout(timer);
+      if (!chunks.length) return reject(new Error('The profile worker returned no result.'));
+      try {
+        const result = JSON.parse(chunks.join(''));
+        if (!result.ok) reject(new Error(result.error || 'The profile worker rejected the request.'));
+        else resolve(result);
+      } catch (error) { reject(error); }
+    });
+  });
+}
+
+function callTikTokNativeWorker(payload) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(tiktokNativeSocket);
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error); else resolve(result);
+    };
+    const timer = setTimeout(() => socket.destroy(new Error('The native TikTok worker timed out.')), 120000);
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.end(`${JSON.stringify(payload)}\n`));
+    socket.on('data', chunk => {
+      size += Buffer.byteLength(chunk);
+      if (size > 32 * 1024 * 1024) return socket.destroy(new Error('The native TikTok snapshot is too large.'));
+      chunks.push(chunk);
+    });
+    socket.on('error', error => finish(error));
+    socket.on('close', () => {
+      if (settled) return;
+      if (!chunks.length) return finish(new Error('The native TikTok worker returned no result.'));
+      try {
+        const result = JSON.parse(chunks.join(''));
+        if (!result.ok) finish(new Error(result.error || 'The native TikTok worker rejected the request.'));
+        else finish(null, result.snapshot ?? result.result);
+      } catch (error) { finish(error); }
+    });
+  });
+}
+
+async function loadWorkerAccountProfile({ profile, device, proxy }) {
+  if (![25, 27].includes(Number(device.id))) {
+    throw new Error('Profile switching is currently restricted to ReDroid execution slots 25 and 27.');
+  }
+  const tiktokVersionCode = Number(profile.metadata?.tiktokVersionCode);
+  if (!Number.isInteger(tiktokVersionCode) || tiktokVersionCode <= 0) {
+    throw new Error(`${profile.sourceLabel} is missing its verified TikTok package version.`);
+  }
+  if (!isIP(proxy.verifiedExitIp || '')) throw new Error('The preferred proxy has no verified exit IP.');
+  return callProfileWorker({
+    profile: profile.sourceLabel,
+    extractDir: profile.extractDir,
+    proxyId: proxy.id,
+    proxyHost: proxy.host,
+    proxyPort: proxy.port,
+    proxyProtocol: proxy.protocol === 'socks5' ? 'socks5' : 'http',
+    expectedExitIp: proxy.verifiedExitIp,
+    tiktokVersionCode,
+    deviceId: device.id
+  });
+}
+
 const inventory = createInventoryRouter({
   db: inventoryDb,
   liveDevices,
@@ -186,9 +270,64 @@ const inventory = createInventoryRouter({
   inspectDevicePackage,
   launchDeviceApp,
   captureDeviceScreen: serial => adbControl.screenshot(serial),
-  controlDeviceInput: (serial, input) => adbControl.input(serial, input)
+  controlDeviceInput: (serial, input) => adbControl.input(serial, input),
+  loadAccountProfile: loadWorkerAccountProfile
 });
 const c2Shadow = createC2ShadowService({ db: inventoryDb });
+const scraping = createScrapingService({ db: inventoryDb });
+
+async function requireReadyAssignment(assignmentId, actor, context = 'Platform execution') {
+  let assignment = inventory.service.buildInventory().assignments.find(item => item.id === Number(assignmentId));
+  if (!assignment) throw new Error(`${context} is blocked: assignment readiness is unavailable.`);
+  if (assignment.proxyId) {
+    const check = await inventory.service.checkProxy(assignment.proxyId, { actor });
+    if (!check.ok) throw new Error(`${context} is blocked: ${check.error}`);
+  }
+  if (assignment.deviceId) {
+    const inspection = await inventory.service.inspectSafety(assignment.deviceId, { actor });
+    if (!inspection.ok) throw new Error(`${context} is blocked: ${inspection.error}`);
+  }
+  assignment = inventory.service.buildInventory().assignments.find(item => item.id === Number(assignmentId));
+  if (!assignment || assignment.launchState !== 'READY') {
+    throw new Error(`${context} is blocked: ${(assignment?.blockers || ['assignment readiness is unavailable']).join(' ')}`);
+  }
+  return assignment;
+}
+
+async function authorizeDiscoveryJob(job, actor) {
+  const assignment = inventory.service.buildInventory().assignments.find(item =>
+    item.active && item.accountId === job.accountId && item.deviceId === job.deviceId && item.proxyId === job.proxyId);
+  if (!assignment) throw new Error('Live discovery is blocked: the selected account, device, and proxy are not one active assignment.');
+  if (assignment.accountPlatform !== job.platform) throw new Error('Live discovery is blocked: the assignment platform does not match the job.');
+  return { authorized: true, assignment: await requireReadyAssignment(assignment.id, actor, 'Live discovery') };
+}
+
+const nativeTikTok = createNativeTikTokService({
+  db: inventoryDb,
+  snapshotDevice: deviceId => callTikTokNativeWorker({ action: 'snapshot', deviceId }),
+  sendDeviceMessage: payload => callTikTokNativeWorker(payload),
+  assignmentReady: (assignmentId, actor) => requireReadyAssignment(assignmentId, actor, 'TikTok execution')
+});
+const discoveryRunner = createDiscoveryRunner({ scraping, authorize: authorizeDiscoveryJob });
+const nativeTikTokSyncIntervalMs = Math.max(30000, Number(process.env.OMNI_TIKTOK_SYNC_INTERVAL_MS) || 120000);
+let nativeTikTokSyncRunning = false;
+async function runNativeTikTokBackgroundSync() {
+  if (nativeTikTokSyncRunning) return;
+  nativeTikTokSyncRunning = true;
+  try {
+    await nativeTikTok.syncActive({ actor: 'system:native-tiktok-poller' });
+  } catch (error) {
+    console.error(`Native TikTok background sync failed: ${error.message || error}`);
+  } finally {
+    nativeTikTokSyncRunning = false;
+  }
+}
+setTimeout(runNativeTikTokBackgroundSync, 15000);
+setInterval(runNativeTikTokBackgroundSync, nativeTikTokSyncIntervalMs);
+const contentLibrary = createContentLibrary({
+  db: inventoryDb,
+  rootDir: process.env.OMNI_CONTENT_DIR || join(process.env.OMNI_DB_PATH ? dirname(process.env.OMNI_DB_PATH) : join(here, 'data'), 'content-assets')
+});
 
 async function runDeviceAction(serial, action, actor = 'operator') {
   const normalizedSerial = String(serial || '').trim();
@@ -229,12 +368,65 @@ async function handleApi(req, res, path) {
   try {
     if (req.method === 'GET' && path === '/api/ping') return send(res, 200, { ready: true });
     if (req.method === 'GET' && path === '/api/overview') return send(res, 200, await overview());
-    if (req.method === 'GET' && path === '/api/platforms/tiktok/c2-shadow/status') return send(res, 200, c2Shadow.status());
-    if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') return send(res, 200, { conversations: c2Shadow.listConversations() });
+    if (req.method === 'GET' && path === '/api/platforms/tiktok/native/status') return send(res, 200, nativeTikTok.status());
+    if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') return send(res, 200, {
+      conversations: c2Shadow.listConversations().filter(item => item.metadata?.source === 'native-redroid')
+    });
     if (req.method === 'GET' && path === '/api/platforms/tiktok/stages') return send(res, 200, { stages: c2Shadow.listStages() });
     if (req.method === 'GET' && path === '/api/platforms/tiktok/message-templates') return send(res, 200, { templates: c2Shadow.listMessageTemplates() });
+    if (req.method === 'GET' && path === '/api/discovery/summary') return send(res, 200, scraping.summary());
+    if (req.method === 'GET' && path === '/api/discovery/status') return send(res, 200, discoveryRunner.status());
+    if (req.method === 'GET' && path === '/api/discovery/jobs') {
+      const query = new URL(req.url, `http://${req.headers.host}`).searchParams;
+      return send(res, 200, scraping.listJobs({ platform: query.get('platform'), status: query.get('status') }));
+    }
+    const discoveryJobMatch = path.match(/^\/api\/discovery\/jobs\/([^/]+)$/);
+    if (req.method === 'GET' && discoveryJobMatch) return send(res, 200, { job: scraping.getJob(discoveryJobMatch[1]) });
+    const discoveryJobStatusMatch = path.match(/^\/api\/discovery\/jobs\/([^/]+)\/status$/);
+    if (req.method === 'GET' && discoveryJobStatusMatch) return send(res, 200, discoveryRunner.status(discoveryJobStatusMatch[1]));
+    if (req.method === 'GET' && path === '/api/discovery/results') {
+      const query = new URL(req.url, `http://${req.headers.host}`).searchParams;
+      return send(res, 200, scraping.listResults({
+        jobId: query.get('jobId'), platform: query.get('platform'), resultType: query.get('resultType') || query.get('type'),
+        query: query.get('q'), lead: query.get('lead'), limit: query.get('limit'), offset: query.get('offset')
+      }));
+    }
+    if (req.method === 'GET' && path === '/api/discovery/leads') {
+      const query = new URL(req.url, `http://${req.headers.host}`).searchParams;
+      return send(res, 200, { items: scraping.listLeads({ status: query.get('status'), platform: query.get('platform') }) });
+    }
+    if (req.method === 'GET' && path === '/api/content-library') {
+      const query = new URL(req.url, `http://${req.headers.host}`).searchParams;
+      return send(res, 200, contentLibrary.list({ query: query.get('q'), kind: query.get('kind'), platform: query.get('platform'), approvalState: query.get('approval') }));
+    }
+    const contentFileMatch = path.match(/^\/api\/content-library\/assets\/([^/]+)\/content$/);
+    if (req.method === 'GET' && contentFileMatch) {
+      const file = contentLibrary.file(contentFileMatch[1]);
+      const dispositionName = String(file.item.originalName || 'asset').replace(/["\r\n]/g, '_');
+      res.writeHead(200, {
+        'content-type': file.item.mimeType,
+        'content-length': String(file.item.byteSize),
+        'content-disposition': `inline; filename="${dispositionName}"`,
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff'
+      });
+      await pipeline(file.stream(), res);
+      return;
+    }
+    if (req.method === 'POST' && path === '/api/content-library/assets') {
+      let tags = [];
+      try { tags = JSON.parse(String(req.headers['x-omni-tags'] || '[]')); } catch { throw new Error('Asset tags must be a JSON array.'); }
+      const item = await contentLibrary.upload(req, {
+        title: req.headers['x-omni-title'], kind: req.headers['x-omni-kind'], platform: req.headers['x-omni-platform'],
+        tags, approvalState: req.headers['x-omni-approval'], sourceNote: req.headers['x-omni-source-note'],
+        originalName: req.headers['x-omni-file-name'], mimeType: req.headers['content-type'], scope: req.headers['x-omni-scope']
+      }, { actor: req.headers['x-omni-actor'] || 'operator', contentLength: req.headers['content-length'] });
+      return send(res, 201, { ok: true, item });
+    }
     const platformMessagesMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/messages$/);
     if (req.method === 'GET' && platformMessagesMatch) {
+      const conversation = c2Shadow.listConversations().find(item => item.id === platformMessagesMatch[1]);
+      if (!conversation || conversation.metadata?.source !== 'native-redroid') throw new Error('That is not a native ReDroid conversation.');
       return send(res, 200, { messages: c2Shadow.listMessages(platformMessagesMatch[1]) });
     }
     const platformWorkflowMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/workflow$/);
@@ -260,11 +452,49 @@ async function handleApi(req, res, path) {
       return send(res, result.status, result.body);
     }
     const body = await safeJson(req);
-    if (req.method === 'POST' && path === '/api/platforms/tiktok/c2-shadow/sync') {
-      return send(res, 200, { ok: true, summary: await c2Shadow.syncConversations({ actor: 'operator' }) });
+    if (req.method === 'POST' && path === '/api/discovery/jobs') {
+      return send(res, 201, { ok: true, job: discoveryRunner.createJob(body, { actor: body.actor || 'operator' }) });
     }
-    if (req.method === 'POST' && path === '/api/platforms/tiktok/c2-shadow/sync-stages') {
-      return send(res, 200, { ok: true, summary: await c2Shadow.syncStages({ actor: 'operator' }) });
+    const discoveryJobStateMatch = path.match(/^\/api\/discovery\/jobs\/([^/]+)\/state$/);
+    if (req.method === 'PUT' && discoveryJobStateMatch) {
+      if (!['queued', 'paused', 'cancelled'].includes(String(body.status || '').toLowerCase())) {
+        throw new Error('Operators may queue, pause, or cancel jobs here. Start and retry use the guarded run action.');
+      }
+      return send(res, 200, { ok: true, job: scraping.transition(discoveryJobStateMatch[1], body.status, body, { actor: body.actor || 'operator' }) });
+    }
+    const discoveryJobRunMatch = path.match(/^\/api\/discovery\/jobs\/([^/]+)\/run$/);
+    if (req.method === 'POST' && discoveryJobRunMatch) {
+      return send(res, 200, { ok: true, ...await discoveryRunner.run(discoveryJobRunMatch[1], { actor: body.actor || 'operator' }) });
+    }
+    const discoveryJobResultsMatch = path.match(/^\/api\/discovery\/jobs\/([^/]+)\/results$/);
+    if (req.method === 'POST' && discoveryJobResultsMatch) {
+      return send(res, 200, { ok: true, ...scraping.ingestResults(discoveryJobResultsMatch[1], body.results, {
+        actor: body.actor || 'system:scraper', cursor: body.cursor, complete: body.complete === true, progress: body.progress
+      }) });
+    }
+    const discoveryLeadMatch = path.match(/^\/api\/discovery\/results\/([^/]+)\/leads$/);
+    if (req.method === 'POST' && discoveryLeadMatch) {
+      return send(res, 201, { ok: true, result: scraping.convertToLead(discoveryLeadMatch[1], body, { actor: body.actor || 'operator' }) });
+    }
+    if (req.method === 'POST' && path === '/api/content-library/items') {
+      return send(res, 201, { ok: true, item: contentLibrary.createText(body, { actor: body.actor || 'operator' }) });
+    }
+    const contentItemMatch = path.match(/^\/api\/content-library\/items\/([^/]+)$/);
+    if (req.method === 'PUT' && contentItemMatch) {
+      return send(res, 200, { ok: true, item: contentLibrary.update(contentItemMatch[1], body, { actor: body.actor || 'operator' }) });
+    }
+    if (req.method === 'DELETE' && contentItemMatch) {
+      return send(res, 200, { ok: true, item: contentLibrary.deactivate(contentItemMatch[1], { actor: body.actor || 'operator' }) });
+    }
+    const contentUseMatch = path.match(/^\/api\/content-library\/items\/([^/]+)\/use$/);
+    if (req.method === 'POST' && contentUseMatch) {
+      return send(res, 200, { ok: true, item: contentLibrary.recordUse(contentUseMatch[1], {
+        actor: body.actor || 'operator', conversationId: body.conversationId || null,
+        accountId: body.accountId || null, purpose: body.purpose || 'draft_insert'
+      }) });
+    }
+    if (req.method === 'POST' && path === '/api/platforms/tiktok/native/sync') {
+      return send(res, 200, { ok: true, summary: await nativeTikTok.syncActive({ actor: body.actor || 'operator' }) });
     }
     if (req.method === 'POST' && path === '/api/platforms/tiktok/message-templates') {
       return send(res, 201, { ok: true, template: c2Shadow.createMessageTemplate(body, { actor: body.actor || 'operator' }) });
@@ -282,7 +512,7 @@ async function handleApi(req, res, path) {
     }
     const c2MessageSyncMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/sync$/);
     if (req.method === 'POST' && c2MessageSyncMatch) {
-      return send(res, 200, { ok: true, summary: await c2Shadow.syncMessages(c2MessageSyncMatch[1], { actor: 'operator' }) });
+      return send(res, 200, { ok: true, summary: await nativeTikTok.syncConversation(c2MessageSyncMatch[1], { actor: body.actor || 'operator' }) });
     }
     const c2ReplyQueueMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/replies$/);
     if (req.method === 'POST' && c2ReplyQueueMatch) {
@@ -315,9 +545,10 @@ async function handleApi(req, res, path) {
     }
     const c2ReplyExecuteMatch = path.match(/^\/api\/platforms\/tiktok\/reply-actions\/([^/]+)\/approve-and-execute$/);
     if (req.method === 'POST' && c2ReplyExecuteMatch) {
-      return send(res, 200, { ok: true, action: await c2Shadow.approveAndExecuteReply(c2ReplyExecuteMatch[1], {
+      const result = await nativeTikTok.approveAndExecuteReply(c2ReplyExecuteMatch[1], {
         actor: body.actor || 'operator', approved: body.approved === true
-      }) });
+      });
+      return send(res, 200, { ok: true, action: c2Shadow.getReplyAction(c2ReplyExecuteMatch[1]), result });
     }
     if (req.method === 'POST' && path === '/api/agnes/connect') {
       const key = String(body.key || '').trim();

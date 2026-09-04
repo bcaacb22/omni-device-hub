@@ -16,7 +16,7 @@ describe('Unified Inbox UI', () => {
     assert.match(html, /data-view="inbox"/);
     assert.match(html, /data-view-panel="inbox"/);
     assert.match(html, /Unified Inbox/);
-    assert.match(html, /TikTok · C2 shadow/);
+    assert.match(html, /TikTok · native ReDroid/);
     for (const id of [
       'syncTikTokInbox', 'conversationSearch', 'inboxFilters', 'conversationQueue',
       'messageThread', 'messageDraft', 'openQuickMessages', 'openSlashCommands',
@@ -33,8 +33,8 @@ describe('Unified Inbox UI', () => {
     assert.match(html, /<script src="\/inbox\.js"><\/script>/);
   });
 
-  test('wires shadow sync, per-thread sync, message reads, and local search filters', () => {
-    assert.match(js, /\/api\/platforms\/tiktok\/c2-shadow\/sync/);
+  test('wires native sync, per-thread sync, message reads, and local search filters', () => {
+    assert.match(js, /\/api\/platforms\/tiktok\/native\/sync/);
     assert.match(js, /conversations\/\$\{encodeURIComponent\(conversationId\)\}\/sync/);
     assert.match(js, /conversations\/\$\{encodeURIComponent\(conversationId\)\}\/messages/);
     for (const filter of ['all', 'unread', 'needs_reply', 'priority', 'followup', 'overdue', 'archived']) {
@@ -61,13 +61,12 @@ describe('Unified Inbox UI', () => {
     assert.match(html, /Drafting cannot send/);
     assert.match(html, /APPROVAL GATED/);
     assert.doesNotMatch(inboxHtml, /No external action can run|READ ONLY/);
-    assert.match(js, /Verified by fresh thread sync/);
+    assert.match(js, /Verified in TikTok’s native message database/);
     assert.doesNotMatch(js, /\/api\/messages\/send/);
     assert.doesNotMatch(js, /fetch\([^\n]+messages\/send/);
   });
 
   test('persists Omni-native workflow controls and bridges only external conversation state', () => {
-    assert.match(js, /\/api\/platforms\/tiktok\/c2-shadow\/sync-stages/);
     assert.match(js, /\/api\/platforms\/tiktok\/stages/);
     assert.match(js, /workflowEndpoint\(\)/);
     assert.match(js, /workflowEndpoint\('stage'\)/);

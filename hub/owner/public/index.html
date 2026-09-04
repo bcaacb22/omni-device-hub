@@ -137,7 +137,11 @@
       <h2 id="secretTitle">Save these credentials now</h2>
       <p id="secretExplanation">This secret cannot be recovered after this panel closes.</p>
       <div id="secretFields" class="secretFields"></div>
-      <div id="installCommandWrap" class="installCommand" hidden><label>PowerShell install command</label><pre id="installCommand"></pre><button id="copyCommand" class="button action" type="button">Copy command</button></div>
+      <div id="installCommands" hidden>
+        <div id="installCommandWrap" class="installCommand" hidden><label>Windows · PowerShell</label><pre id="installCommand"></pre><button id="copyCommand" class="button action" type="button">Copy Windows command</button></div>
+        <div id="linuxInstallCommandWrap" class="installCommand" hidden><label>Linux · Bash + systemd</label><pre id="linuxInstallCommand"></pre><button id="copyLinuxCommand" class="button action" type="button">Copy Linux command</button></div>
+        <div id="macosInstallCommandWrap" class="installCommand" hidden><label>macOS · Bash + LaunchAgent</label><pre id="macosInstallCommand"></pre><button id="copyMacosCommand" class="button action" type="button">Copy macOS command</button></div>
+      </div>
       <label class="acknowledgement"><input id="secretAcknowledged" type="checkbox"><span>I saved this information securely.</span></label>
       <button id="dismissSecret" class="button primary full" value="close" disabled>Clear secret and close</button>
     </form>

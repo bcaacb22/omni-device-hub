@@ -60,12 +60,32 @@ members=()
 for package in "${packages[@]}"; do
   members+=("user/0/$package" "user_de/0/$package" "misc/profiles/cur/0/$package")
 done
-gzip -dc "$archive" | docker exec -i "$container" tar --selinux --numeric-owner -C /data -xf - "${members[@]}"
+# Android 12 images use toybox tar, which does not implement GNU tar's
+# --selinux/--numeric-owner flags. Extraction runs as root; the explicit UID
+# repair and restorecon pass below establish the correct runtime ownership and
+# labels on every restored package path.
+gzip -dc "$archive" | docker exec -i "$container" tar -C /data -xf - "${members[@]}"
 
 for package in "${packages[@]}"; do
+  # Device-specific render/JIT caches are not portable account state. DuoPlus
+  # generated these on a different Android/GPU/ABI stack; retaining them can
+  # crash translated social apps after an otherwise valid session restore.
+  # Credentials, cookies, preferences, databases and normal files remain.
+  root="/data/user/0/$package"
+  for disposable in \
+    "$root/cache" \
+    "$root/code_cache" \
+    "$root/files/.msm_cache" \
+    "$root/app_webview/Default/GPUCache" \
+    "$root/app_webview/Default/Code Cache" \
+    "$root/app_webview/GPUCache"; do
+    docker exec "$container" rm -rf "$disposable"
+  done
+
   uid=$(docker exec "$container" cmd package list packages -U "$package" \
     | tr -d '\r' | sed -n 's/.* uid://p' | head -1)
   [[ "$uid" =~ ^[0-9]+$ ]]
+  docker exec "$container" mkdir -p "$root/cache" "$root/code_cache"
   for path in "/data/user/0/$package" "/data/user_de/0/$package" "/data/misc/profiles/cur/0/$package"; do
     if docker exec "$container" test -e "$path"; then
       docker exec "$container" chown -R "$uid:$uid" "$path"

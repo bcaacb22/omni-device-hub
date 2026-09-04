@@ -6,10 +6,13 @@ const html = readFileSync(new URL('../owner/public/index.html', import.meta.url)
 const js = readFileSync(new URL('../owner/public/owner.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../owner/public/owner.css', import.meta.url), 'utf8');
 
-test('Owner Room is a separate, unlinked application security surface', () => {
+test('Command Lab is linked from operations but keeps a separate security surface', () => {
   assert.match(html, /Owner Room/);
   assert.match(html, /Separate security boundary/);
-  assert.doesNotMatch(readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /href=["']\/owner/i);
+  const operationsHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(operationsHtml, /href=["']\/owner\//i);
+  assert.match(operationsHtml, /Command Lab/);
+  assert.match(operationsHtml, /separate credentials/i);
   assert.match(js, /\/api\/owner\/login/);
   assert.match(js, /X-Omni-Owner-CSRF/);
   assert.doesNotMatch(js, /localStorage|sessionStorage|document\.cookie/);
@@ -30,3 +33,19 @@ test('one-time secrets and responsive design are explicit', () => {
   assert.match(css, /prefers-reduced-motion/);
 });
 
+test('connector enrollment supports Windows, Linux, and macOS without exposing arbitrary commands', () => {
+  const linuxInstaller = readFileSync(new URL('../../scripts/home/install-owner-connector.sh', import.meta.url), 'utf8');
+  const macosInstaller = readFileSync(new URL('../../scripts/home/install-owner-connector-macos.sh', import.meta.url), 'utf8');
+  assert.match(html, /Windows · PowerShell/);
+  assert.match(html, /Linux · Bash \+ systemd/);
+  assert.match(js, /install-owner-connector\.ps1/);
+  assert.match(js, /install-owner-connector\.sh/);
+  assert.match(html, /macOS · Bash \+ LaunchAgent/);
+  assert.match(js, /install-owner-connector-macos\.sh/);
+  assert.match(linuxInstaller, /systemctl --user enable --now realomni-owner-connector\.service/);
+  assert.match(linuxInstaller, /chmod 0600 .*connector\.json/);
+  assert.doesNotMatch(linuxInstaller, /eval|sh -c/);
+  assert.match(macosInstaller, /launchctl bootstrap/);
+  assert.match(macosInstaller, /chmod 0600 .*connector\.json/);
+  assert.doesNotMatch(macosInstaller, /eval|sh -c/);
+});

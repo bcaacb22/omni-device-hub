@@ -1,19 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-profile=${OMNI_PROFILE_NAME:?Set OMNI_PROFILE_NAME.}
-extract_dir=${DUO_EXTRACT_DIR:?Set DUO_EXTRACT_DIR.}
-proxy_id=${OMNI_PROXY_ID:?Set OMNI_PROXY_ID.}
-proxy_host=${OMNI_PROXY_HOST:?Set OMNI_PROXY_HOST.}
-proxy_port=${OMNI_PROXY_PORT:?Set OMNI_PROXY_PORT.}
-proxy_protocol=${OMNI_PROXY_PROTOCOL:-retain}
-expected_ip=${OMNI_EXPECTED_EXIT_IP:?Set OMNI_EXPECTED_EXIT_IP.}
-tiktok_version=${OMNI_TIKTOK_VERSION:?Set OMNI_TIKTOK_VERSION.}
-serial=${OMNI_ADB_SERIAL:-127.0.0.1:5561}
-container=${OMNI_CONTAINER:-omni-device-15-canary}
-unit=omni-device-15-canary-vpn-guard.service
+profile=${1:-${OMNI_PROFILE_NAME:?Set OMNI_PROFILE_NAME.}}
+extract_dir=${2:-${DUO_EXTRACT_DIR:?Set DUO_EXTRACT_DIR.}}
+proxy_id=${3:-${OMNI_PROXY_ID:?Set OMNI_PROXY_ID.}}
+proxy_host=${4:-${OMNI_PROXY_HOST:?Set OMNI_PROXY_HOST.}}
+proxy_port=${5:-${OMNI_PROXY_PORT:?Set OMNI_PROXY_PORT.}}
+proxy_protocol=${6:-${OMNI_PROXY_PROTOCOL:-retain}}
+expected_ip=${7:-${OMNI_EXPECTED_EXIT_IP:?Set OMNI_EXPECTED_EXIT_IP.}}
+tiktok_version=${8:-${OMNI_TIKTOK_VERSION:?Set OMNI_TIKTOK_VERSION.}}
+device_id=${9:-${OMNI_DEVICE_ID:-27}}
+
+case "$device_id" in
+  25)
+    serial=127.0.0.1:5558
+    container=omni-device-2
+    unit=omni-device-2-vpn-guard.service
+    env_file=/etc/realomni/omni-device-2.env
+    ;;
+  27)
+    serial=127.0.0.1:5561
+    container=omni-device-15-canary
+    unit=omni-device-15-canary-vpn-guard.service
+    env_file=/etc/realomni/omni-device-15-canary.env
+    ;;
+  *) echo "FAILED=device_not_allowlisted"; exit 2 ;;
+esac
 env_dir=/etc/realomni
-env_file=$env_dir/omni-device-15-canary.env
 
 [[ "$profile" =~ ^A[0-9]+$ ]]
 [[ "$extract_dir" == /srv/redroid/duoplus-extracts/* ]]
@@ -23,6 +36,7 @@ env_file=$env_dir/omni-device-15-canary.env
 [[ "$proxy_protocol" =~ ^(retain|http|socks5)$ ]]
 [[ "$expected_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$tiktok_version" =~ ^[0-9]+$ ]]
+[[ "$device_id" =~ ^(25|27)$ ]]
 [[ "$(docker inspect -f '{{.State.Status}}' "$container")" == running ]]
 [[ "$(docker exec "$container" settings get secure always_on_vpn_lockdown | tr -d '\r')" == 1 ]]
 

@@ -297,6 +297,7 @@ export function createC2ShadowService({
         lastMessageText: row.last_message_text,
         lastMessageAt: row.last_message_at,
         lastMessageDirection: row.last_message_direction,
+        metadata: JSON.parse(row.metadata || '{}'),
         updatedAt: row.updated_at,
         followup: row.followup_id ? {
           id: row.followup_id, conversationId: row.id, accountId: row.account_id,
@@ -582,7 +583,6 @@ export function createC2ShadowService({
     if (values.archived !== undefined) payload.archived = values.archived === true;
     if (values.markRead === true) { payload.unread_count = 0; payload.status = 'read'; }
     if (!Object.keys(payload).length) throw new Error('Choose a conversation state change.');
-    await put(`/api/conversations/${encodeURIComponent(conversation.external_id)}`, payload);
     const stamp = nowIso(clock);
     db.prepare(`UPDATE platform_conversations SET archived = COALESCE(?, archived),
       unread_count = CASE WHEN ? = 1 THEN 0 ELSE unread_count END,
@@ -605,17 +605,16 @@ export function createC2ShadowService({
     const text = String(body || '').trim();
     if (!text) throw new Error('Write a reply first.');
     if (text.length > 4000) throw new Error('The reply is too long.');
-    if (!conversation.source_account_id || !conversation.peer_username) {
-      throw new Error('The C2 source account or conversation peer is missing.');
+    if (!conversation.peer_username) {
+      throw new Error('The conversation peer is missing.');
     }
     const createdAt = nowIso(clock);
     const expiresAt = new Date(clock().getTime() + 15 * 60 * 1000).toISOString();
     const id = randomUUID();
-    const idempotencyKey = `c2-reply:${conversation.id}:${id}`;
+    const idempotencyKey = `native-reply:${conversation.id}:${id}`;
     const request = {
       conversationId: conversation.id,
       sourceConversationId: conversation.external_id,
-      sourceAccountId: String(conversation.source_account_id),
       peerUsername: conversation.peer_username,
       body: text
     };
@@ -624,7 +623,7 @@ export function createC2ShadowService({
        approval_state, execution_state, request_json, evidence_json, created_at, updated_at)
       VALUES (?, 'message.reply', ?, 'tiktok', ?, ?, ?, 'pending', 'queued', ?, ?, ?, ?)`)
       .run(id, idempotencyKey, actor, conversation.account_id, conversation.id, json(request),
-        json({ approvalExpiresAt: expiresAt, source: 'c2-shadow' }), createdAt, createdAt);
+        json({ approvalExpiresAt: expiresAt, source: 'native-redroid' }), createdAt, createdAt);
     return getReplyAction(id);
   }
 
@@ -673,41 +672,7 @@ export function createC2ShadowService({
         completed_at = ?, updated_at = ? WHERE id = ?`).run(stamp, stamp, receipt.id);
       throw new Error('That reply approval has expired.');
     }
-    const row = db.prepare('SELECT request_json FROM platform_action_receipts WHERE id = ?').get(receipt.id);
-    const request = JSON.parse(row.request_json);
-    const startedAt = nowIso(clock);
-    db.prepare(`UPDATE platform_action_receipts SET approval_state = 'approved', execution_state = 'running',
-      approved_by = ?, approved_at = ?, started_at = ?, updated_at = ? WHERE id = ?`)
-      .run(actor, startedAt, startedAt, startedAt, receipt.id);
-    try {
-      const sent = await post('/api/messages/send', {
-        accountId: request.sourceAccountId,
-        peerUsername: request.peerUsername,
-        body: request.body
-      });
-      await syncMessages(request.conversationId, { actor });
-      const sourceMessageId = sent.id == null ? null : String(sent.id);
-      const platformMessageId = sent.tiktok_msg_id == null ? null : String(sent.tiktok_msg_id);
-      const verified = Boolean(
-        (sourceMessageId && db.prepare(`SELECT 1 FROM platform_messages WHERE account_id = ? AND external_id = ?`).get(receipt.accountId, sourceMessageId)) ||
-        (platformMessageId && db.prepare(`SELECT 1 FROM platform_messages
-          WHERE account_id = ? AND json_extract(metadata, '$.c2MessageId') = ?`).get(receipt.accountId, platformMessageId))
-      );
-      if (!verified) throw new Error('C2 accepted the reply, but a fresh thread sync could not verify it.');
-      const completedAt = nowIso(clock);
-      const result = { sourceMessageId, platformMessageId, status: String(sent.status || 'sent'), verified: true };
-      db.prepare(`UPDATE platform_action_receipts SET execution_state = 'succeeded', result_json = ?,
-        evidence_json = ?, completed_at = ?, updated_at = ? WHERE id = ?`)
-        .run(json(result), json({ ...receipt.evidence, verifiedBy: 'fresh-thread-sync', verifiedAt: completedAt }),
-          completedAt, completedAt, receipt.id);
-      return getReplyAction(receipt.id);
-    } catch (error) {
-      const completedAt = nowIso(clock);
-      db.prepare(`UPDATE platform_action_receipts SET execution_state = 'failed', failure_code = 'send_or_verify_failed',
-        failure_detail = ?, completed_at = ?, updated_at = ? WHERE id = ?`)
-        .run(String(error.message || error).slice(0, 500), completedAt, completedAt, receipt.id);
-      throw error;
-    }
+    throw new Error('Native TikTok reply execution is not enabled until device-side send verification is complete.');
   }
 
   return {

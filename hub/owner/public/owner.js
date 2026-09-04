@@ -78,7 +78,12 @@ function clearSensitiveState() {
   $('#password').value = '';
   $('#secretFields').replaceChildren();
   $('#installCommand').textContent = '';
+  $('#linuxInstallCommand').textContent = '';
+  $('#macosInstallCommand').textContent = '';
+  $('#installCommands').hidden = true;
   $('#installCommandWrap').hidden = true;
+  $('#linuxInstallCommandWrap').hidden = true;
+  $('#macosInstallCommandWrap').hidden = true;
   $('#secretAcknowledged').checked = false;
   $('#dismissSecret').disabled = true;
   $('#deviceScreenshot').removeAttribute('src');
@@ -371,8 +376,16 @@ function showOneTimeSecret(config) {
   config.fields.forEach(field => {
     const wrap = el('div', 'secretField'); appendText(wrap, 'label', '', field.label); const value = el('div', 'secretValue'); appendText(value, 'code', '', field.value); const copy = el('button', 'button action', 'Copy'); copy.type = 'button'; copy.addEventListener('click', () => copyText(field.value, copy)); value.append(copy); wrap.append(value); fields.append(wrap);
   });
-  const commandWrap = $('#installCommandWrap'); commandWrap.hidden = !config.command;
-  $('#installCommand').textContent = config.command || '';
+  const windowsCommand = config.commands?.windows || config.command || '';
+  const linuxCommand = config.commands?.linux || '';
+  const macosCommand = config.commands?.macos || '';
+  $('#installCommands').hidden = !windowsCommand && !linuxCommand && !macosCommand;
+  $('#installCommandWrap').hidden = !windowsCommand;
+  $('#linuxInstallCommandWrap').hidden = !linuxCommand;
+  $('#macosInstallCommandWrap').hidden = !macosCommand;
+  $('#installCommand').textContent = windowsCommand;
+  $('#linuxInstallCommand').textContent = linuxCommand;
+  $('#macosInstallCommand').textContent = macosCommand;
   $('#secretAcknowledged').checked = false; $('#dismissSecret').disabled = true;
   $('#secretDialog').showModal();
 }
@@ -384,7 +397,7 @@ async function copyText(value, button) {
 
 function clearOneTimeDialog() {
   state.oneTimeSecret = null;
-  $('#secretFields').replaceChildren(); $('#installCommand').textContent = ''; $('#installCommandWrap').hidden = true; $('#secretAcknowledged').checked = false; $('#dismissSecret').disabled = true;
+  $('#secretFields').replaceChildren(); $('#installCommand').textContent = ''; $('#linuxInstallCommand').textContent = ''; $('#macosInstallCommand').textContent = ''; $('#installCommands').hidden = true; $('#installCommandWrap').hidden = true; $('#linuxInstallCommandWrap').hidden = true; $('#macosInstallCommandWrap').hidden = true; $('#secretAcknowledged').checked = false; $('#dismissSecret').disabled = true;
 }
 
 async function revokeUser(user) {
@@ -437,13 +450,19 @@ $('#connectorForm').addEventListener('submit', async event => {
   try {
     const result = await api('/api/owner/connectors', { mutate: true, body: { name: $('#connectorName').value } });
     const server = location.origin;
-    const command = `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\home\\install-owner-connector.ps1 -Server '${server}' -Token '${result.token}'`;
-    showOneTimeSecret({ title: 'Save connector token now', explanation: 'Run the command on the home computer from the RealOmni repository. The machine token cannot be viewed again.', fields: [{ label: 'CONNECTOR', value: result.name }, { label: 'MACHINE TOKEN', value: result.token }], command });
+    const commands = {
+      windows: `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\home\\install-owner-connector.ps1 -Server '${server}' -Token '${result.token}'`,
+      linux: `workdir="$(mktemp -d)" && curl -fLsS --user realomni -o "$workdir/connector.tar.gz" '${server}/downloads/realomni-owner-connector-linux.tar.gz' && tar -xzf "$workdir/connector.tar.gz" -C "$workdir" && bash "$workdir/install-owner-connector.sh" --server '${server}' --token '${result.token}'`,
+      macos: `workdir="$(mktemp -d)" && curl -fLsS --user realomni -o "$workdir/connector.tar.gz" '${server}/downloads/realomni-owner-connector-macos.tar.gz' && tar -xzf "$workdir/connector.tar.gz" -C "$workdir" && bash "$workdir/install-owner-connector-macos.sh" --server '${server}' --token '${result.token}'`
+    };
+    showOneTimeSecret({ title: 'Save connector token now', explanation: 'Run the command matching the home computer operating system from the RealOmni repository. The machine token cannot be viewed again.', fields: [{ label: 'CONNECTOR', value: result.name }, { label: 'MACHINE TOKEN', value: result.token }], commands });
     event.currentTarget.reset(); await loadOverview();
   } catch (error) { notify(error.message, true); } finally { button.disabled = false; }
 });
 
 $('#copyCommand').addEventListener('click', () => copyText($('#installCommand').textContent, $('#copyCommand')));
+$('#copyLinuxCommand').addEventListener('click', () => copyText($('#linuxInstallCommand').textContent, $('#copyLinuxCommand')));
+$('#copyMacosCommand').addEventListener('click', () => copyText($('#macosInstallCommand').textContent, $('#copyMacosCommand')));
 $('#secretAcknowledged').addEventListener('change', event => { $('#dismissSecret').disabled = !event.currentTarget.checked; });
 $('#secretDialog').addEventListener('close', clearOneTimeDialog);
 $('#secretDialog').addEventListener('cancel', event => { if (state.oneTimeSecret) { event.preventDefault(); notify('Confirm that you saved the one-time secret before closing.', true); } });

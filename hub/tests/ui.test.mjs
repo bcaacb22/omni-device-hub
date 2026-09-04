@@ -161,6 +161,43 @@ describe('inventory UI wiring', () => {
       'blocked launches must not keep primary emphasis');
   });
 
+  test('Open Device actions route into the assignment-bound live Android workspace', () => {
+    assert.equal(inventoryJs.includes('/api/adb/open'), false,
+      'Fleet must not ask the headless worker to spawn desktop scrcpy');
+    assert.ok(inventoryJs.includes('data-open-console='), 'Fleet cards must expose the console action');
+    assert.ok(inventoryJs.includes('>Open Device</button>'), 'the required action label must be obvious');
+    assert.ok(inventoryJs.includes('data-open-assignment-device='), 'active assignment rows must expose the same action');
+    assert.ok(inventoryJs.includes('loginAssignmentForDevice(deviceId)'),
+      'the console action must resolve authority from the assignment bound to that device');
+    assert.ok(inventoryJs.includes('loginAssignmentId = assignment.id'),
+      'the matching assignment must be selected before opening the console');
+    assert.ok(inventoryJs.includes("showView('login')"),
+      'the Fleet action must navigate to the existing Supervised Login view');
+    assert.ok(inventoryJs.includes('await refreshLoginScreen()'),
+      'opening the console must request a fresh Android screenshot immediately');
+    assert.ok(inventoryJs.includes('autoRefresh.checked = true'),
+      'opening a device must enable the existing auto-refresh control');
+    assert.ok(inventoryJs.includes('screenRefreshTimer = setInterval'),
+      'opening a device must start the screen refresh interval');
+    assert.match(inventoryJs, /Assign an active account profile before opening this device/,
+      'unassigned devices must explain why the console action is disabled');
+  });
+
+  test('profile/device identity and retired-source semantics are unambiguous', () => {
+    assert.match(html, /A1\/A2 labels identify account profiles; live execution runs on assigned ReDroid devices\./);
+    assert.ok(inventoryJs.includes('${source} → ReDroid'));
+    assert.ok(inventoryJs.includes('Source record only — never a live execution phone'));
+    assert.equal(/data-open[^>]+[\s\S]{0,160}historical DuoPlus/i.test(inventoryJs), false,
+      'historical DuoPlus records must never expose an Open Device action');
+  });
+
+  test('a transient screen failure keeps assignment context and exposes retry copy', () => {
+    const refreshFailure = inventoryJs.slice(inventoryJs.indexOf('async function refreshLoginScreen'), inventoryJs.indexOf('async function loginInput'));
+    assert.equal(refreshFailure.includes('loginAssignmentId = null'), false,
+      'screen failure must not clear the selected assignment');
+    assert.match(refreshFailure, /Selected assignment retained\. Use Refresh screen to retry\./);
+  });
+
   test('styles cover the new markup and stay responsive', () => {
     for (const selector of ['.counts', '.chip', '.tabs', '.tab', '.record', '.recordMain',
       '.recordSide', '.tag', '.blockers', '.assignForm', '.previewRow', 'dialog.importer']) {

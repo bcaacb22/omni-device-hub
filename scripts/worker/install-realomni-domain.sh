@@ -15,13 +15,13 @@ TUNNEL_USER=realomni-cloudflared
 fail() { echo "FAILED=$1"; exit 1; }
 sudo -n true >/dev/null 2>&1 || fail sudo_required
 
-for file in omni-hub-gateway.mjs omni-hub-gateway.service realomni-cloudflared.service; do
+for file in omni-hub-gateway.mjs omni-hub-gateway.service realomni-cloudflared.service realomni-public-health.sh realomni-public-health.service realomni-public-health.timer; do
   [ -f "$SOURCE_DIR/$file" ] || fail "missing_$file"
 done
 for file in auth.json credentials.json config.yml; do
   [ -f "$PAYLOAD_DIR/$file" ] || fail "missing_secret_$file"
 done
-for file in "$SOURCE_DIR/omni-hub-gateway.service" "$SOURCE_DIR/realomni-cloudflared.service"; do
+for file in "$SOURCE_DIR/omni-hub-gateway.service" "$SOURCE_DIR/realomni-cloudflared.service" "$SOURCE_DIR/realomni-public-health.sh" "$SOURCE_DIR/realomni-public-health.service" "$SOURCE_DIR/realomni-public-health.timer"; do
   grep -q "$(printf '\r')" "$file" && fail "crlf_in_$(basename "$file")"
 done
 
@@ -70,8 +70,11 @@ sudo install -o "$TUNNEL_USER" -g "$TUNNEL_USER" -m 0640 "$PAYLOAD_DIR/config.ym
 
 sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-hub-gateway.service" /etc/systemd/system/omni-hub-gateway.service
 sudo install -o root -g root -m 0644 "$SOURCE_DIR/realomni-cloudflared.service" /etc/systemd/system/realomni-cloudflared.service
+sudo install -o root -g root -m 0755 "$SOURCE_DIR/realomni-public-health.sh" /usr/local/bin/realomni-public-health.sh
+sudo install -o root -g root -m 0644 "$SOURCE_DIR/realomni-public-health.service" /etc/systemd/system/realomni-public-health.service
+sudo install -o root -g root -m 0644 "$SOURCE_DIR/realomni-public-health.timer" /etc/systemd/system/realomni-public-health.timer
 sudo systemctl daemon-reload
-sudo systemctl enable omni-hub-gateway.service realomni-cloudflared.service >/dev/null
+sudo systemctl enable omni-hub-gateway.service realomni-cloudflared.service realomni-public-health.timer >/dev/null
 sudo systemctl restart omni-hub-gateway.service
 
 waited=0
@@ -87,9 +90,11 @@ status=$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3
 echo "GATEWAY_UNAUTHENTICATED_STATUS=$status"
 
 sudo systemctl restart realomni-cloudflared.service
+sudo systemctl restart realomni-public-health.timer
 sleep 3
 echo "GATEWAY_UNIT=$(systemctl is-active omni-hub-gateway.service)"
 echo "TUNNEL_UNIT=$(systemctl is-active realomni-cloudflared.service)"
+echo "PUBLIC_HEALTH_TIMER=$(systemctl is-active realomni-public-health.timer)"
 echo "GATEWAY_LISTENER=$(ss -ltnH 'sport = :3037' | awk '{print $4}' | tr '\n' ' ')"
 echo "AUTH_PERMISSIONS=$(sudo stat -c '%U:%G %a' /var/lib/omni-hub-gateway/auth.json)"
 echo "TUNNEL_CREDENTIAL_PERMISSIONS=$(sudo stat -c '%U:%G %a' /etc/cloudflared-realomni/credentials.json)"

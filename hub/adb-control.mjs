@@ -135,7 +135,10 @@ export function createAdbControl({
     const target = String(serial || '').trim();
     if (!target) throw new Error('Choose a device first.');
     if (isEmulatorSerial(target)) throw new Error('Personal-computer emulators are not part of the ReDroid fleet.');
-    const output = await execute(['-s', target, 'exec-out', 'screencap', '-p'], { timeout: 20000, binary: true });
+    // ReDroid's software-rendered frame can take tens of seconds to flush when
+    // a translated ARM social app is actively rendering. Keep this bounded,
+    // but allow one full frame instead of killing a healthy capture at 20s.
+    const output = await execute(['-s', target, 'exec-out', 'screencap', '-p'], { timeout: 60000, binary: true });
     const png = Buffer.isBuffer(output) ? output : Buffer.from(output?.output || '', 'binary');
     const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     if (png.length < 24 || png.length > 8 * 1024 * 1024 || !png.subarray(0, 8).equals(signature)) {

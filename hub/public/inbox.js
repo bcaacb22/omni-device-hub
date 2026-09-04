@@ -1,4 +1,4 @@
-// Platform-neutral conversation workspace. TikTok is the first read-only adapter.
+// Platform-neutral conversation workspace. TikTok is the first native ReDroid adapter.
 (() => {
   'use strict';
 
@@ -132,11 +132,6 @@
   }
 
   async function loadStages() {
-    try {
-      await request('/api/platforms/tiktok/c2-shadow/sync-stages', {});
-    } catch (error) {
-      showWorkflowFeedback(`Stage sync issue: ${error.message}`, 'error');
-    }
     try {
       const result = await request('/api/platforms/tiktok/stages');
       stages = Array.isArray(result.stages) ? result.stages : [];
@@ -281,7 +276,7 @@
     const queue = pick('#conversationQueue');
     queue.classList.remove('loadingState');
     if (!filtered.length) {
-      queue.innerHTML = `<div class="inboxEmpty"><strong>${query ? 'No matching conversations' : 'Queue is empty'}</strong><span>${query ? 'Try another account, peer, or message phrase.' : 'Run TikTok sync to pull the latest C2 shadow state.'}</span></div>`;
+      queue.innerHTML = `<div class="inboxEmpty"><strong>${query ? 'No matching conversations' : 'Queue is empty'}</strong><span>${query ? 'Try another account, peer, or message phrase.' : 'Load an authenticated TikTok profile, then run native device sync.'}</span></div>`;
       return;
     }
     queue.innerHTML = filtered.map(conversation => {
@@ -310,7 +305,7 @@
     pick('#bindingAccount').textContent = account;
     pick('#bindingConversation').textContent = present ? `@${conversation.peerUsername || peer}` : 'Choose a thread';
     pick('#bindingProfile').textContent = present ? `${account} profile` : 'Pending selection';
-    pick('#bindingExecution').textContent = present ? 'C2 shadow · approval gated' : 'Approval gated';
+    pick('#bindingExecution').textContent = present ? 'Native ReDroid · approval gated' : 'Approval gated';
     pick('#threadAvatar').textContent = present ? initial(peer) : '—';
     pick('#threadPeerName').textContent = peer;
     pick('#threadPeerHandle').textContent = present ? `@${conversation.peerUsername || 'unknown'} · last activity ${timeLabel(conversation.lastMessageAt)}` : 'Message history will appear here.';
@@ -341,7 +336,7 @@
   function renderMessages(messages) {
     const thread = pick('#messageThread');
     if (!messages.length) {
-      thread.innerHTML = '<div class="inboxEmpty"><strong>No synchronized messages</strong><span>This conversation exists in the queue, but C2 returned no message history for it.</span></div>';
+      thread.innerHTML = '<div class="inboxEmpty"><strong>No synchronized messages</strong><span>The loaded TikTok profile has not cached message history for this conversation.</span></div>';
       return;
     }
     thread.innerHTML = `<div class="threadDateMarker"><span>Synchronized history</span></div>${messages.map(message => {
@@ -357,7 +352,7 @@
     loadingThread = true;
     pick('#refreshThread').disabled = true;
     pick('#threadSyncState').className = 'threadStatusBar syncing';
-    pick('#threadSyncState').innerHTML = '<span class="eventDot"></span><span>Synchronizing this thread from C2 shadow…</span>';
+    pick('#threadSyncState').innerHTML = '<span class="eventDot"></span><span>Synchronizing this thread from the assigned ReDroid profile…</span>';
     pick('#messageThread').innerHTML = '<div class="messageLoading"><span></span><span></span><span></span><b>Loading message history</b></div>';
     let syncWarning = '';
     try {
@@ -393,22 +388,22 @@
     await Promise.all([loadMessages(conversationId), loadWorkflow(conversationId)]);
   }
 
-  async function loadConversations({ shadowSync = false } = {}) {
+  async function loadConversations({ nativeSync = false } = {}) {
     if (loadingList) return;
     loadingList = true;
     const syncButton = pick('#syncTikTokInbox');
     syncButton.disabled = true;
-    syncButton.textContent = shadowSync ? 'Synchronizing…' : 'Loading…';
-    setFreshness('syncing', shadowSync ? 'Synchronizing C2 shadow…' : 'Loading Omni conversations…');
+    syncButton.textContent = nativeSync ? 'Synchronizing…' : 'Loading…';
+    setFreshness('syncing', nativeSync ? 'Synchronizing native TikTok profile…' : 'Loading Omni conversations…');
     pick('#conversationQueue').className = 'conversationQueue loadingState';
-    pick('#conversationQueue').textContent = shadowSync ? 'Reading the latest C2 conversation state…' : 'Loading synchronized conversations…';
+    pick('#conversationQueue').textContent = nativeSync ? 'Reading TikTok conversation state from ReDroid…' : 'Loading synchronized conversations…';
     try {
-      if (shadowSync) await request('/api/platforms/tiktok/c2-shadow/sync', {});
+      if (nativeSync) await request('/api/platforms/tiktok/native/sync', { actor: 'operator' });
       const result = await request('/api/platforms/tiktok/conversations');
       conversations = Array.isArray(result.conversations) ? result.conversations : [];
       lastSyncedAt = new Date();
       loaded = true;
-      setFreshness('good', `${shadowSync ? 'Synchronized' : 'Loaded'} ${lastSyncedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
+      setFreshness('good', `${nativeSync ? 'Synchronized' : 'Loaded'} ${lastSyncedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
       renderQueue();
       if (selectedId && !conversations.some(item => item.id === selectedId)) {
         selectedId = '';
@@ -646,7 +641,7 @@
       <dl><div><dt>Peer</dt><dd>@${escapeHtml(action.draft?.peerUsername || 'unknown')}</dd></div><div><dt>Sending account</dt><dd>${escapeHtml(selectedConversation()?.accountUsername ? `@${selectedConversation().accountUsername}` : 'Unknown')}</dd></div></dl>
       <blockquote>${escapeHtml(action.draft?.body || '')}</blockquote>
       ${failed ? `<p class="replyFailure">${escapeHtml(action.failureDetail || 'The action could not be completed.')}</p>` : ''}
-      <footer>${succeeded ? `<span>Verified by fresh thread sync · ${escapeHtml(fullTime(action.completedAt))}</span><button type="button" data-dismiss-receipt>Close receipt</button>` : failed ? '<button type="button" data-dismiss-receipt>Dismiss</button>' : `<span>Queued only. This expires in 15 minutes and has not contacted TikTok.</span><div><button type="button" data-cancel-reply>Keep as draft</button><button type="button" class="primary" data-approve-reply>Approve &amp; execute</button></div>`}</footer>`;
+      <footer>${succeeded ? `<span>Verified in TikTok’s native message database · ${escapeHtml(fullTime(action.completedAt))}</span><button type="button" data-dismiss-receipt>Close receipt</button>` : failed ? '<button type="button" data-dismiss-receipt>Dismiss</button>' : `<span>Queued only. This expires in 15 minutes and has not contacted TikTok.</span><div><button type="button" data-cancel-reply>Keep as draft</button><button type="button" class="primary" data-approve-reply>Approve &amp; execute</button></div>`}</footer>`;
     card.querySelector('[data-cancel-reply]')?.addEventListener('click', () => renderReplyAction(null));
     card.querySelector('[data-dismiss-receipt]')?.addEventListener('click', () => renderReplyAction(null));
     card.querySelector('[data-approve-reply]')?.addEventListener('click', approveReplyAction);
@@ -701,7 +696,7 @@
     if (filtered[nextIndex]?.id !== selectedId) openConversation(filtered[nextIndex].id);
   }
 
-  pick('#syncTikTokInbox').addEventListener('click', () => loadConversations({ shadowSync: true }));
+  pick('#syncTikTokInbox').addEventListener('click', () => loadConversations({ nativeSync: true }));
   pick('#conversationSearch').addEventListener('input', renderQueue);
   pick('#inboxFilters').addEventListener('click', event => {
     const button = event.target.closest('[data-inbox-filter]');

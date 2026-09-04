@@ -22,6 +22,8 @@ const ROUTES = [
   ['POST', /^\/api\/inventory\/accounts\/([^/]+)\/session\/verification-required$/],
   ['POST', /^\/api\/inventory\/accounts\/([^/]+)\/session\/confirm$/],
   ['DELETE', /^\/api\/inventory\/accounts\/([^/]+)\/session$/],
+  ['POST', /^\/api\/inventory\/profiles\/register$/],
+  ['POST', /^\/api\/inventory\/profiles\/([^/]+)\/load$/],
   ['POST', /^\/api\/inventory\/assignments$/],
   ['DELETE', /^\/api\/inventory\/assignments\/([^/]+)$/],
   ['POST', /^\/api\/inventory\/proxies\/([^/]+)\/check$/]
@@ -29,12 +31,12 @@ const ROUTES = [
 
 export function createInventoryRouter({
   db, liveDevices, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp,
-  captureDeviceScreen, controlDeviceInput, checker, clock, actor = 'operator'
+  captureDeviceScreen, controlDeviceInput, loadAccountProfile, checker, clock, actor = 'operator'
 }) {
   const repository = createRepository(db);
   const service = createInventoryService({
     repository, checker, clock, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp,
-    captureDeviceScreen, controlDeviceInput
+    captureDeviceScreen, controlDeviceInput, loadAccountProfile
   });
 
   function fail(result) {
@@ -187,6 +189,22 @@ export function createInventoryRouter({
       const result = await service.confirmAccountSession(id, { actor: who });
       if (!result.ok) return fail(result);
       return { status: 200, body: { ok: true, account: result.account } };
+    }
+
+    if (method === 'POST' && path === '/api/inventory/profiles/register') {
+      const result = service.registerAccountProfile(body, { actor: who });
+      if (!result.ok) return fail(result);
+      return { status: 200, body: result };
+    }
+
+    const loadProfileMatch = path.match(/^\/api\/inventory\/profiles\/([^/]+)\/load$/);
+    if (method === 'POST' && loadProfileMatch) {
+      const id = asId(loadProfileMatch[1]);
+      const deviceId = asId(body.deviceId);
+      if (!id || !deviceId) return { status: 400, body: { error: 'Choose a valid profile and ReDroid device.' } };
+      const result = await service.loadProfile(id, deviceId, { override: body.override === true, actor: who });
+      if (!result.ok) return fail(result);
+      return { status: 200, body: result };
     }
 
     const clearSessionMatch = path.match(/^\/api\/inventory\/accounts\/([^/]+)\/session$/);

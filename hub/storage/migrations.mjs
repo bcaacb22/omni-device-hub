@@ -390,6 +390,176 @@ export const migrations = [
         ('quick-acknowledge', NULL, 'quick', 'Acknowledgement',
          'Got it—thank you for the update.', 'thanks', 'team', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
     `
+  },
+  {
+    name: '008_shared_content_library',
+    sql: `
+      CREATE TABLE content_assets (
+        id              TEXT PRIMARY KEY,
+        kind            TEXT NOT NULL CHECK (kind IN
+                          ('message', 'caption', 'note', 'hashtag', 'posting_package',
+                           'image', 'video', 'document')),
+        title           TEXT NOT NULL,
+        body            TEXT,
+        platform        TEXT CHECK (platform IS NULL OR platform IN (${list(PLATFORMS)})),
+        scope           TEXT NOT NULL DEFAULT 'team' CHECK (scope IN ('personal', 'team')),
+        owner           TEXT,
+        approval_state  TEXT NOT NULL DEFAULT 'draft'
+                          CHECK (approval_state IN ('draft', 'approved', 'retired')),
+        mime_type       TEXT,
+        original_name   TEXT,
+        byte_size       INTEGER CHECK (byte_size IS NULL OR byte_size >= 0),
+        sha256          TEXT,
+        storage_key     TEXT,
+        source_note     TEXT,
+        active          INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        use_count       INTEGER NOT NULL DEFAULT 0 CHECK (use_count >= 0),
+        metadata        TEXT NOT NULL DEFAULT '{}',
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      );
+      CREATE TABLE content_asset_tags (
+        asset_id TEXT NOT NULL REFERENCES content_assets(id) ON DELETE CASCADE,
+        tag      TEXT NOT NULL,
+        PRIMARY KEY (asset_id, tag)
+      );
+      CREATE TABLE content_asset_usage (
+        id              TEXT PRIMARY KEY,
+        asset_id        TEXT NOT NULL REFERENCES content_assets(id) ON DELETE CASCADE,
+        actor           TEXT NOT NULL,
+        conversation_id TEXT REFERENCES platform_conversations(id) ON DELETE SET NULL,
+        account_id      INTEGER REFERENCES platform_accounts(id) ON DELETE SET NULL,
+        purpose         TEXT NOT NULL,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_content_assets_library
+        ON content_assets(active, approval_state, kind, platform, title);
+      CREATE UNIQUE INDEX idx_content_assets_sha256
+        ON content_assets(sha256) WHERE active = 1 AND sha256 IS NOT NULL;
+      CREATE INDEX idx_content_asset_tags_tag ON content_asset_tags(tag, asset_id);
+      CREATE INDEX idx_content_asset_usage_asset ON content_asset_usage(asset_id, created_at DESC);
+    `
+  },
+  {
+    name: '009_account_profile_registry',
+    sql: `
+      CREATE TABLE account_profiles (
+        id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id              INTEGER NOT NULL UNIQUE
+                                  REFERENCES platform_accounts(id) ON DELETE CASCADE,
+        source_label            TEXT NOT NULL UNIQUE,
+        source_provider         TEXT NOT NULL DEFAULT 'duoplus',
+        source_device_id        TEXT,
+        extract_dir             TEXT NOT NULL UNIQUE,
+        app_archive_sha256      TEXT NOT NULL,
+        identity_archive_sha256 TEXT NOT NULL,
+        preferred_proxy_id      INTEGER REFERENCES proxies(id) ON DELETE SET NULL,
+        preferred_android       TEXT,
+        status                  TEXT NOT NULL DEFAULT 'archived'
+                                  CHECK (status IN
+                                    ('archived', 'validated', 'loading', 'loaded', 'blocked', 'error')),
+        loaded_device_id        INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+        last_validated_at       TEXT,
+        last_loaded_at          TEXT,
+        last_error              TEXT,
+        metadata                TEXT NOT NULL DEFAULT '{}',
+        created_at              TEXT NOT NULL,
+        updated_at              TEXT NOT NULL
+      );
+      CREATE INDEX idx_account_profiles_status
+        ON account_profiles(status, source_label);
+      CREATE INDEX idx_account_profiles_loaded_device
+        ON account_profiles(loaded_device_id) WHERE loaded_device_id IS NOT NULL;
+    `
+  },
+  {
+    name: '010_discovery_scraping',
+    sql: `
+      CREATE TABLE scrape_jobs (
+        id               TEXT PRIMARY KEY,
+        name             TEXT NOT NULL,
+        platform         TEXT NOT NULL CHECK (platform IN (${list(PLATFORMS)})),
+        target_type      TEXT NOT NULL CHECK (target_type IN
+                           ('profile', 'keyword', 'hashtag', 'post', 'comments', 'followers', 'following', 'seed_list')),
+        query            TEXT NOT NULL,
+        account_id       INTEGER REFERENCES platform_accounts(id) ON DELETE SET NULL,
+        device_id        INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+        proxy_id         INTEGER REFERENCES proxies(id) ON DELETE SET NULL,
+        status           TEXT NOT NULL DEFAULT 'draft' CHECK (status IN
+                           ('draft', 'queued', 'running', 'paused', 'completed', 'failed', 'cancelled')),
+        schedule_at      TEXT,
+        cursor           TEXT,
+        max_results      INTEGER NOT NULL DEFAULT 100 CHECK (max_results BETWEEN 1 AND 100000),
+        observed_count   INTEGER NOT NULL DEFAULT 0 CHECK (observed_count >= 0),
+        stored_count     INTEGER NOT NULL DEFAULT 0 CHECK (stored_count >= 0),
+        duplicate_count  INTEGER NOT NULL DEFAULT 0 CHECK (duplicate_count >= 0),
+        rejected_count   INTEGER NOT NULL DEFAULT 0 CHECK (rejected_count >= 0),
+        config_json      TEXT NOT NULL DEFAULT '{}',
+        progress_json    TEXT NOT NULL DEFAULT '{}',
+        error_detail     TEXT,
+        actor            TEXT NOT NULL,
+        started_at       TEXT,
+        completed_at     TEXT,
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL
+      );
+      CREATE INDEX idx_scrape_jobs_queue ON scrape_jobs(status, schedule_at, created_at);
+      CREATE INDEX idx_scrape_jobs_platform ON scrape_jobs(platform, target_type, created_at DESC);
+
+      CREATE TABLE scrape_results (
+        id                 TEXT PRIMARY KEY,
+        platform           TEXT NOT NULL CHECK (platform IN (${list(PLATFORMS)})),
+        result_type        TEXT NOT NULL CHECK (result_type IN ('profile', 'post', 'comment', 'hashtag', 'sound')),
+        external_id        TEXT NOT NULL,
+        parent_external_id TEXT,
+        username           TEXT,
+        username_normalized TEXT,
+        display_name       TEXT,
+        profile_url        TEXT,
+        source_url         TEXT,
+        body               TEXT,
+        avatar_url         TEXT,
+        metrics_json       TEXT NOT NULL DEFAULT '{}',
+        metadata_json      TEXT NOT NULL DEFAULT '{}',
+        first_seen_at      TEXT NOT NULL,
+        last_seen_at       TEXT NOT NULL,
+        created_at         TEXT NOT NULL,
+        updated_at         TEXT NOT NULL,
+        UNIQUE(platform, result_type, external_id)
+      );
+      CREATE INDEX idx_scrape_results_username
+        ON scrape_results(platform, username_normalized) WHERE username_normalized IS NOT NULL;
+      CREATE INDEX idx_scrape_results_seen ON scrape_results(platform, last_seen_at DESC);
+
+      CREATE TABLE scrape_job_results (
+        job_id        TEXT NOT NULL REFERENCES scrape_jobs(id) ON DELETE CASCADE,
+        result_id     TEXT NOT NULL REFERENCES scrape_results(id) ON DELETE CASCADE,
+        discovered_at TEXT NOT NULL,
+        PRIMARY KEY (job_id, result_id)
+      );
+      CREATE INDEX idx_scrape_job_results_result ON scrape_job_results(result_id, job_id);
+
+      CREATE TABLE discovery_leads (
+        id                TEXT PRIMARY KEY,
+        result_id         TEXT NOT NULL UNIQUE REFERENCES scrape_results(id) ON DELETE RESTRICT,
+        platform          TEXT NOT NULL CHECK (platform IN (${list(PLATFORMS)})),
+        username          TEXT,
+        display_name      TEXT,
+        status            TEXT NOT NULL DEFAULT 'new' CHECK (status IN
+                           ('new', 'reviewing', 'qualified', 'suppressed', 'converted')),
+        priority          TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+        stage_key         TEXT,
+        assigned_operator TEXT,
+        tags_json         TEXT NOT NULL DEFAULT '[]',
+        notes             TEXT,
+        source_job_id     TEXT REFERENCES scrape_jobs(id) ON DELETE SET NULL,
+        actor             TEXT NOT NULL,
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL
+      );
+      CREATE INDEX idx_discovery_leads_queue ON discovery_leads(status, priority, created_at DESC);
+      CREATE INDEX idx_discovery_leads_platform ON discovery_leads(platform, username);
+    `
   }
 ];
 

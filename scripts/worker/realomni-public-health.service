@@ -1,0 +1,13 @@
+[Unit]
+Description=RealOmni public service health recovery
+After=network-online.target omni-hub.service omni-hub-gateway.service realomni-cloudflared.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/realomni-public-health.sh
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

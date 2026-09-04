@@ -156,6 +156,10 @@ fi
 sudo chown -R "$HUB_USER:$HUB_USER" "$HUB_DATA_DIR"
 sudo chmod 0750 "$HUB_DATA_DIR"
 sudo chmod 0600 "$HUB_DATA_DIR/inventory-secret.key"
+if sudo test -f "$HUB_DATA_DIR/agnes-api-key"; then
+  sudo chown "$HUB_USER:$HUB_USER" "$HUB_DATA_DIR/agnes-api-key"
+  sudo chmod 0600 "$HUB_DATA_DIR/agnes-api-key"
+fi
 
 # Owner Room has its own credential boundary and database. The bootstrap hash is
 # installed only on first setup; code-only deploys preserve the existing identity.
@@ -179,6 +183,22 @@ sudo test ! -f "$OWNER_DATA_DIR/bootstrap.json" || sudo chmod 0600 "$OWNER_DATA_
 
 sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-hub-start.sh" /usr/local/bin/omni-hub-start.sh \
   || fail "install_start_script"
+if [ -f "$SOURCE_DIR/omni-profile-worker.py" ]; then
+  sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-profile-worker.py" /usr/local/bin/omni-profile-worker.py \
+    || fail "install_profile_worker"
+  sudo install -o root -g root -m 0755 "$SOURCE_DIR/switch-duoplus-profile-canary.sh" /usr/local/bin/switch-duoplus-profile-canary.sh \
+    || fail "install_profile_switch"
+  sudo install -o root -g root -m 0755 "$SOURCE_DIR/load-duoplus-profile-canary.sh" /usr/local/bin/load-duoplus-profile-canary.sh \
+    || fail "install_profile_loader"
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-profile-worker.service" /etc/systemd/system/omni-profile-worker.service \
+    || fail "install_profile_worker_unit"
+fi
+if [ -f "$SOURCE_DIR/omni-tiktok-native.py" ]; then
+  sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-tiktok-native.py" /usr/local/bin/omni-tiktok-native.py \
+    || fail "install_tiktok_native_worker"
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-tiktok-native.service" /etc/systemd/system/omni-tiktok-native.service \
+    || fail "install_tiktok_native_unit"
+fi
 sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-hub.service" /etc/systemd/system/omni-hub.service \
   || fail "install_unit"
 
@@ -190,11 +210,25 @@ if [ -f "$SOURCE_DIR/omni-hub-gateway.mjs" ] && sudo test -d /opt/omni-device-hu
 fi
 
 sudo systemctl daemon-reload || fail "daemon_reload"
+if sudo test -f /etc/systemd/system/omni-profile-worker.service; then
+  sudo systemctl enable --now omni-profile-worker.service >/dev/null 2>&1 || fail "start_profile_worker"
+  echo "PROFILE_WORKER_ACTIVE=$(systemctl is-active omni-profile-worker.service)"
+fi
+if sudo test -f /etc/systemd/system/omni-tiktok-native.service; then
+  sudo systemctl enable --now omni-tiktok-native.service >/dev/null 2>&1 || fail "start_tiktok_native_worker"
+  echo "TIKTOK_NATIVE_WORKER_ACTIVE=$(systemctl is-active omni-tiktok-native.service)"
+fi
 sudo systemctl enable omni-hub.service >/dev/null 2>&1 || fail "enable_hub"
 sudo systemctl restart omni-hub.service || fail "start_hub"
 if systemctl is-enabled --quiet omni-hub-gateway.service 2>/dev/null; then
   sudo systemctl restart omni-hub-gateway.service || fail "restart_gateway"
   echo "GATEWAY_UNIT_ACTIVE=$(systemctl is-active omni-hub-gateway.service)"
+  # Restarting a required origin stops its dependent tunnel. systemd does not
+  # automatically start that dependent again when the origin returns.
+  if systemctl is-enabled --quiet realomni-cloudflared.service 2>/dev/null; then
+    sudo systemctl restart realomni-cloudflared.service || fail "restart_cloudflared"
+    echo "TUNNEL_UNIT_ACTIVE=$(systemctl is-active realomni-cloudflared.service)"
+  fi
 fi
 
 # ---------------------------------------------------------------- verification

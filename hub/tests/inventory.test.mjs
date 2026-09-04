@@ -50,6 +50,7 @@ function harness(options = {}) {
     launchDeviceApp: options.launchDeviceApp,
     captureDeviceScreen: options.captureDeviceScreen,
     controlDeviceInput: options.controlDeviceInput,
+    loadAccountProfile: options.loadAccountProfile,
     // Deterministic proxy checker. The real one opens sockets; tests never should.
     checker: options.checker || (async proxy => ({ ok: true, exitIp: '203.0.113.7', latencyMs: 12, seen: proxy })),
     clock: options.clock
@@ -550,6 +551,49 @@ describe('assignments', () => {
   });
 });
 
+describe('durable account profiles', () => {
+  test('registers a recovered profile without exposing archive internals or secrets', async () => {
+    const { call, accounts, proxies } = await seeded();
+    const hash = 'a'.repeat(64);
+    const response = await call('POST', '/api/inventory/profiles/register', {
+      accountId: accounts[0].id,
+      sourceLabel: 'A10',
+      sourceDeviceId: 'source-phone-10',
+      extractDir: '/srv/redroid/duoplus-extracts/A10-source-phone-10/20260829T120000Z',
+      appArchiveSha256: hash,
+      identityArchiveSha256: 'b'.repeat(64),
+      preferredProxyId: proxies[0].id,
+      preferredAndroid: '15',
+      validated: true,
+      metadata: { tiktokVersionCode: 123456 }
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.profile.sourceLabel, 'A10');
+    assert.equal(response.body.profile.status, 'validated');
+
+    const inventory = (await call('GET', '/api/inventory')).body;
+    assert.equal(inventory.profiles.length, 1);
+    assert.equal(inventory.counts.profiles.validated, 1);
+    const serialized = JSON.stringify(inventory.profiles[0]);
+    assert.equal(serialized.includes(hash), false);
+    assert.equal(serialized.includes('/srv/redroid/duoplus-extracts/'), false);
+  });
+
+  test('rejects a profile archive outside the approved extraction root', async () => {
+    const { call, accounts, proxies } = await seeded();
+    const response = await call('POST', '/api/inventory/profiles/register', {
+      accountId: accounts[0].id,
+      sourceLabel: 'A10',
+      extractDir: '/tmp/untrusted',
+      appArchiveSha256: 'a'.repeat(64),
+      identityArchiveSha256: 'b'.repeat(64),
+      preferredProxyId: proxies[0].id
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.body.error, /approved extraction root/);
+  });
+});
+
 // ---------------------------------------------------------------- supervised login
 
 describe('supervised login', () => {
@@ -633,6 +677,24 @@ describe('supervised login', () => {
     const input = await call('POST', `/api/inventory/devices/${devices[0].id}/input`, { action: 'tap', x: 120, y: 240 });
     assert.equal(input.status, 200);
     assert.deepEqual(seen[0].input, { action: 'tap', x: 120, y: 240 });
+  });
+
+  test('retries two transient Android screen-capture failures with bounded backoff', async () => {
+    let attempts = 0;
+    const { call, devices, proxies, accounts } = await seeded({
+      captureDeviceScreen: async () => {
+        attempts++;
+        if (attempts < 3) throw new Error('temporary ADB bridge failure');
+        return { mimeType: 'image/png', imageBase64: 'aW1hZ2U=', width: 720, height: 1280 };
+      }
+    });
+    await call('POST', '/api/inventory/assignments', {
+      accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id
+    });
+    const response = await call('GET', `/api/inventory/devices/${devices[0].id}/screen`);
+    assert.equal(response.status, 200);
+    assert.equal(response.body.attempts, 3);
+    assert.equal(attempts, 3);
   });
 
   test('types stored credentials into Android without returning or auditing their values', async () => {
@@ -723,6 +785,37 @@ describe('launch safety gate', () => {
     assert.equal(inventory.assignments[0].launchState, 'BLOCKED');
     assert.match(inventory.assignments[0].blockers.join(' '), /Super Proxy lockdown/);
     assert.equal(inventory.counts.assignments.ready, 0);
+  });
+
+  test('gated launch refreshes stale proxy evidence, inspects safety, and launches in one request', async () => {
+    let proxyChecks = 0;
+    let inspections = 0;
+    let launches = 0;
+    const safeObservation = {
+      bootId: '01234567-89ab-cdef-0123-456789abcdef', androidBootToken: '1234567890',
+      bootCompleted: true, superProxyInstalled: true,
+      alwaysOnVpnPackage: 'com.scheler.superproxy', lockdownEnabled: true,
+      vpnTransportVisible: true, egressProbeSource: 'android-shell-http',
+      egressProbeTarget: 'api.ipify.org', egressProbeSucceeded: true,
+      observedExitIp: '203.0.113.7'
+    };
+    const { call, devices, proxies, accounts } = await seeded({
+      checker: async () => { proxyChecks++; return { ok: true, exitIp: '203.0.113.7', latencyMs: 12 }; },
+      inspectDevicePackage: async () => true,
+      inspectDeviceSafety: async () => { inspections++; return safeObservation; },
+      launchDeviceApp: async () => { launches++; return { component: 'com.instagram.android/.Main' }; }
+    });
+    await call('POST', '/api/inventory/assignments', {
+      accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id
+    });
+    await call('PUT', `/api/inventory/accounts/${accounts[0].id}/credentials`, { password: 'secret' });
+
+    const response = await call('POST', `/api/inventory/devices/${devices[0].id}/apps/com.instagram.android/launch`);
+    assert.equal(response.status, 200);
+    assert.equal(response.body.launchState, 'READY');
+    assert.equal(proxyChecks, 1);
+    assert.equal(inspections, 1);
+    assert.equal(launches, 1);
   });
 });
 

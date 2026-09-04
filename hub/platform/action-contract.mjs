@@ -36,7 +36,15 @@ export const PLATFORM_ACTIONS = Object.freeze({
   'campaign.activate': define('campaign', APPROVAL.EXPLICIT, false, 'Activate an approved campaign plan.'),
   'campaign.pause': define('campaign', APPROVAL.OPERATOR_INTENT, false, 'Pause future campaign execution.'),
   'campaign.resume': define('campaign', APPROVAL.EXPLICIT, false, 'Resume a paused campaign.'),
-  'campaign.cancel': define('campaign', APPROVAL.EXPLICIT, false, 'Cancel remaining campaign work.')
+  'campaign.cancel': define('campaign', APPROVAL.EXPLICIT, false, 'Cancel remaining campaign work.'),
+  'discovery.job.create': define('discovery', APPROVAL.OPERATOR_INTENT, false, 'Create a persistent discovery or scraping job.'),
+  'discovery.job.start': define('discovery', APPROVAL.EXPLICIT, true, 'Start an external platform discovery job through an assigned account, device, and proxy.'),
+  'discovery.job.pause': define('discovery', APPROVAL.OPERATOR_INTENT, true, 'Pause further external discovery work.'),
+  'discovery.job.resume': define('discovery', APPROVAL.EXPLICIT, true, 'Resume a paused external discovery job.'),
+  'discovery.job.retry': define('discovery', APPROVAL.EXPLICIT, true, 'Retry a failed external discovery job from its saved cursor.'),
+  'discovery.job.cancel': define('discovery', APPROVAL.EXPLICIT, true, 'Cancel remaining external discovery work.'),
+  'discovery.results.ingest': define('discovery', APPROVAL.AUTOMATIC, false, 'Persist and deduplicate results returned by a trusted adapter.'),
+  'discovery.lead.create': define('discovery', APPROVAL.OPERATOR_INTENT, false, 'Convert an observed profile or interaction into an internal lead.')
 });
 
 export const PLATFORM_ACTION_NAMES = Object.freeze(Object.keys(PLATFORM_ACTIONS));

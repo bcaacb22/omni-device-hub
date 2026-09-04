@@ -105,7 +105,7 @@ describe('C2 TikTok read-only shadow adapter', () => {
     } finally { db.close(); }
   });
 
-  test('queues a reply without sending and requires explicit approval', async () => {
+  test('queues a reply without sending and fails closed after C2 removal', async () => {
     const sentMessage = { id: 'c2-sent-1', account_id: 'c2-account-1', conversation_id: 'c2-thread-1',
       direction: 'outbound', body: 'Approved reply', media_url: null, sent_at: stamp,
       status: 'sent', tiktok_msg_id: 'platform-sent-1' };
@@ -118,19 +118,12 @@ describe('C2 TikTok read-only shadow adapter', () => {
       assert.equal(queued.executionState, 'queued');
       assert.equal(h.calls.some(call => call.options.method === 'POST'), false);
       await assert.rejects(() => h.service.approveAndExecuteReply(queued.id, { actor: 'tim' }), /Explicit/);
-      const completed = await h.service.approveAndExecuteReply(queued.id, { actor: 'tim', approved: true });
-      assert.equal(completed.executionState, 'succeeded');
-      assert.equal(completed.result.verified, true);
-      const sendCall = h.calls.find(call => call.url.endsWith('/api/messages/send'));
-      assert.ok(sendCall);
-      assert.deepEqual(JSON.parse(sendCall.options.body), {
-        accountId: 'c2-account-1', peerUsername: 'lead-one', body: 'Approved reply'
-      });
-      await assert.rejects(() => h.service.approveAndExecuteReply(queued.id, { actor: 'tim', approved: true }), /not pending/);
+      await assert.rejects(() => h.service.approveAndExecuteReply(queued.id, { actor: 'tim', approved: true }), /Native TikTok reply execution/);
+      assert.equal(h.calls.some(call => call.url.endsWith('/api/messages/send')), false);
     } finally { h.db.close(); }
   });
 
-  test('keeps workflow native to Omni and uses C2 only for external read/archive state', async () => {
+  test('keeps workflow and read/archive state native to Omni after C2 removal', async () => {
     const h = harness();
     try {
       await h.service.syncConversations();
@@ -157,8 +150,7 @@ describe('C2 TikTok read-only shadow adapter', () => {
       assert.equal(workflow.archived, true);
 
       const writes = h.calls.filter(call => call.options.method !== 'GET');
-      assert.deepEqual(writes.map(call => call.options.method), ['PUT']);
-      assert.match(writes[0].url, /\/api\/conversations\/c2-thread-1$/);
+      assert.deepEqual(writes, []);
     } finally { h.db.close(); }
   });
 
