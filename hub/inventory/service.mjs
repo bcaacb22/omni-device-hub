@@ -21,20 +21,17 @@ import {
   WORKER, OPERATIONAL_PROVIDER, PILOT_ADB_ENDPOINTS,
   isRetiredDevice, isPilotSerial, classifyAdbDevice, runtimeForSerial
 } from '../redroid-policy.mjs';
+import { PLATFORM_CATALOG } from '../platform/catalog.mjs';
 
 const HEALTH_CHECK_MAX_AGE_MS = Number(process.env.OMNI_PROXY_CHECK_MAX_AGE_MS || 24 * 60 * 60 * 1000);
 const SAFETY_CHECK_MAX_AGE_MS = Number(process.env.OMNI_SAFETY_CHECK_MAX_AGE_MS || 5 * 60 * 1000);
-const SOCIAL_PACKAGE_PLATFORMS = new Map([
-  ['com.instagram.android', 'instagram'],
-  ['com.facebook.katana', 'facebook'],
-  ['com.zhiliaoapp.musically', 'tiktok'],
-  ['com.ss.android.ugc.trill', 'tiktok'],
-  ['com.snapchat.android', 'snapchat']
-]);
-const LOGIN_PACKAGES = new Map([
-  ['instagram', 'com.instagram.android'],
-  ['tiktok', 'com.zhiliaoapp.musically']
-]);
+const SOCIAL_PACKAGE_PLATFORMS = new Map(PLATFORM_CATALOG.flatMap(platform => [
+  ...(platform.androidPackage ? [[platform.androidPackage, platform.key]] : []),
+  ...platform.packageAliases.map(packageName => [packageName, platform.key])
+]));
+const LOGIN_PACKAGES = new Map(PLATFORM_CATALOG
+  .filter(platform => platform.supervisedLogin && platform.androidPackage)
+  .map(platform => [platform.key, platform.androidPackage]));
 const normalizeIp = value => {
   const candidate = String(value || '').trim().toLowerCase();
   return isIP(candidate) ? candidate : null;
@@ -783,7 +780,7 @@ export function createInventoryService({
     const account = repository.findAccountById(Number(accountId));
     if (!account) return { ok: false, status: 404, error: `Account ${accountId} does not exist.` };
     if (!LOGIN_PACKAGES.has(account.platform)) {
-      return { ok: false, status: 409, error: 'Supervised login credentials are currently supported for TikTok and Instagram only.' };
+      return { ok: false, status: 409, error: 'That platform does not have a supervised Android login path.' };
     }
     const secret = String(password || '');
     const secondFactor = String(totp || '');
@@ -1246,8 +1243,8 @@ export function createInventoryService({
           assigned: assignedAccountIds.size,
           unassigned: accounts.filter(account => !assignedAccountIds.has(account.id)).length,
           loggedOut: loggedOutAccounts.length,
-          tiktok: accounts.filter(account => account.platform === 'tiktok').length,
-          instagram: accounts.filter(account => account.platform === 'instagram').length,
+          ...Object.fromEntries(PLATFORM_CATALOG.map(platform => [platform.key,
+            accounts.filter(account => account.platform === platform.key).length])),
           // Credential readiness is independent of the imported status value.
           credentialsAvailable: accounts.filter(account => account.hasCredentials).length,
           credentialsMissing: accounts.filter(account => !account.hasCredentials).length,
@@ -1266,8 +1263,8 @@ export function createInventoryService({
           active: redroidAssignments.length,
           activeRedroid: redroidAssignments.length,
           historicalDuoplus: historicalDuoplus.length,
-          tiktok: redroidAssignments.filter(assignment => assignment.accountPlatform === 'tiktok').length,
-          instagram: redroidAssignments.filter(assignment => assignment.accountPlatform === 'instagram').length,
+          ...Object.fromEntries(PLATFORM_CATALOG.map(platform => [platform.key,
+            redroidAssignments.filter(assignment => assignment.accountPlatform === platform.key).length])),
           ready: redroidAssignments.filter(assignment => assignment.launchState === 'READY').length,
           blocked: redroidAssignments.filter(assignment => assignment.launchState === 'BLOCKED').length,
           released: assignments.filter(assignment => !assignment.active && !assignment.archived).length

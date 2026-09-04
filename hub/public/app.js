@@ -6,18 +6,19 @@ const toast = text => { const node = $('#toast'); node.textContent = text || 'Do
 const output = text => { $('#output').textContent = text || 'Done.'; toast(text); };
 function selected() { return $('#agnesDeviceSelect')?.value || $('#deviceSelect').value; }
 
-const viewLabels = { overview: 'Overview', inbox: 'Unified Inbox', discovery: 'Discovery', content: 'Content Library', devices: 'ReDroid Fleet', assignments: 'Assignments', login: 'Supervised Login', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', integrations: 'Assistant & integrations' };
+const viewLabels = { overview: 'Overview', inbox: 'Unified Inbox', discovery: 'Discovery', content: 'Content Library', platforms: 'Platforms', devices: 'ReDroid Fleet', assignments: 'Assignments', login: 'Supervised Login', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', integrations: 'Assistant & integrations' };
 function showView(name, updateHash = true) {
   const safeName = viewLabels[name] ? name : 'overview';
   document.querySelectorAll('[data-view-panel]').forEach(panel => { panel.hidden = panel.dataset.viewPanel !== safeName; panel.classList.toggle('active', panel.dataset.viewPanel === safeName); });
   document.querySelectorAll('[data-view]').forEach(button => { const active = button.dataset.view === safeName; button.classList.toggle('active', active); active ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current'); });
   $('#viewTitle').textContent = viewLabels[safeName];
-  document.querySelector('.globalFilters').hidden = ['inbox', 'discovery', 'content'].includes(safeName);
+  document.querySelector('.globalFilters').hidden = ['inbox', 'discovery', 'content', 'platforms'].includes(safeName);
   $('#sidebar').classList.remove('open'); $('#mobileMenu').setAttribute('aria-expanded', 'false');
   if (['devices', 'accounts', 'proxies', 'assignments'].includes(safeName)) document.querySelector(`.tab[data-tab="${safeName}"]`)?.click();
   if (updateHash) history.replaceState(null, '', safeName === 'overview' ? '#overview' : `#${safeName}`);
   if (safeName === 'inbox') window.dispatchEvent(new CustomEvent('realomni:inbox-opened'));
   if (safeName === 'discovery') window.dispatchEvent(new CustomEvent('realomni:discovery-opened'));
+  if (safeName === 'platforms') window.dispatchEvent(new CustomEvent('realomni:platforms-opened'));
 }
 document.querySelectorAll('[data-view]').forEach(button => button.onclick = () => showView(button.dataset.view));
 document.querySelectorAll('[data-view-jump]').forEach(button => button.onclick = () => showView(button.dataset.viewJump));
@@ -98,7 +99,7 @@ async function agnesStatus() {
   } catch { agnesConnected = false; $('#agnesState').textContent = 'Unavailable'; $('#agnesConnectionDot').classList.add('off'); }
   setAgnesBusy(false);
 }
-$('#refresh').onclick = () => { load(); $('#refreshInventory').click(); };
+$('#refresh').onclick = () => { load(); $('#refreshInventory').click(); window.dispatchEvent(new CustomEvent('realomni:platforms-refresh')); };
 $('#connectAgnes').onclick = () => $('#keyDialog').showModal();
 $('#saveKey').onclick = async event => { event.preventDefault(); try { await api('/api/agnes/connect', { key: $('#agnesKey').value }); $('#agnesKey').value = ''; $('#keyDialog').close(); await agnesStatus(); toast('Agnes connected.'); } catch (error) { output(error.message); } };
 async function sendAgnesMessage(message = $('#question').value) {

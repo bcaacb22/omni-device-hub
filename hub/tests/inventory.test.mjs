@@ -597,6 +597,26 @@ describe('durable account profiles', () => {
 // ---------------------------------------------------------------- supervised login
 
 describe('supervised login', () => {
+  test('accepts write-only credentials for Instagram, Facebook, and Snapchat preparation', async () => {
+    const { call } = harness();
+    const imported = await call('POST', '/api/inventory/accounts/import', {
+      text: 'platform,username\ninstagram,ready_ig\nfacebook,ready_fb\nsnapchat,ready_snap', commit: true
+    });
+    assert.equal(imported.status, 200);
+    const accounts = (await call('GET', '/api/inventory')).body.accounts;
+    for (const platform of ['instagram', 'facebook', 'snapchat']) {
+      const account = accounts.find(item => item.platform === platform);
+      const response = await call('PUT', `/api/inventory/accounts/${account.id}/credentials`, {
+        password: `${platform}-write-only-password`, totp: 'JBSWY3DPEHPK3PXP'
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.account.hasCredentials, true);
+      assert.equal(response.body.account.hasTotp, true);
+      assert.equal(JSON.stringify(response.body).includes(`${platform}-write-only-password`), false);
+      assert.equal(JSON.stringify(response.body).includes('JBSWY3DPEHPK3PXP'), false);
+    }
+  });
+
   test('stores write-only credentials, requires verification, and never echoes secrets', async () => {
     const { call, db, devices, proxies, accounts } = await seeded();
     await call('POST', '/api/inventory/assignments', {

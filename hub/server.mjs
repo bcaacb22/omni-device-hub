@@ -17,6 +17,7 @@ import { createNativeTikTokService } from './platform/native-tiktok.mjs';
 import { createContentLibrary } from './platform/content-library.mjs';
 import { createScrapingService } from './platform/scraping.mjs';
 import { createDiscoveryRunner } from './platform/discovery-runner.mjs';
+import { publicPlatformCatalog } from './platform/catalog.mjs';
 
 const port = Number(process.env.PORT || 3036);
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -368,6 +369,15 @@ async function handleApi(req, res, path) {
   try {
     if (req.method === 'GET' && path === '/api/ping') return send(res, 200, { ready: true });
     if (req.method === 'GET' && path === '/api/overview') return send(res, 200, await overview());
+    if (req.method === 'GET' && path === '/api/platforms/catalog') {
+      const tiktok = nativeTikTok.status();
+      return send(res, 200, { platforms: publicPlatformCatalog({ adapterStates: {
+        tiktok: {
+          conversations: tiktok.configured ? 'operational' : 'not_configured',
+          messaging: tiktok.sending ? 'operational' : 'not_configured'
+        }
+      } }) });
+    }
     if (req.method === 'GET' && path === '/api/platforms/tiktok/native/status') return send(res, 200, nativeTikTok.status());
     if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') return send(res, 200, {
       conversations: c2Shadow.listConversations().filter(item => item.metadata?.source === 'native-redroid')
