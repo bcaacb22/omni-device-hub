@@ -41,10 +41,22 @@ def bounds(node):
     x1, y1, x2, y2 = map(int, match.groups())
     return ((x1 + x2) // 2, (y1 + y2) // 2)
 
+def dump_window(device_id, attempts=3):
+    """uiautomator waits for the UI to go idle; splash and feed animations can make one
+    attempt time out, so retry before giving up."""
+    last = None
+    for attempt in range(attempts):
+        try:
+            adb(device_id, "shell", "uiautomator", "dump", "/sdcard/omni-window.xml", timeout=25)
+            xml = adb(device_id, "shell", "cat", "/sdcard/omni-window.xml", timeout=10)
+            return ET.fromstring(xml)
+        except Exception as error:
+            last = error
+            time.sleep(2)
+    raise RuntimeError(f"Android UI dump failed: {last}")
+
 def dump_nodes(device_id):
-    adb(device_id, "shell", "uiautomator", "dump", "/sdcard/omni-window.xml", timeout=20)
-    xml = adb(device_id, "shell", "cat", "/sdcard/omni-window.xml", timeout=10)
-    return list(ET.fromstring(xml).iter("node"))
+    return list(dump_window(device_id).iter("node"))
 
 def find_node(nodes, *, text=None, desc=None, klass=None, upper_y=None):
     for node in nodes:
@@ -70,10 +82,50 @@ def wait_node(device_id, timeout=15, **selector):
         time.sleep(1)
     raise RuntimeError("TikTok did not expose the expected Android control.")
 
-def dismiss_known_prompts(device_id):
-    labels = ("Not now", "DON’T ALLOW", "DON'T ALLOW", "Don’t allow", "Don't allow")
-    for _ in range(4):
+def clear_screen_time_limit(device_id, nodes):
+    """TikTok's own in-app daily screen-time page. It prints its passcode on the page
+    ("enter the passcode 1234 to return to TikTok") and offers an in-app keypad; key
+    injection is ignored, so the digits are tapped. This is the profile's screen-time
+    setting, not a platform verification step."""
+    prompt = next((node for node in nodes if re.search(r"enter the passcode\s+(\d{4,6})", node.get("text") or "")), None)
+    if prompt is None: return False
+    code = re.search(r"enter the passcode\s+(\d{4,6})", prompt.get("text")).group(1)
+    def keypad(items):
+        keys = {}
+        for node in items:
+            text = (node.get("text") or "").strip()
+            rect = node_rect(node)
+            if node.get("clickable") == "true" and text.isdigit() and len(text) == 1 and rect and rect[1] > 690:
+                keys[text] = node
+        return keys
+    keys = keypad(nodes)
+    if not keys:
+        row = [node for node in nodes if node.get("clickable") == "true" and not (node.get("text") or "").strip()
+               and node_rect(node) and 400 < node_rect(node)[1] < 900 and 400 < node_rect(node)[2] - node_rect(node)[0] < 700]
+        require(row, "TikTok screen-time passcode field is unavailable.")
+        x1, y1, x2, y2 = node_rect(row[0])
+        adb(device_id, "shell", "input", "tap", x1 + (x2 - x1) // 8, (y1 + y2) // 2); time.sleep(1.5)
         nodes = dump_nodes(device_id)
+        keys = keypad(nodes)
+    require(all(digit in keys for digit in code), "TikTok screen-time keypad is unavailable.")
+    zero = node_rect(keys["0"]) if "0" in keys else None
+    erase = [node for node in nodes if zero and node.get("clickable") == "true" and not (node.get("text") or "").strip()
+             and node_rect(node) and node_rect(node)[1] == zero[1] and node_rect(node)[0] > zero[0]]
+    for _ in range(len(code)):
+        if erase: tap(device_id, erase[0]); time.sleep(0.3)
+    for digit in code:
+        tap(device_id, keys[digit]); time.sleep(0.4)
+    time.sleep(1.5)
+    back = find_node(dump_nodes(device_id), text="Return to TikTok")
+    if back is not None: tap(device_id, back)
+    time.sleep(3)
+    return True
+
+def dismiss_known_prompts(device_id):
+    labels = ("Not now", "DON’T ALLOW", "DON'T ALLOW", "Don’t allow", "Don't allow", "Skip", "Not Now")
+    for _ in range(5):
+        nodes = dump_nodes(device_id)
+        if clear_screen_time_limit(device_id, nodes): continue
         node = next((find_node(nodes, text=label) for label in labels if find_node(nodes, text=label)), None)
         if node is None: return
         tap(device_id, node)
@@ -177,29 +229,87 @@ def matching_outbound(device_id, conversation_id, body, earliest_ms):
             return {"externalId": row[0], "sentTime": int(row[1]), "statusCode": int(row[3] or 0), "readStatus": int(row[4] or 0)}
     return None
 
-def navigate_to_chat(device_id, peer_username, peer_display_name):
-    adb(device_id, "shell", "am", "start", "-W", "-n", f"{TIKTOK_PACKAGE}/{TIKTOK_ACTIVITY}", timeout=30)
-    time.sleep(7)
+def am_start(device_id, *args, attempts=3):
+    """Activity-manager launches on the ReDroid canary can fail transiently right after a
+    force-stop ('Broken pipe', 'does not exist'); retry before treating it as fatal."""
+    last = None
+    for attempt in range(attempts):
+        try:
+            return adb(device_id, "shell", "am", "start", "-W", *args, timeout=30)
+        except Exception as error:
+            last = error
+            time.sleep(4)
+    raise RuntimeError(f"TikTok could not be started: {last}")
+
+def cold_start_tiktok(device_id):
+    """Deterministic baseline: no pushed pages (profile, follower list, webview) left
+    over from an earlier action can hide the root tab bar."""
+    adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
+    for attempt in range(3):
+        try:
+            adb(device_id, "shell", "am", "force-stop", TIKTOK_PACKAGE, timeout=20)
+            break
+        except Exception:
+            if attempt == 2: raise
+            time.sleep(3)
+    time.sleep(3)
+    am_start(device_id, "-n", f"{TIKTOK_PACKAGE}/{TIKTOK_ACTIVITY}")
+    time.sleep(6)
     dismiss_known_prompts(device_id)
-    nodes = dump_nodes(device_id)
-    inbox = find_node(nodes, desc="Inbox") or find_node(nodes, text="Inbox")
-    require(inbox is not None, "TikTok Inbox control is unavailable.")
-    tap(device_id, inbox); time.sleep(5); dismiss_known_prompts(device_id)
-    search = find_node(dump_nodes(device_id), desc="Search", upper_y=220)
-    require(search is not None, "TikTok inbox search control is unavailable.")
-    tap(device_id, search); time.sleep(2)
-    field = wait_node(device_id, klass="android.widget.EditText", timeout=10)
-    tap(device_id, field); clear_focused_text(device_id, 120)
-    type_ascii(device_id, peer_username); time.sleep(4)
-    result = find_node(dump_nodes(device_id), text=peer_username)
-    require(result is not None, f"TikTok could not find @{peer_username} in inbox search.")
-    tap(device_id, result); time.sleep(5)
-    nodes = dump_nodes(device_id)
-    composer = find_node(nodes, klass="android.widget.EditText")
-    require(composer is not None and composer.get("text") in ("Message...", "Message…", ""), "TikTok message composer is unavailable.")
-    if peer_display_name:
-        require(find_node(nodes, text=peer_display_name) is not None or find_node(nodes, desc=peer_display_name) is not None,
-          "TikTok opened a different conversation than the approved recipient.")
+
+def wait_for_any(device_id, selectors, timeout=25):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            nodes = dump_nodes(device_id)
+            for selector in selectors:
+                node = find_node(nodes, **selector)
+                if node is not None: return node, nodes
+        except Exception:
+            pass
+        time.sleep(2)
+    return None, []
+
+COMPOSER_PLACEHOLDERS = ("", "Message...", "Message…", "Send a message...", "Send a message…", "Send message...", "Send message…")
+
+def message_control(nodes, upper_y=700):
+    """The profile's message affordance: a 'Message' button, or 'Send a 👋' for friends."""
+    for node in nodes:
+        text = (node.get("text") or "").strip()
+        desc = (node.get("content-desc") or "").strip()
+        if re.match(r"^(Message|Send a)", text) or desc == "Message":
+            rect = node_rect(node)
+            if rect and rect[1] < upper_y: return node
+    return None
+
+def navigate_to_chat(device_id, peer_username, peer_display_name):
+    """Open the DM thread with one peer through their profile page. TikTok's inbox
+    header search is the global video search, so the profile route is the only
+    deterministic path to a specific thread."""
+    nodes = open_profile(device_id, peer_username)
+    control = None
+    deadline = time.monotonic() + 20
+    while control is None and time.monotonic() < deadline:
+        control = message_control(nodes)
+        if control is None:
+            time.sleep(2)
+            try: nodes = dump_nodes(device_id)
+            except Exception: pass
+    require(control is not None, f"TikTok profile @{peer_username} does not offer a message control.")
+    tap(device_id, control); time.sleep(5); dismiss_known_prompts(device_id)
+    composer = None
+    deadline = time.monotonic() + 15
+    while composer is None and time.monotonic() < deadline:
+        nodes = dump_nodes(device_id)
+        candidate = find_node(nodes, klass="android.widget.EditText")
+        if candidate is not None and (candidate.get("text") or "").strip() in COMPOSER_PLACEHOLDERS: composer = candidate
+        else: time.sleep(2)
+    require(composer is not None, "TikTok message composer is unavailable.")
+    identity = {peer_username.lower(), f"@{peer_username}".lower()}
+    if peer_display_name: identity.add(peer_display_name.strip().lower())
+    header = [n for n in nodes if node_rect(n) and node_rect(n)[1] < 200]
+    require(any(((n.get("text") or "").strip().lower() in identity) or ((n.get("content-desc") or "").strip().lower() in identity) for n in header),
+      "TikTok opened a different conversation than the approved recipient.")
     return composer
 
 def send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id):
@@ -243,9 +353,7 @@ def node_rect(node):
     return tuple(map(int, match.groups()))
 
 def dump_root(device_id):
-    adb(device_id, "shell", "uiautomator", "dump", "/sdcard/omni-window.xml", timeout=20)
-    xml = adb(device_id, "shell", "cat", "/sdcard/omni-window.xml", timeout=10)
-    return ET.fromstring(xml)
+    return dump_window(device_id)
 
 def handle_visible(nodes, seed):
     for node in nodes:
@@ -307,12 +415,10 @@ def followers_control(nodes, upper_y=820):
     return None
 
 def open_profile(device_id, seed):
-    # Deliver the link from the launcher so TikTok routes it the same way every time
-    # instead of pushing a second profile page over whatever it was showing.
-    adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
-    time.sleep(2)
-    adb(device_id, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
-        "-d", f"https://www.tiktok.com/@{seed}", "-p", TIKTOK_PACKAGE, timeout=30)
+    # Start from a cold baseline so the deep link opens one profile page over the
+    # root feed instead of stacking on whatever an earlier action left behind.
+    cold_start_tiktok(device_id)
+    am_start(device_id, "-a", "android.intent.action.VIEW", "-d", f"https://www.tiktok.com/@{seed}", "-p", TIKTOK_PACKAGE)
     time.sleep(6)
     dismiss_known_prompts(device_id)
     deadline = time.monotonic() + 25
