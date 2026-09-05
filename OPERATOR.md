@@ -22,6 +22,9 @@ The most important rules are:
 
 ## 2. Current live state
 
+> **Update 2026-09-05.** The TikTok reply loop is proven on production (see `docs/REPLY_LOOP_ACCEPTANCE_2026-09-05.md`). Device layout changed: profile A11 (`catturd`) now runs on **device 25** (Android 12, assignment 37, proxy 15) and is the only active TikTok execution slot. **Device 27, the Android 15 canary, is parked** with no assignment: its compositor aborts on screen capture whenever video is on screen, so do not run capture-based automation (supervised login live view, discovery, replies) on it until the image is fixed. Profiles on TikTok 45.x (A2, A5) keep an encrypted message database and cannot be verified natively; prefer TikTok 42.x profiles for inbox and reply work. The Super Proxy profile edit was fixed for Android 12 and now fails closed if the saved endpoint does not match. The table below predates these changes.
+
+
 At the time this manual was written:
 
 | Resource | Current state |
@@ -817,6 +820,9 @@ The following work remains before RealOmni meets the broader TikTok + Instagram 
 6. Prove Instagram independently through the same sequence.
 7. Replace the shared public login with per-user access and revocation/audit identity.
 8. Perform and record a full VM-restart acceptance test for the public domain services.
+9. Send an operator-approved reply to an external recipient (the proven reply was between two of our own accounts).
+10. Decide how a loaded profile's second platform account (for example Instagram on A5) gets its own assignment without a conflict override.
+11. Fix or replace the Android 15 canary image so screen capture no longer aborts the compositor.
 
 ## 22. Follower discovery (TikTok)
 
