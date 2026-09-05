@@ -122,7 +122,7 @@ def clear_screen_time_limit(device_id, nodes):
     return True
 
 def dismiss_known_prompts(device_id):
-    labels = ("Not now", "DON’T ALLOW", "DON'T ALLOW", "Don’t allow", "Don't allow", "Skip", "Not Now")
+    labels = ("Not now", "DON’T ALLOW", "DON'T ALLOW", "Don’t allow", "Don't allow", "Skip", "Not Now", "Got it", "OK")
     for _ in range(5):
         nodes = dump_nodes(device_id)
         if clear_screen_time_limit(device_id, nodes): continue
@@ -300,6 +300,7 @@ def navigate_to_chat(device_id, peer_username, peer_display_name):
     composer = None
     deadline = time.monotonic() + 15
     while composer is None and time.monotonic() < deadline:
+        dismiss_known_prompts(device_id)
         nodes = dump_nodes(device_id)
         candidate = find_node(nodes, klass="android.widget.EditText")
         if candidate is not None and (candidate.get("text") or "").strip() in COMPOSER_PLACEHOLDERS: composer = candidate
@@ -415,9 +416,11 @@ def followers_control(nodes, upper_y=820):
     return None
 
 def open_profile(device_id, seed):
-    # Start from a cold baseline so the deep link opens one profile page over the
-    # root feed instead of stacking on whatever an earlier action left behind.
-    cold_start_tiktok(device_id)
+    # Go straight from the launcher to the profile. Never route through the For You
+    # feed: autoplaying video there aborts the Android 15 canary's surfaceflinger
+    # RenderEngine and restarts the whole Android userspace.
+    adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(2)
     am_start(device_id, "-a", "android.intent.action.VIEW", "-d", f"https://www.tiktok.com/@{seed}", "-p", TIKTOK_PACKAGE)
     time.sleep(6)
     dismiss_known_prompts(device_id)
