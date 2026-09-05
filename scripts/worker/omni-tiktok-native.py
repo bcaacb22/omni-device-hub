@@ -122,11 +122,17 @@ def clear_screen_time_limit(device_id, nodes):
     return True
 
 def dismiss_known_prompts(device_id):
-    labels = ("Not now", "DON’T ALLOW", "DON'T ALLOW", "Don’t allow", "Don't allow", "Skip", "Not Now", "Got it", "OK")
+    labels = ("Not now", "DON’T ALLOW", "DON'T ALLOW", "Don’t allow", "Don't allow", "Skip", "Not Now", "Got it", "OK", "Maybe later", "No thanks")
     for _ in range(5):
         nodes = dump_nodes(device_id)
         if clear_screen_time_limit(device_id, nodes): continue
         node = next((find_node(nodes, text=label) for label in labels if find_node(nodes, text=label)), None)
+        if node is None or node_rect(node) and node_rect(node)[3] >= 1180:
+            # Promo bottom sheets: the confirm button can sit under the navigation bar,
+            # so use the sheet's own Close control instead.
+            if any((n.get("content-desc") or "") == "Bottom sheet" for n in nodes):
+                close = next((n for n in nodes if (n.get("content-desc") or "") == "Close" and n.get("clickable") == "true"), None)
+                if close is not None: node = close
         if node is None: return
         tap(device_id, node)
         time.sleep(1)
@@ -296,7 +302,24 @@ def navigate_to_chat(device_id, peer_username, peer_display_name):
             try: nodes = dump_nodes(device_id)
             except Exception: pass
     require(control is not None, f"TikTok profile @{peer_username} does not offer a message control.")
-    tap(device_id, control); time.sleep(5); dismiss_known_prompts(device_id)
+    if re.match(r"^Send a\b", (control.get("text") or "").strip()):
+        # Mutual-follow profiles show "Send a wave" instead of "Message"; tapping it SENDS
+        # a wave. Open the existing thread from the Inbox list instead, never the wave.
+        adb(device_id, "shell", "input", "keyevent", "KEYCODE_BACK"); time.sleep(3)
+        inbox, nodes = wait_for_any(device_id, ({"desc": "Inbox"}, {"text": "Inbox"}), timeout=20)
+        require(inbox is not None, "TikTok Inbox tab is unavailable to open the existing thread.")
+        tap(device_id, inbox); time.sleep(5); dismiss_known_prompts(device_id)
+        row = None
+        for _ in range(4):
+            nodes = dump_nodes(device_id)
+            row = find_node(nodes, text=peer_display_name) if peer_display_name else None
+            if row is None: row = find_node(nodes, text=peer_username)
+            if row is not None: break
+            adb(device_id, "shell", "input", "swipe", 360, 1000, 360, 500, 400); time.sleep(2)
+        require(row is not None, f"TikTok inbox list does not show the @{peer_username} thread; refusing to use the wave control.")
+        tap(device_id, row); time.sleep(5); dismiss_known_prompts(device_id)
+    else:
+        tap(device_id, control); time.sleep(5); dismiss_known_prompts(device_id)
     composer = None
     deadline = time.monotonic() + 15
     while composer is None and time.monotonic() < deadline:
@@ -419,19 +442,31 @@ def open_profile(device_id, seed):
     # Go straight from the launcher to the profile. Never route through the For You
     # feed: autoplaying video there aborts the Android 15 canary's surfaceflinger
     # RenderEngine and restarts the whole Android userspace.
-    adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
-    time.sleep(2)
-    am_start(device_id, "-a", "android.intent.action.VIEW", "-d", f"https://www.tiktok.com/@{seed}", "-p", TIKTOK_PACKAGE)
-    time.sleep(6)
-    dismiss_known_prompts(device_id)
-    deadline = time.monotonic() + 25
-    while time.monotonic() < deadline:
-        try:
-            nodes = dump_nodes(device_id)
-            if handle_visible(nodes, seed): return nodes
-        except Exception:
-            pass
+    for attempt in range(3):
+        # Clear any sheet or dialog left on screen first; TikTok drops deep links
+        # while a bottom sheet is open.
+        try: dismiss_known_prompts(device_id)
+        except Exception: pass
+        adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
         time.sleep(2)
+        if attempt > 0:
+            # A resumed task can swallow the link (e.g. a lingering handler activity with
+            # no window). Force-stop and deliver the link to a cold app instead.
+            try: adb(device_id, "shell", "am", "force-stop", TIKTOK_PACKAGE, timeout=20)
+            except Exception: pass
+            time.sleep(3)
+        am_start(device_id, "-a", "android.intent.action.VIEW", "-d", f"https://www.tiktok.com/@{seed}", "-p", TIKTOK_PACKAGE)
+        time.sleep(6)
+        dismiss_known_prompts(device_id)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                nodes = dump_nodes(device_id)
+                if handle_visible(nodes, seed): return nodes
+                dismiss_known_prompts(device_id)
+            except Exception:
+                pass
+            time.sleep(2)
     raise RuntimeError(f"TikTok did not open the @{seed} profile.")
 
 def scrape_followers(device_id, seed, limit, max_scrolls):
