@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import socketserver
 import sqlite3
@@ -145,7 +146,9 @@ def type_ascii(device_id, value):
     require(value and len(value) <= 1000, "TikTok message must be between 1 and 1000 characters.")
     require(not any(ch in value for ch in "\r\n"), "TikTok message cannot contain a line break yet.")
     require(all(0x20 <= ord(ch) <= 0x7e for ch in value), "TikTok message currently supports printable ASCII only.")
-    adb(device_id, "shell", "input", "text", value.replace(" ", "%s"), timeout=20)
+    # adb joins the arguments and the device shell re-parses them, so shell
+    # metacharacters in the message (parentheses, quotes, $, &) must be quoted.
+    adb(device_id, "shell", "input", "text", shlex.quote(value.replace(" ", "%s")), timeout=20)
 
 def locate_im_database(device_id):
     root = ROOTS[device_id]
@@ -339,6 +342,13 @@ def navigate_to_chat(device_id, peer_username, peer_display_name):
 def send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id):
     require(device_id in SERIALS, "Device is not an approved TikTok execution slot.")
     require(re.fullmatch(r"[0-9a-f-]{16,64}", action_id, re.I), "TikTok action id is invalid.")
+    try:
+        return _send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id)
+    finally:
+        try: adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
+        except Exception: pass
+
+def _send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id):
     started_ms = int(time.time() * 1000) - 5000
     composer = navigate_to_chat(device_id, peer_username, peer_display_name)
     tap(device_id, composer)
