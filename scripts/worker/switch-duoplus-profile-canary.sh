@@ -63,9 +63,18 @@ adb -s "$serial" shell am start -n com.scheler.superproxy/.activity.MainActivity
 sleep 45
 focus=$(adb -s "$serial" shell dumpsys window | sed -n '/mCurrentFocus/{p;q;}')
 [[ "$focus" == *com.scheler.superproxy* ]] || { echo "FAILED=superproxy_not_foreground"; exit 1; }
-OMNI_ADB_SERIAL="$serial" OMNI_PROFILE_NAME="$profile" OMNI_PROXY_HOST="$proxy_host" OMNI_PROXY_PORT="$proxy_port" \
-  OMNI_PROXY_PROTOCOL="$proxy_protocol" \
-  /usr/local/bin/edit-visible-superproxy.sh
+# Skip the UI edit when the visible profile already carries this endpoint; the
+# edit path taps fixed coordinates and must not run against an already-correct profile.
+adb -s "$serial" shell uiautomator dump /sdcard/omni-sp-check.xml >/dev/null 2>&1 || true
+visible=$(adb -s "$serial" shell cat /sdcard/omni-sp-check.xml 2>/dev/null || true)
+adb -s "$serial" shell rm -f /sdcard/omni-sp-check.xml >/dev/null 2>&1 || true
+if [[ "$visible" == *"${proxy_host}:${proxy_port}"* ]] || { [[ "$visible" == *"text=\"${proxy_host}\""* ]] && [[ "$visible" == *"text=\"${proxy_port}\""* ]]; }; then
+  echo "VISIBLE_PROXY_ALREADY_MATCHED=${proxy_host}:${proxy_port}"
+else
+  OMNI_ADB_SERIAL="$serial" OMNI_PROFILE_NAME="$profile" OMNI_PROXY_HOST="$proxy_host" OMNI_PROXY_PORT="$proxy_port" \
+    OMNI_PROXY_PROTOCOL="$proxy_protocol" \
+    /usr/local/bin/edit-visible-superproxy.sh
+fi
 adb -s "$serial" shell am force-stop com.scheler.superproxy
 
 sudo install -d -o root -g root -m 0750 "$env_dir"

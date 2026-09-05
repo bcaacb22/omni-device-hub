@@ -17,7 +17,10 @@ focus=$("${adb[@]}" shell dumpsys window | sed -n '/mCurrentFocus/{p;q;}')
 clear_and_type() {
   local x=$1 y=$2 value=$3
   "${adb[@]}" shell input tap "$x" "$y"
-  "${adb[@]}" shell input keycombination 113 29
+  # select-all via keycombination only exists on Android 13+; older builds silently append.
+  "${adb[@]}" shell input keyevent 123
+  local i
+  for i in $(seq 1 64); do "${adb[@]}" shell input keyevent 67; done
   "${adb[@]}" shell input text "$value"
 }
 
@@ -51,6 +54,14 @@ clear_and_type 220 668 "$port"
 "${adb[@]}" shell input keyevent 4
 "${adb[@]}" shell input tap 672 104
 sleep 5
+# Fail closed: the saved detail must show the requested endpoint.
+"${adb[@]}" shell uiautomator dump /sdcard/omni-sp-verify.xml >/dev/null 2>&1 || true
+saved=$("${adb[@]}" shell cat /sdcard/omni-sp-verify.xml 2>/dev/null || true)
+"${adb[@]}" shell rm -f /sdcard/omni-sp-verify.xml >/dev/null 2>&1 || true
+if [[ "$saved" != *"text=\"${host}\""* ]] || [[ "$saved" != *"text=\"${port}\""* ]]; then
+  echo "FAILED=visible_proxy_edit_not_saved"
+  exit 1
+fi
 echo "PROFILE=$profile"
 echo "PROXY_ENDPOINT=$host:$port"
 echo "PROTOCOL_MODE=$protocol"
