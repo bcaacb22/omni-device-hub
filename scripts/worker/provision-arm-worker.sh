@@ -80,6 +80,19 @@ sudo systemctl daemon-reload
 sudo systemctl enable docker >/dev/null 2>&1 || true
 sudo systemctl restart docker || fail "docker_restart"
 
+# ---------------------------------------------------------------- nat / egress
+# The egress enforcer redirects all phone TCP into gost with an iptables
+# REDIRECT target. xt_REDIRECT is NOT loaded by default on the GCP kernel: the
+# first attempt failed with "Extension REDIRECT revision 0 not supported, missing
+# kernel module?" and, worse, a missing module means the redirect silently does
+# not apply and the phone runs wide open. Load and persist it.
+for module in nf_nat xt_nat xt_REDIRECT; do
+  sudo modprobe "$module" || fail "modprobe_$module"
+done
+printf 'nf_nat\nxt_nat\nxt_REDIRECT\n' \
+  | sudo tee /etc/modules-load.d/realomni-nat.conf >/dev/null
+echo "NAT_MODULES=$(lsmod | grep -c -E '^(xt_REDIRECT|xt_nat|nf_nat) ')"
+
 # ---------------------------------------------------------------- layout
 sudo install -d -m 0755 /srv/redroid /srv/redroid/profiles /srv/redroid/apks /srv/redroid/baselines
 sudo install -d -m 0700 /var/lib/omni-hub 2>/dev/null || true

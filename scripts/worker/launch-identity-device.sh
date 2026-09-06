@@ -18,10 +18,18 @@ ADB_PORT=${3:-}
 IMAGE=${OMNI_IDENTITY_IMAGE:-omni-redroid:15-pixel6}
 DATA_ROOT=${OMNI_REDROID_DATA_ROOT:-/srv/redroid}
 DATA_DIR="$DATA_ROOT/$NAME"
+HERE=$(cd "$(dirname "$0")" && pwd)
 
 fail() { echo "FAILED=$1" >&2; exit 1; }
 [[ "$NAME"   =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail "bad_device_name"
 [[ "$SERIAL" =~ ^[A-Za-z0-9]{6,32}$   ]] || fail "bad_serial"
+# A persistent workload must never start on the unguarded default bridge.
+python3 "$HERE/omni-host-guard.py" check "$NAME" "${PROXY_IP:?}" "${PROXY_PORT:?}" || fail "host_guard_not_ready"
+cleanup() {
+  rc=$?
+  if [[ "$rc" != 0 ]]; then docker stop -t 2 "$NAME" >/dev/null 2>&1 || :; fi
+}
+trap cleanup EXIT
 docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "identity_image_missing:$IMAGE"
 mountpoint -q /dev/binderfs || fail "binderfs_not_mounted"
 
@@ -39,7 +47,8 @@ PORT_ARGS=()
 
 docker run -d --privileged --entrypoint /init \
   --name "$NAME" \
-  --restart unless-stopped \
+  --restart no \
+  --network "$NAME" \
   -v "$DATA_DIR:/data" \
   "${PORT_ARGS[@]}" \
   "$IMAGE" \

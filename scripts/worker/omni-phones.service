@@ -1,0 +1,15 @@
+[Unit]
+Description=RealOmni guarded phone lifecycle supervisor
+After=docker.service dev-binderfs.mount omni-host-guard.service
+Requires=docker.service dev-binderfs.mount omni-host-guard.service
+
+[Service]
+Type=simple
+ExecStart=/bin/bash /usr/local/bin/omni-phones-up.sh
+TimeoutStopSec=30
+KillMode=control-group
+# Failures stay stopped at 0 until an operator explicitly restarts this service.
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
