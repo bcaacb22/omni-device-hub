@@ -1,0 +1,23 @@
+{
+  "label": "pixel6-a15",
+  "_comment": "Replays the identity the DuoPlus source phones reported. Every one of the 18 extracted profiles carried exactly these values (getprop.txt), differing only in ro.serialno, which is passed per container at run time. Do not 'correct' these to real Pixel/Tensor values: the accounts have always reported this footprint, and changing it is a change they would notice.",
+  "product": {
+    "model": "Pixel 6",
+    "brand": "google",
+    "manufacturer": "Google",
+    "device": "oriole",
+    "name": "oriole_beta"
+  },
+  "build": {
+    "type": "user",
+    "tags": "release-keys",
+    "id": "AP31.240617.015",
+    "version.incremental": "12207491"
+  },
+  "fingerprint": "google/oriole_beta/oriole:15/AP31.240617.015/12207491:user/release-keys",
+  "description": "oriole_beta-user 15 AP31.240617.015 12207491 release-keys",
+  "flavor": "oriole_beta-user",
+  "spoof_hardware": "oriole",
+  "board_platform": "rk3588",
+  "screen": { "width": 1080, "height": 2400, "dpi": 420 }
+}
