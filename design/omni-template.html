@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RealOmni — interface template</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;700;900&family=Outfit:wght@300;400;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* Design tokens lifted from effortlessmetaphor.org so Omni reads as the same product. */
+:root{
+  --bg:#0A0A0A; --card:#121212; --muted:#1A1A1A; --border:#27272A;
+  --fg:#FFFFFF; --fg-muted:#A1A1A1; --fg-dim:#6B6B6F;
+  --accent:#00FF6A; --accent-ink:#000000;
+  --warn:#FFB020; --bad:#EF4444;
+  --rail:248px; --gutter:28px;
+}
+*{box-sizing:border-box;border-color:var(--border)}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--fg)}
+body{font-family:Outfit,sans-serif;font-weight:300;-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:Unbounded,sans-serif;letter-spacing:-.02em;margin:0;font-weight:700}
+h1{font-size:1.5rem} h2{font-size:1.05rem} h3{font-size:.92rem}
+a{color:inherit;text-decoration:none}
+
+.label{font-family:'JetBrains Mono',monospace;font-size:.68rem;letter-spacing:.18em;text-transform:uppercase;color:var(--fg-dim)}
+.mono{font-family:'JetBrains Mono',monospace}
+.dim{color:var(--fg-muted)} .faint{color:var(--fg-dim)}
+
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:var(--rail) 1fr;min-height:100vh}
+.rail{border-right:1px solid var(--border);background:var(--bg);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.brand{padding:22px var(--gutter);border-bottom:1px solid var(--border)}
+.brand .name{font-family:Unbounded,sans-serif;font-weight:900;font-size:1.05rem;letter-spacing:-.03em}
+.brand .name em{color:var(--accent);font-style:normal}
+.nav{padding:14px 0;flex:1}
+.nav a{display:flex;align-items:center;gap:12px;padding:11px var(--gutter);font-family:'JetBrains Mono',monospace;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-muted);border-left:2px solid transparent}
+.nav a:hover{color:var(--fg);background:var(--muted)}
+.nav a.on{color:var(--accent);border-left-color:var(--accent);background:var(--muted)}
+.nav .dot{width:6px;height:6px;background:currentColor;flex:none}
+.rail-foot{border-top:1px solid var(--border);padding:16px var(--gutter)}
+
+.main{min-width:0}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:20px var(--gutter);border-bottom:1px solid var(--border);position:sticky;top:0;background:rgba(10,10,10,.86);backdrop-filter:blur(12px);z-index:5}
+.pillrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--border);padding:6px 12px;font-family:'JetBrains Mono',monospace;font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--fg-muted)}
+.pill .led{width:7px;height:7px;border-radius:9999px;background:var(--fg-dim)}
+.pill.good{color:var(--accent);border-color:rgba(0,255,106,.35)} .pill.good .led{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.pill.warn{color:var(--warn);border-color:rgba(255,176,32,.35)} .pill.warn .led{background:var(--warn)}
+.pill.bad{color:var(--bad);border-color:rgba(239,68,68,.4)} .pill.bad .led{background:var(--bad)}
+
+.btn{font-family:'JetBrains Mono',monospace;font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:.72rem 1.25rem;background:var(--accent);color:var(--accent-ink);border:0;cursor:pointer;transition:background .2s ease}
+.btn:hover{background:#4dff96}
+.btn.ghost{background:transparent;border:1px solid var(--accent);color:var(--accent);font-weight:600}
+.btn.ghost:hover{background:rgba(0,255,106,.1)}
+.btn.quiet{background:transparent;border:1px solid var(--border);color:var(--fg-muted)}
+.btn.quiet:hover{color:var(--fg);border-color:var(--fg-dim)}
+.btn.sm{padding:.5rem .85rem;font-size:.66rem}
+
+.page{padding:26px var(--gutter) 60px}
+.stack{display:flex;flex-direction:column;gap:26px}
+.card{background:var(--card);border:1px solid var(--border)}
+.card-h{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 20px;border-bottom:1px solid var(--border)}
+.card-b{padding:20px}
+.sub{font-size:.85rem;color:var(--fg-muted);margin-top:4px;font-weight:300}
+
+/* ---------- attention list: plain language, no jargon ---------- */
+.attn{display:flex;flex-direction:column}
+.attn-row{display:grid;grid-template-columns:4px 1fr auto;gap:16px;align-items:center;padding:16px 20px;border-bottom:1px solid var(--border)}
+.attn-row:last-child{border-bottom:0}
+.attn-row .bar{align-self:stretch;background:var(--fg-dim)}
+.attn-row.bad .bar{background:var(--bad)} .attn-row.warn .bar{background:var(--warn)} .attn-row.good .bar{background:var(--accent)}
+.attn-row .what{font-size:.95rem}
+.attn-row .why{font-size:.82rem;color:var(--fg-muted);margin-top:3px}
+
+/* ---------- metric tiles ---------- */
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--border);border:1px solid var(--border)}
+.tile{background:var(--card);padding:18px 20px}
+.tile .n{font-family:Unbounded,sans-serif;font-weight:700;font-size:1.9rem;letter-spacing:-.03em;line-height:1.1}
+.tile .n.accent{color:var(--accent)}
+.tile .of{font-size:.8rem;color:var(--fg-dim);font-family:'JetBrains Mono',monospace}
+.tile .meaning{font-size:.78rem;color:var(--fg-muted);margin-top:8px;line-height:1.45}
+
+/* ---------- tables ---------- */
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-family:'JetBrains Mono',monospace;font-size:.65rem;letter-spacing:.16em;text-transform:uppercase;color:var(--fg-dim);font-weight:500;padding:12px 20px;border-bottom:1px solid var(--border)}
+td{padding:14px 20px;border-bottom:1px solid var(--border);font-size:.9rem}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--muted)}
+
+/* ---------- inbox ---------- */
+.inbox{display:grid;grid-template-columns:340px 1fr;border:1px solid var(--border);min-height:560px}
+.threads{border-right:1px solid var(--border);background:var(--card);overflow:auto}
+.thread{padding:14px 18px;border-bottom:1px solid var(--border);cursor:pointer;border-left:2px solid transparent}
+.thread:hover{background:var(--muted)}
+.thread.on{background:var(--muted);border-left-color:var(--accent)}
+.thread .top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.thread .who{font-weight:600;font-size:.9rem}
+.thread .when{font-family:'JetBrains Mono',monospace;font-size:.66rem;color:var(--fg-dim)}
+.thread .prev{font-size:.82rem;color:var(--fg-muted);margin-top:5px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.thread .acct{font-family:'JetBrains Mono',monospace;font-size:.62rem;letter-spacing:.1em;color:var(--accent);margin-top:7px;text-transform:uppercase}
+.convo{display:flex;flex-direction:column}
+.convo-h{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px}
+.msgs{padding:22px 20px;display:flex;flex-direction:column;gap:14px;flex:1;overflow:auto}
+.msg{max-width:74%;padding:12px 15px;font-size:.9rem;line-height:1.5;border:1px solid var(--border);background:var(--muted)}
+.msg.us{align-self:flex-end;background:rgba(0,255,106,.1);border-color:rgba(0,255,106,.32)}
+.msg .meta{font-family:'JetBrains Mono',monospace;font-size:.6rem;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-dim);margin-top:8px}
+.composer{border-top:1px solid var(--border);padding:14px 20px;display:flex;gap:12px;align-items:center}
+.composer input{flex:1;background:var(--bg);border:1px solid var(--border);color:var(--fg);padding:12px 14px;font-family:Outfit,sans-serif;font-size:.9rem}
+.composer input:focus{outline:none;border-color:var(--accent)}
+
+.empty{padding:40px 20px;text-align:center;color:var(--fg-muted)}
+.empty .label{margin-bottom:10px}
+
+/* ---------- work queue ---------- */
+.work{display:flex;flex-direction:column}
+.item{display:grid;grid-template-columns:auto 1fr auto;gap:16px;padding:16px 20px;border-bottom:1px solid var(--border);align-items:start}
+.item:last-child{border-bottom:0}
+.item:hover{background:var(--muted)}
+.av{width:34px;height:34px;border:1px solid var(--border);display:grid;place-items:center;font-family:'JetBrains Mono',monospace;font-size:.7rem;color:var(--fg-muted);background:var(--bg)}
+.item .who{font-weight:600;font-size:.92rem}
+.item .said{font-size:.88rem;color:var(--fg-muted);margin-top:4px;line-height:1.5}
+.item .via{font-family:'JetBrains Mono',monospace;font-size:.62rem;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-top:8px}
+.item .age{font-family:'JetBrains Mono',monospace;font-size:.66rem;color:var(--fg-dim);white-space:nowrap}
+.item .acts{display:flex;gap:8px;align-items:center;margin-top:10px}
+.reply{display:flex;gap:10px;margin-top:12px}
+.reply input{flex:1;background:var(--bg);border:1px solid var(--border);color:var(--fg);padding:10px 12px;font-family:Outfit,sans-serif;font-size:.88rem}
+.reply input:focus{outline:none;border-color:var(--accent)}
+.draft{margin-top:10px;padding:12px 14px;border:1px solid rgba(0,255,106,.3);background:rgba(0,255,106,.07);font-size:.88rem;line-height:1.5}
+
+/* ---------- problem flags: only real ones ---------- */
+.flag{display:grid;grid-template-columns:4px 1fr auto;gap:16px;align-items:center;padding:14px 20px;border:1px solid var(--border);background:var(--card)}
+.flag .bar{align-self:stretch;background:var(--bad)}
+.flag.warn .bar{background:var(--warn)}
+.flag .what{font-size:.92rem;font-weight:600}
+.flag .impact{font-size:.83rem;color:var(--fg-muted);margin-top:3px}
+
+/* ---------- campaigns ---------- */
+.camp{display:grid;grid-template-columns:1fr auto;gap:18px;padding:16px 20px;border-bottom:1px solid var(--border);align-items:center}
+.camp:last-child{border-bottom:0}
+.camp .nm{font-weight:600;font-size:.92rem}
+.camp .meta{font-family:'JetBrains Mono',monospace;font-size:.66rem;letter-spacing:.1em;text-transform:uppercase;color:var(--fg-dim);margin-top:5px}
+.bar-track{height:5px;background:var(--muted);margin-top:11px;border:1px solid var(--border)}
+.bar-fill{height:100%;background:var(--accent)}
+.bar-fill.warn{background:var(--warn)}
+.camp .num{font-family:Unbounded,sans-serif;font-weight:700;font-size:1.15rem;letter-spacing:-.02em;white-space:nowrap}
+.camp .num small{font-family:'JetBrains Mono',monospace;font-size:.66rem;color:var(--fg-dim);font-weight:400}
+
+.done{padding:44px 20px;text-align:center}
+.done .big{font-family:Unbounded,sans-serif;font-weight:700;font-size:1.1rem;letter-spacing:-.02em}
+.done .small{color:var(--fg-muted);font-size:.88rem;margin-top:8px}
+
+/* ---------- vessels: pick one, watch it ---------- */
+.vessels{display:grid;grid-template-columns:300px 1fr;border:1px solid var(--border);min-height:620px}
+.vlist{border-right:1px solid var(--border);background:var(--card);overflow:auto}
+.v{padding:15px 18px;border-bottom:1px solid var(--border);cursor:pointer;border-left:2px solid transparent}
+.v:hover{background:var(--muted)}
+.v.on{background:var(--muted);border-left-color:var(--accent)}
+.v .vn{display:flex;align-items:center;gap:9px;font-weight:600;font-size:.9rem}
+.v .led{width:7px;height:7px;border-radius:9999px;background:var(--fg-dim);flex:none}
+.v.up .led{background:var(--accent);box-shadow:0 0 9px var(--accent)}
+.v.down .led{background:var(--bad)}
+.v .vwho{font-family:'JetBrains Mono',monospace;font-size:.62rem;letter-spacing:.11em;text-transform:uppercase;color:var(--accent);margin-top:7px}
+.v .vdo{font-size:.79rem;color:var(--fg-muted);margin-top:6px;line-height:1.45}
+
+.stage{display:grid;grid-template-columns:1fr 320px;gap:0}
+.screenwrap{padding:24px;display:flex;flex-direction:column;align-items:center;gap:16px;border-right:1px solid var(--border)}
+.phone{width:270px;aspect-ratio:9/20;border:1px solid var(--border);background:#000;position:relative;overflow:hidden;cursor:grab}
+.phone:active{cursor:grabbing}
+.phone .shot{position:absolute;inset:0;display:grid;place-items:center;color:var(--fg-dim);font-family:'JetBrains Mono',monospace;font-size:.66rem;letter-spacing:.14em;text-transform:uppercase;text-align:center;padding:20px;line-height:1.9}
+.phone .live{position:absolute;top:10px;right:10px;display:flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:.58rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);background:rgba(0,0,0,.65);padding:4px 8px;border:1px solid rgba(0,255,106,.3)}
+.phone .live .led{width:6px;height:6px;border-radius:9999px;background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.pad{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.hint{font-size:.78rem;color:var(--fg-dim);text-align:center;max-width:280px;line-height:1.5}
+
+.side{padding:20px;display:flex;flex-direction:column;gap:22px}
+.doing{border:1px solid rgba(0,255,106,.3);background:rgba(0,255,106,.07);padding:14px}
+.doing .t{font-family:'JetBrains Mono',monospace;font-size:.62rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+.doing .n{font-size:.92rem;font-weight:600;margin-top:8px}
+.doing .d{font-size:.82rem;color:var(--fg-muted);margin-top:5px;line-height:1.5}
+.facts{display:flex;flex-direction:column;gap:0;border:1px solid var(--border)}
+.fact{display:flex;justify-content:space-between;gap:14px;padding:11px 14px;border-bottom:1px solid var(--border);font-size:.83rem}
+.fact:last-child{border-bottom:0}
+.fact .k{color:var(--fg-dim);font-family:'JetBrains Mono',monospace;font-size:.65rem;letter-spacing:.12em;text-transform:uppercase}
+.feed{display:flex;flex-direction:column;gap:0;border:1px solid var(--border);max-height:230px;overflow:auto}
+.ev{padding:10px 14px;border-bottom:1px solid var(--border);font-size:.82rem}
+.ev:last-child{border-bottom:0}
+.ev .w{font-family:'JetBrains Mono',monospace;font-size:.62rem;color:var(--fg-dim);margin-right:8px}
+@media(max-width:1200px){.vessels{grid-template-columns:1fr}.stage{grid-template-columns:1fr}.screenwrap{border-right:0;border-bottom:1px solid var(--border)}}
+
+.view{display:none} .view.on{display:block}
+.hr{height:1px;background:var(--border);border:0;margin:0}
+@media(max-width:1100px){.tiles{grid-template-columns:repeat(2,1fr)}.inbox{grid-template-columns:1fr}.app{grid-template-columns:1fr}.rail{position:static;height:auto}}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <aside class="rail">
+    <div class="brand">
+      <div class="name">REAL<em>OMNI</em></div>
+      <div class="label" style="margin-top:6px">Social operations</div>
+    </div>
+    <nav class="nav">
+      <a href="#" class="on" data-go="overview"><span class="dot"></span>Overview</a>
+      <a href="#" data-go="inbox"><span class="dot"></span>Inbox</a>
+      <a href="#" data-go="discovery"><span class="dot"></span>Discovery</a>
+      <a href="#" data-go="fleet"><span class="dot"></span>Phones</a>
+      <a href="#" data-go="accounts"><span class="dot"></span>Accounts</a>
+      <a href="#" data-go="schedule"><span class="dot"></span>Automation</a>
+    </nav>
+    <div class="rail-foot">
+      <div class="label">Agnes</div>
+      <div class="sub" style="margin-top:6px">Ready. Ask her to run something.</div>
+      <button class="btn ghost sm" style="margin-top:12px;width:100%">Open Agnes</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="pageTitle">Overview</h1>
+        <div class="sub" id="pageSub">What is running, what is stuck, and what needs you.</div>
+      </div>
+      <div class="pillrow">
+        <span class="pill good"><span class="led"></span>1 phone ready</span>
+        <span class="pill warn"><span class="led"></span>1 needs attention</span>
+        <button class="btn sm">Refresh</button>
+      </div>
+    </header>
+
+    <!-- ================= OVERVIEW ================= -->
+    <section class="page view on" id="overview">
+      <div class="stack">
+
+        <!-- Problems appear here ONLY when something is actually stopping work, and
+             they are phrased as work impact, never as internal state. -->
+        <div class="flag">
+          <div class="bar"></div>
+          <div>
+            <div class="what">cardlifepoker is not running</div>
+            <div class="impact">TikTok closes itself after about 20 seconds on this phone, so nothing on this account can send or receive.</div>
+          </div>
+          <button class="btn quiet sm">Look at it</button>
+        </div>
+
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h2>New messages</h2>
+              <div class="sub">People who wrote to you and have not been answered. Oldest first.</div>
+            </div>
+            <span class="label">3 waiting</span>
+          </div>
+          <div class="work">
+
+            <div class="item">
+              <div class="av">MK</div>
+              <div>
+                <div class="who">mekonen</div>
+                <div class="said">&ldquo;nice, what stakes&rdquo;</div>
+                <div class="via">catturd &middot; TikTok</div>
+                <div class="reply">
+                  <input placeholder="Reply to mekonen&hellip;">
+                  <button class="btn sm">Send</button>
+                  <button class="btn quiet sm">Agnes</button>
+                </div>
+              </div>
+              <div class="age">1h ago</div>
+            </div>
+
+            <div class="item">
+              <div class="av">JR</div>
+              <div>
+                <div class="who">jayden_r</div>
+                <div class="said">&ldquo;what stakes do you usually run&rdquo;</div>
+                <div class="via">catturd &middot; TikTok</div>
+                <div class="draft"><strong>Agnes drafted:</strong> mostly 1/2 and 2/5 live, nothing crazy. you play?</div>
+                <div class="acts">
+                  <button class="btn sm">Approve &amp; send</button>
+                  <button class="btn quiet sm">Edit</button>
+                  <button class="btn quiet sm">Discard</button>
+                </div>
+              </div>
+              <div class="age">5h ago</div>
+            </div>
+
+            <div class="item">
+              <div class="av">TB</div>
+              <div>
+                <div class="who">tori.b</div>
+                <div class="said">&ldquo;that last clip was insane lol&rdquo;</div>
+                <div class="via">catturd &middot; TikTok</div>
+                <div class="reply">
+                  <input placeholder="Reply to tori.b&hellip;">
+                  <button class="btn sm">Send</button>
+                  <button class="btn quiet sm">Agnes</button>
+                </div>
+              </div>
+              <div class="age">1d ago</div>
+            </div>
+
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h2>Follow-ups due</h2>
+              <div class="sub">Conversations you said you would come back to.</div>
+            </div>
+            <span class="label">1 due</span>
+          </div>
+          <div class="work">
+            <div class="item">
+              <div class="av">DV</div>
+              <div>
+                <div class="who">dave_mcl</div>
+                <div class="said">Last thing you sent: &ldquo;cool, I&rsquo;ll shout when the next session is on&rdquo;</div>
+                <div class="via">catturd &middot; due today</div>
+                <div class="acts">
+                  <button class="btn sm">Send follow-up</button>
+                  <button class="btn quiet sm">Ask Agnes to draft</button>
+                  <button class="btn quiet sm">Snooze</button>
+                </div>
+              </div>
+              <div class="age">due today</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h2>Campaigns</h2>
+              <div class="sub">What is running on its own, and how far along it is.</div>
+            </div>
+            <button class="btn quiet sm">All campaigns</button>
+          </div>
+          <div>
+            <div class="camp">
+              <div>
+                <div class="nm">Poker follower outreach</div>
+                <div class="meta">catturd &middot; running &middot; next message in 24 min</div>
+                <div class="bar-track"><div class="bar-fill" style="width:68%"></div></div>
+              </div>
+              <div class="num">17<small> / 25 sent</small></div>
+            </div>
+            <div class="camp">
+              <div>
+                <div class="nm">New follower welcome</div>
+                <div class="meta">catturd &middot; 4 replies waiting on you</div>
+                <div class="bar-track"><div class="bar-fill" style="width:40%"></div></div>
+              </div>
+              <div class="num">8<small> / 20 sent</small></div>
+            </div>
+            <div class="camp">
+              <div>
+                <div class="nm">Warm-up &mdash; cardlifepoker</div>
+                <div class="meta warn">Paused &mdash; phone is not running</div>
+                <div class="bar-track"><div class="bar-fill warn" style="width:12%"></div></div>
+              </div>
+              <div class="num">3<small> / 25 days</small></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h2>New people found</h2>
+              <div class="sub">From discovery. Keep the ones worth talking to.</div>
+            </div>
+            <span class="label">25 new</span>
+          </div>
+          <div class="card-b">
+            <div class="pillrow">
+              <span class="pill"><span class="led"></span>followers of @catturd_officiall</span>
+              <button class="btn ghost sm">Review 25</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ================= INBOX ================= -->
+    <section class="page view" id="inbox">
+      <div class="inbox">
+        <div class="threads">
+          <div class="thread on">
+            <div class="top"><span class="who">mekonen</span><span class="when">2h</span></div>
+            <div class="prev">hey man appreciate the follow, you play much poker or is it just content?</div>
+            <div class="acct">catturd</div>
+          </div>
+          <div class="thread">
+            <div class="top"><span class="who">jayden_r</span><span class="when">5h</span></div>
+            <div class="prev">what stakes do you usually run</div>
+            <div class="acct">catturd</div>
+          </div>
+          <div class="thread">
+            <div class="top"><span class="who">tori.b</span><span class="when">1d</span></div>
+            <div class="prev">that last clip was insane lol</div>
+            <div class="acct">catturd</div>
+          </div>
+        </div>
+        <div class="convo">
+          <div class="convo-h">
+            <div>
+              <h3>mekonen</h3>
+              <div class="label" style="margin-top:5px">via catturd · TikTok</div>
+            </div>
+            <div class="pillrow">
+              <span class="pill"><span class="led"></span>Lead: new</span>
+              <button class="btn quiet sm">Ask Agnes to draft</button>
+            </div>
+          </div>
+          <div class="msgs">
+            <div class="msg">hey man appreciate the follow, you play much poker or is it just content?
+              <div class="meta">Received 21:44</div></div>
+            <div class="msg us">mostly content these days but I still sit in a game most weekends
+              <div class="meta">Sent 21:51 · approved by you</div></div>
+            <div class="msg">nice, what stakes
+              <div class="meta">Received 22:02</div></div>
+          </div>
+          <div class="composer">
+            <input placeholder="Write a reply, or ask Agnes to draft one…">
+            <button class="btn">Send</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= DISCOVERY ================= -->
+    <section class="page view" id="discovery">
+      <div class="stack">
+        <div class="card">
+          <div class="card-h">
+            <div>
+              <h2>Find new people</h2>
+              <div class="sub">Pick an account, pick where to look, and Omni collects the people it finds. Nothing is contacted automatically.</div>
+            </div>
+            <button class="btn">New search</button>
+          </div>
+          <div class="card-b">
+            <div class="pillrow">
+              <span class="pill"><span class="led"></span>Account: catturd</span>
+              <span class="pill"><span class="led"></span>Source: followers of @catturd_officiall</span>
+              <span class="pill good"><span class="led"></span>Last run: 25 found</span>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-h"><div><h2>People found</h2><div class="sub">Review, then move the good ones forward.</div></div><span class="label">25 total</span></div>
+          <table>
+            <thead><tr><th>Person</th><th>Where from</th><th>Stage</th><th></th></tr></thead>
+            <tbody>
+              <tr><td>@jayden_r</td><td class="dim">followers of @catturd_officiall</td><td><span class="pill"><span class="led"></span>New</span></td><td style="text-align:right"><button class="btn ghost sm">Message</button></td></tr>
+              <tr><td>@tori.b</td><td class="dim">followers of @catturd_officiall</td><td><span class="pill good"><span class="led"></span>Qualified</span></td><td style="text-align:right"><button class="btn ghost sm">Message</button></td></tr>
+              <tr><td>@mekonen</td><td class="dim">followers of @catturd_officiall</td><td><span class="pill"><span class="led"></span>Talking</span></td><td style="text-align:right"><button class="btn quiet sm">Open</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="page view" id="fleet">
+      <div class="vessels">
+
+        <div class="vlist">
+          <div class="v on up">
+            <div class="vn"><span class="led"></span>Phone A11</div>
+            <div class="vwho">catturd &middot; TikTok</div>
+            <div class="vdo">Running outreach &mdash; sending message 18 of 25</div>
+          </div>
+          <div class="v down">
+            <div class="vn"><span class="led"></span>Phone A5</div>
+            <div class="vwho">cardlifepoker &middot; TikTok</div>
+            <div class="vdo">Not running &mdash; app closes itself after 20 seconds</div>
+          </div>
+          <div class="v">
+            <div class="vn"><span class="led"></span>Phone A7</div>
+            <div class="vwho">unassigned</div>
+            <div class="vdo">Idle &mdash; no account loaded</div>
+          </div>
+        </div>
+
+        <div class="stage">
+          <div class="screenwrap">
+            <div class="phone">
+              <div class="live"><span class="led"></span>Live</div>
+              <div class="shot">Live screen<br>updates every few seconds</div>
+            </div>
+            <div class="pad">
+              <button class="btn quiet sm">Back</button>
+              <button class="btn quiet sm">Home</button>
+              <button class="btn quiet sm">Refresh</button>
+              <button class="btn ghost sm">Take over</button>
+            </div>
+            <div class="hint">Click to tap. Press and drag to swipe or scroll. Taking over pauses whatever Omni is doing so you do not fight it.</div>
+          </div>
+
+          <div class="side">
+            <div class="doing">
+              <div class="t">Doing right now</div>
+              <div class="n">Poker follower outreach</div>
+              <div class="d">Sending message 18 of 25. Next message in 24 minutes.</div>
+            </div>
+
+            <div>
+              <div class="label" style="margin-bottom:10px">This phone</div>
+              <div class="facts">
+                <div class="fact"><span class="k">Account</span><span>catturd</span></div>
+                <div class="fact"><span class="k">Looks like</span><span>Pixel 6 &middot; Android 15</span></div>
+                <div class="fact"><span class="k">Connects from</span><span>Toronto, Rogers</span></div>
+                <div class="fact"><span class="k">Today</span><span>17 sent &middot; cap 25</span></div>
+                <div class="fact"><span class="k">Awake since</span><span>2h 14m</span></div>
+              </div>
+            </div>
+
+            <div>
+              <div class="label" style="margin-bottom:10px">What it has been doing</div>
+              <div class="feed">
+                <div class="ev"><span class="w">23:12</span>Sent a message to @jayden_r</div>
+                <div class="ev"><span class="w">23:04</span>Read 3 new messages</div>
+                <div class="ev"><span class="w">22:51</span>Scrolled the feed for 40 seconds</div>
+                <div class="ev"><span class="w">22:44</span>Liked 2 posts</div>
+                <div class="ev"><span class="w">22:30</span>Opened TikTok</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+    <section class="page view" id="accounts"><div class="empty"><div class="label">Accounts</div><div>Accounts, credentials and sign-in state go here.</div></div></section>
+    <section class="page view" id="schedule"><div class="empty"><div class="label">Automation</div><div>Recurring jobs, windows and daily limits go here.</div></div></section>
+
+  </main>
+</div>
+
+<script>
+  const titles = {
+    overview:['Overview','What is running, what is stuck, and what needs you.'],
+    inbox:['Inbox','Every conversation across every account, in one place.'],
+    discovery:['Discovery','Find new people and move them forward.'],
+    fleet:['Phones','The phones Omni runs accounts on.'],
+    accounts:['Accounts','Who Omni operates, and where each one lives.'],
+    schedule:['Automation','Work that repeats on its own.']
+  };
+  document.querySelectorAll('.nav a').forEach(a=>{
+    a.onclick = e=>{
+      e.preventDefault();
+      const go=a.dataset.go;
+      document.querySelectorAll('.nav a').forEach(x=>x.classList.toggle('on',x===a));
+      document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id===go));
+      document.getElementById('pageTitle').textContent = titles[go][0];
+      document.getElementById('pageSub').textContent = titles[go][1];
+    };
+  });
+  document.querySelectorAll('.thread').forEach(t=>{
+    t.onclick=()=>document.querySelectorAll('.thread').forEach(x=>x.classList.toggle('on',x===t));
+  });
+</script>
+</body>
+</html>

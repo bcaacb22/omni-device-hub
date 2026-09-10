@@ -784,18 +784,68 @@
     screenRefreshTimer = event.target.checked ? setInterval(() => refreshLoginScreen(true), 30000) : null;
     setLoginStatus(event.target.checked ? 'Auto refresh enabled' : 'Auto refresh stopped', event.target.checked ? 'The device image updates every thirty seconds without overlapping captures.' : 'Use Refresh screen for a new capture.');
   };
-  pick('#deviceViewport').onclick = async event => {
-    if (!screenDimensions) return;
+  // Pointer geometry for the live screen. The image is letterboxed to fit, so a
+  // click has to be scaled back into Android's own coordinate space.
+  function viewportPoint(event) {
     const image = pick('#deviceScreen');
     const rect = image.getBoundingClientRect();
-    if (!rect.width || event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return;
-    const x = Math.round((event.clientX - rect.left) / rect.width * screenDimensions.width);
-    const y = Math.round((event.clientY - rect.top) / rect.height * screenDimensions.height);
-    const marker = pick('#tapMarker');
-    marker.style.left = `${event.clientX - rect.left}px`; marker.style.top = `${event.clientY - rect.top}px`; marker.classList.add('show');
-    setTimeout(() => marker.classList.remove('show'), 450);
-    try { await loginInput('tap', { x, y }); setLoginStatus('Tap sent', `Android coordinate ${x}, ${y}.`, 'good'); setTimeout(() => refreshLoginScreen(true), 450); }
-    catch (error) { setLoginStatus('Tap failed', error.message, 'bad'); }
+    if (!rect.width || !rect.height) return null;
+    if (event.clientX < rect.left || event.clientX > rect.right) return null;
+    if (event.clientY < rect.top || event.clientY > rect.bottom) return null;
+    return {
+      x: Math.round((event.clientX - rect.left) / rect.width * screenDimensions.width),
+      y: Math.round((event.clientY - rect.top) / rect.height * screenDimensions.height),
+      localX: event.clientX - rect.left,
+      localY: event.clientY - rect.top
+    };
+  }
+
+  // A press that moves is a swipe, a press that does not is a tap. Without this the
+  // console could only tap, so feeds could not be scrolled and nothing could be
+  // dragged. The threshold is in Android pixels so it behaves the same at any
+  // display size.
+  const DRAG_THRESHOLD_PX = 24;
+  let dragOrigin = null;
+
+  // Browsers start a native image drag on mousedown, which swallows pointerup and
+  // would make every swipe silently do nothing.
+  pick('#deviceScreen').ondragstart = () => false;
+
+  pick('#deviceViewport').onpointerdown = event => {
+    if (!screenDimensions) return;
+    const point = viewportPoint(event);
+    if (!point) return;
+    dragOrigin = { ...point, at: Date.now() };
+    pick('#deviceViewport').setPointerCapture?.(event.pointerId);
+  };
+
+  pick('#deviceViewport').onpointercancel = () => { dragOrigin = null; };
+
+  pick('#deviceViewport').onpointerup = async event => {
+    if (!screenDimensions || !dragOrigin) return;
+    const start = dragOrigin;
+    dragOrigin = null;
+    pick('#deviceViewport').releasePointerCapture?.(event.pointerId);
+    const end = viewportPoint(event) || start;
+    const travelled = Math.hypot(end.x - start.x, end.y - start.y);
+
+    if (travelled < DRAG_THRESHOLD_PX) {
+      const marker = pick('#tapMarker');
+      marker.style.left = `${start.localX}px`; marker.style.top = `${start.localY}px`; marker.classList.add('show');
+      setTimeout(() => marker.classList.remove('show'), 450);
+      try { await loginInput('tap', { x: start.x, y: start.y }); setLoginStatus('Tap sent', `Android coordinate ${start.x}, ${start.y}.`, 'good'); setTimeout(() => refreshLoginScreen(true), 450); }
+      catch (error) { setLoginStatus('Tap failed', error.message, 'bad'); }
+      return;
+    }
+
+    // Match the gesture's real duration so Android reads a flick as a flick and a
+    // slow drag as a drag; a fixed duration turns every swipe into the same fling.
+    const durationMs = Math.min(Math.max(Date.now() - start.at, 60), 1200);
+    try {
+      await loginInput('swipe', { x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationMs });
+      setLoginStatus('Swipe sent', `${start.x}, ${start.y} to ${end.x}, ${end.y} over ${durationMs}ms.`, 'good');
+      setTimeout(() => refreshLoginScreen(true), 600);
+    } catch (error) { setLoginStatus('Swipe failed', error.message, 'bad'); }
   };
   for (const [id, action] of [['loginWake', 'wake'], ['loginBack', 'back'], ['loginHome', 'home']]) pick(`#${id}`).onclick = async () => {
     try { await loginInput(action); setLoginStatus(`${action[0].toUpperCase()}${action.slice(1)} sent`, 'The command was sent to the selected device.', 'good'); setTimeout(() => refreshLoginScreen(true), 400); }

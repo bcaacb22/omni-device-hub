@@ -560,6 +560,54 @@ export const migrations = [
       CREATE INDEX idx_discovery_leads_queue ON discovery_leads(status, priority, created_at DESC);
       CREATE INDEX idx_discovery_leads_platform ON discovery_leads(platform, username);
     `
+  },
+  {
+    // Campaigns and Automation. Until now every action in Omni was operator- or
+    // AI-triggered one at a time, so nothing recurred on its own. This is the
+    // scheduling engine: what to run, on which assignment, inside which window,
+    // under which per-day limit, plus the run history that proves it happened.
+    name: '011_automation_scheduling',
+    sql: `
+      CREATE TABLE automations (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        name              TEXT NOT NULL,
+        -- Bound to an assignment, never to a bare device: that is what keeps an
+        -- automation tied to one account, its proxy, and its safety evidence.
+        assignment_id     INTEGER NOT NULL REFERENCES device_assignments(id) ON DELETE CASCADE,
+        action            TEXT NOT NULL CHECK (action IN
+                           ('warmup_scroll', 'warmup_like', 'sync_inbox', 'launch_app')),
+        params_json       TEXT NOT NULL DEFAULT '{}',
+        -- Cadence and the daylight window it is allowed to run in (UTC minutes
+        -- from midnight). A phone that acts at 3am every day does not look human.
+        interval_minutes  INTEGER NOT NULL CHECK (interval_minutes >= 5),
+        window_start_min  INTEGER NOT NULL DEFAULT 0 CHECK (window_start_min BETWEEN 0 AND 1439),
+        window_end_min    INTEGER NOT NULL DEFAULT 1439 CHECK (window_end_min BETWEEN 0 AND 1439),
+        max_per_day       INTEGER NOT NULL DEFAULT 24 CHECK (max_per_day > 0),
+        status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'cancelled')),
+        next_run_at       TEXT,
+        last_run_at       TEXT,
+        runs_today        INTEGER NOT NULL DEFAULT 0,
+        runs_today_date   TEXT,
+        created_by        TEXT NOT NULL DEFAULT 'operator',
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL
+      );
+      CREATE INDEX idx_automations_due ON automations(status, next_run_at);
+      CREATE INDEX idx_automations_assignment ON automations(assignment_id);
+
+      CREATE TABLE automation_runs (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        automation_id  INTEGER NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+        started_at     TEXT NOT NULL,
+        finished_at    TEXT,
+        -- 'skipped' is a first-class outcome: a blocked safety gate or a spent
+        -- daily budget is a normal result, not a failure to be retried blindly.
+        status         TEXT NOT NULL CHECK (status IN ('running', 'ok', 'failed', 'skipped')),
+        detail         TEXT,
+        evidence_json  TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE INDEX idx_automation_runs_recent ON automation_runs(automation_id, started_at DESC);
+    `
   }
 ];
 

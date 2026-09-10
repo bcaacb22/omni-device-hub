@@ -1,0 +1,28 @@
+--- a/src/gpu/ganesh/gl/AHardwareBufferGL.cpp
++++ b/src/gpu/ganesh/gl/AHardwareBufferGL.cpp
+@@ -131,6 +131,24 @@
+     EGLImageKHR image = eglCreateImageKHR(display, EGL_NO_CONTEXT, EGL_NATIVE_BUFFER_ANDROID,
+                                         clientBuffer, attribs);
+     if (EGL_NO_IMAGE_KHR == image) {
+-        SkDebugf("Could not create EGL image, err = (%#x)", (int) eglGetError() );
++        // Capture the error before making any further EGL calls. Log descriptor
++        // metadata only: no pixels, addresses, native handles or file descriptors.
++        const EGLint importError = eglGetError();
++        AHardwareBuffer_Desc desc = {};
++        if (hardwareBuffer) {
++            AHardwareBuffer_describe(hardwareBuffer, &desc);
++        }
++        SkDebugf("OMNI_EGL_IMPORT_FAILURE error=0x%x bufferPresent=%d "
++                 "clientPresent=%d displayPresent=%d width=%u height=%u "
++                 "layers=%u format=0x%x usage=0x%llx stride=%u "
++                 "sampled=%d protectedUsage=%d protectedRequest=%d "
++                 "preserved=%d renderable=%d requestedWidth=%d requestedHeight=%d\n",
++                 static_cast<unsigned>(importError), hardwareBuffer != nullptr,
++                 clientBuffer != nullptr, display != EGL_NO_DISPLAY,
++                 desc.width, desc.height, desc.layers, desc.format,
++                 static_cast<unsigned long long>(desc.usage), desc.stride,
++                 (desc.usage & AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE) != 0,
++                 (desc.usage & AHARDWAREBUFFER_USAGE_PROTECTED_CONTENT) != 0,
++                 isProtectedContent, EGL_TRUE, isRenderable, width, height);
+         return GrBackendTexture();
+     }

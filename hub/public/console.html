@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RealOmni — phones</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;700;900&family=Outfit:wght@300;400;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0A0A0A;--card:#121212;--muted:#1A1A1A;--border:#27272A;--fg:#fff;--fg-muted:#A1A1A1;--fg-dim:#6B6B6F;--accent:#00FF6A;--bad:#EF4444;--warn:#FFB020}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:Outfit,sans-serif;font-weight:300}
+h1,h2{font-family:Unbounded,sans-serif;letter-spacing:-.02em;margin:0;font-weight:700}
+h1{font-size:1.25rem} h2{font-size:.95rem}
+.label{font-family:'JetBrains Mono',monospace;font-size:.65rem;letter-spacing:.16em;text-transform:uppercase;color:var(--fg-dim)}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:16px 24px;border-bottom:1px solid var(--border)}
+.btn{font-family:'JetBrains Mono',monospace;font-size:.68rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:.6rem 1rem;background:var(--accent);color:#000;border:0;cursor:pointer}
+.btn.quiet{background:transparent;border:1px solid var(--border);color:var(--fg-muted)}
+.btn.quiet:hover{color:var(--fg);border-color:var(--fg-dim)}
+.wrap{padding:22px 24px}
+
+/* grid of live vessels */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px}
+.tile{border:1px solid var(--border);background:var(--card);cursor:pointer}
+.tile.on{border-color:var(--accent)}
+.tile .screen{position:relative;width:100%;aspect-ratio:9/20;background:#000;overflow:hidden}
+.tile canvas{width:100%;height:100%;display:block;object-fit:contain}
+.tile .st{position:absolute;top:8px;left:8px;display:flex;align-items:center;gap:6px;font-family:'JetBrains Mono',monospace;font-size:.55rem;letter-spacing:.14em;text-transform:uppercase;background:rgba(0,0,0,.7);padding:3px 7px;border:1px solid var(--border);color:var(--fg-muted)}
+.tile .st .led{width:6px;height:6px;border-radius:9999px;background:var(--fg-dim)}
+.tile .st.live{color:var(--accent);border-color:rgba(0,255,106,.35)} .tile .st.live .led{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.tile .st.bad{color:var(--bad)} .tile .st.bad .led{background:var(--bad)}
+.tile .foot{padding:11px 13px;border-top:1px solid var(--border)}
+.tile .nm{font-weight:600;font-size:.85rem}
+.tile .who{font-family:'JetBrains Mono',monospace;font-size:.58rem;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin-top:5px}
+
+/* focused control */
+.stage{display:grid;grid-template-columns:auto 300px;gap:24px;align-items:start}
+.big{border:1px solid var(--border);background:#000;width:min(420px,42vw);aspect-ratio:9/20;position:relative}
+.big canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.big canvas:active{cursor:grabbing}
+.side{display:flex;flex-direction:column;gap:16px}
+.pad{display:flex;gap:8px;flex-wrap:wrap}
+.row{display:flex;gap:9px}
+input[type=text]{flex:1;background:var(--bg);border:1px solid var(--border);color:var(--fg);padding:10px 12px;font-family:Outfit,sans-serif;font-size:.88rem}
+input[type=text]:focus{outline:none;border-color:var(--accent)}
+.facts{border:1px solid var(--border)}
+.fact{display:flex;justify-content:space-between;gap:12px;padding:10px 13px;border-bottom:1px solid var(--border);font-size:.82rem}
+.fact:last-child{border-bottom:0}
+.fact .k{font-family:'JetBrains Mono',monospace;font-size:.62rem;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-dim)}
+.note{font-size:.78rem;color:var(--fg-dim);line-height:1.5}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div>
+    <h1>Phones</h1>
+    <div class="label" style="margin-top:5px">Live video · real touch</div>
+  </div>
+  <div class="pad">
+    <button class="btn quiet" id="backToGrid">All phones</button>
+    <button class="btn" id="reload">Reload</button>
+  </div>
+</div>
+
+<div class="wrap">
+  <div id="gridView">
+    <div class="grid" id="grid"></div>
+    <div class="note" id="gridNote" style="margin-top:18px">Loading phones…</div>
+  </div>
+
+  <div id="focusView" class="hidden">
+    <div class="stage">
+      <div>
+        <div class="big"><canvas id="bigCanvas"></canvas></div>
+        <div class="pad" style="margin-top:14px">
+          <button class="btn quiet" data-key="back">Back</button>
+          <button class="btn quiet" data-key="home">Home</button>
+          <button class="btn quiet" data-key="wake">Wake</button>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <input type="text" id="typeText" placeholder="Type on the phone…">
+          <button class="btn" id="sendText">Send</button>
+        </div>
+        <div class="note" style="margin-top:10px">Click to tap. Press and drag to scroll — the phone receives a real finger, not a canned swipe.</div>
+      </div>
+      <div class="side">
+        <div>
+          <h2 id="focusName">—</h2>
+          <div class="label" id="focusWho" style="margin-top:6px">—</div>
+        </div>
+        <div class="facts" id="focusFacts"></div>
+        <div class="note" id="focusStatus">—</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { DeviceView } from './console.js';
+
+const views = new Map();
+let focused = null;
+
+const el = id => document.getElementById(id);
+const setStatus = (node, state) => {
+  const live = state === 'live';
+  node.className = `st${live ? ' live' : (state.startsWith('error') || state === 'unsupported' ? ' bad' : '')}`;
+  node.lastChild.textContent = live ? 'Live' : (state.startsWith('error') ? 'Error' : state);
+};
+
+async function load() {
+  const res = await fetch('/api/inventory');
+  const inv = await res.json();
+  const assignments = inv.assignments || [];
+  // Only phones with an active assignment can be streamed or touched, so only
+  // those are offered here.
+  const phones = (inv.devices || [])
+    .filter(d => d.provider === 'redroid' && d.status !== 'retired' && d.adbSerial)
+    .map(d => {
+      const a = assignments.find(x => x.active && x.deviceId === d.id);
+      return { ...d, assignment: a || null };
+    });
+
+  const grid = el('grid');
+  grid.innerHTML = '';
+  el('gridNote').textContent = phones.length ? '' : 'No phones are registered yet.';
+
+  for (const phone of phones) {
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    tile.innerHTML = `
+      <div class="screen">
+        <div class="st"><span class="led"></span><span>idle</span></div>
+        <canvas></canvas>
+      </div>
+      <div class="foot">
+        <div class="nm">${phone.displayName || phone.adbSerial}</div>
+        <div class="who">${phone.assignment ? (phone.assignment.accountLabel || 'assigned') : 'unassigned'}</div>
+      </div>`;
+    grid.appendChild(tile);
+
+    const canvas = tile.querySelector('canvas');
+    const status = tile.querySelector('.st');
+    if (phone.assignment && phone.status === 'online') {
+      const view = new DeviceView({
+        deviceId: phone.id, canvas,
+        onStatus: state => setStatus(status, state)
+      });
+      views.set(phone.id, { view, phone });
+      // Small and cheap for tiles; the focused view re-opens at full size.
+      view.start({ width: 360, height: 800, bitrate: 800000 });
+    } else {
+      setStatus(status, phone.assignment ? 'offline' : 'unassigned');
+    }
+
+    tile.onclick = () => focus(phone);
+  }
+}
+
+function focus(phone) {
+  if (!phone.assignment || phone.status !== 'online') return;
+  for (const [, entry] of views) entry.view.stop();
+  el('gridView').classList.add('hidden');
+  el('focusView').classList.remove('hidden');
+  el('focusName').textContent = phone.displayName || phone.adbSerial;
+  el('focusWho').textContent = phone.assignment.accountLabel || 'assigned';
+  el('focusFacts').innerHTML = `
+    <div class="fact"><span class="k">Status</span><span>${phone.status}</span></div>
+    <div class="fact"><span class="k">Android</span><span>${phone.androidVersion || 'unknown'}</span></div>
+    <div class="fact"><span class="k">Ready</span><span>${phone.assignment.launchState || '—'}</span></div>`;
+
+  const canvas = el('bigCanvas');
+  focused = new DeviceView({
+    deviceId: phone.id, canvas,
+    onStatus: state => { el('focusStatus').textContent = state === 'live' ? 'Live.' : state; }
+  });
+  focused.start({ width: 720, height: 1600, bitrate: 2500000 });
+}
+
+el('backToGrid').onclick = () => {
+  focused?.stop(); focused = null;
+  el('focusView').classList.add('hidden');
+  el('gridView').classList.remove('hidden');
+  for (const [, entry] of views) entry.view.start({ width: 360, height: 800, bitrate: 800000 });
+};
+el('reload').onclick = () => location.reload();
+for (const button of document.querySelectorAll('[data-key]')) {
+  button.onclick = () => focused?.key(button.dataset.key);
+}
+el('sendText').onclick = async () => {
+  const input = el('typeText');
+  if (!input.value || !focused) return;
+  await focused.type(input.value);
+  input.value = '';
+};
+
+load().catch(error => { el('gridNote').textContent = error.message; });
+</script>
+</body>
+</html>

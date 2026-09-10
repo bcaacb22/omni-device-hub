@@ -139,7 +139,11 @@ describe('inventory UI wiring', () => {
     assert.ok(inventoryJs.includes('/session/confirm`'));
     assert.ok(inventoryJs.includes('/screen`'));
     assert.ok(inventoryJs.includes('/input`'));
-    assert.ok(inventoryJs.includes("loginInput('tap', { x, y })"), 'screenshot clicks must scale into Android tap coordinates');
+    assert.ok(inventoryJs.includes("loginInput('tap', { x: start.x, y: start.y })"), 'screenshot clicks must scale into Android tap coordinates');
+    // Dragging the live screen has to reach Android as a swipe, otherwise the
+    // console can only tap and feeds cannot be scrolled.
+    assert.ok(inventoryJs.includes("loginInput('swipe',"), 'dragging the live screen must send an Android swipe');
+    assert.ok(inventoryJs.includes('onpointerdown'), 'the viewport must track press-and-drag, not just click');
     assert.ok(inventoryJs.includes("pick('#loginPassword').value = ''; pick('#loginTotp').value = ''"), 'write-only values must clear after save');
     assert.equal(/\/api\/adb\/run/.test(inventoryJs), false, 'supervised login must never call generic ADB');
     assert.match(html, /CAPTCHA and 2FA are human-only/);

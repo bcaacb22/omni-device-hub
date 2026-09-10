@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { openDatabase } from './storage/db.mjs';
 import { createInventoryRouter, isInventoryPath } from './inventory/router.mjs';
 import { createAdbControl } from './adb-control.mjs';
+import { createDeviceStream } from './device-stream.mjs';
 import { OPERATIONAL_PROVIDER } from './redroid-policy.mjs';
 import { createOwnerRoom } from './owner/service.mjs';
 import { createAgnesService } from './agnes/service.mjs';
@@ -24,6 +25,7 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const publicDir = join(here, 'public');
 const ownerPublicDir = join(here, 'owner', 'public');
 const adbControl = createAdbControl();
+const deviceStream = createDeviceStream({ adbPath: process.env.ADB_PATH || 'adb' });
 const profileWorkerSocket = process.env.OMNI_PROFILE_WORKER_SOCKET || '/run/realomni/profile-worker.sock';
 const tiktokNativeSocket = process.env.OMNI_TIKTOK_NATIVE_SOCKET || '/run/realomni/tiktok-native.sock';
 const agnesKeyPath = process.env.AGNES_API_KEY_PATH || '';
@@ -139,14 +141,25 @@ async function inspectDeviceSafety(serial, context = {}) {
     const result = await adbControl.shell(serial, command);
     return String(result?.output ?? '').trim();
   };
-  const [boot, bootId, androidBootToken, packages, alwaysOn, lockdown, connectivity] = await Promise.all([
+  // ARM vessels have no in-Android VPN app: egress is forced by the host-side
+  // enforcer instead. Its guarantee cannot be read from a package list, so it is
+  // observed by outcome - the paths that bypass a TCP redirect must be shut.
+  // These run as uid 2000 (adb shell is not root here), which is why they probe
+  // behaviour rather than inspecting iptables.
+  const quicProbe = 'echo x | toybox nc -u -w 3 8.8.8.8 443 >/dev/null 2>&1 && echo OPEN || echo BLOCKED';
+  const ipv6Probe = 'toybox ping6 -c1 -W2 2001:4860:4860::8888 >/dev/null 2>&1 && echo OPEN || echo BLOCKED';
+  const [
+    boot, bootId, androidBootToken, packages, alwaysOn, lockdown, connectivity, quic, ipv6
+  ] = await Promise.all([
     shell('getprop sys.boot_completed'),
     shell('cat /proc/sys/kernel/random/boot_id'),
     shell('getprop ro.boottime.init'),
     shell('cmd package list packages com.scheler.superproxy'),
     shell('settings get secure always_on_vpn_app'),
     shell('settings get secure always_on_vpn_lockdown'),
-    shell('dumpsys connectivity')
+    shell('dumpsys connectivity'),
+    shell(quicProbe).catch(() => ''),
+    shell(ipv6Probe).catch(() => '')
   ]);
 
   let observedExitIp = null;
@@ -173,7 +186,9 @@ async function inspectDeviceSafety(serial, context = {}) {
     egressProbeSource: 'android-shell-http',
     egressProbeTarget: EGRESS_PROBE_HOST,
     egressProbeSucceeded,
-    observedExitIp
+    observedExitIp,
+    quicBlocked: /BLOCKED/.test(quic),
+    ipv6Blocked: /BLOCKED/.test(ipv6)
   };
 }
 
@@ -457,6 +472,41 @@ async function handleApi(req, res, path) {
       automaticTools: ['fleet_status', 'device_status', 'sync_fleet', 'inspect_safety', 'check_proxy'],
       approvalTools: ['device_action', 'launch_app', 'create_assignment', 'release_assignment']
     });
+    // Live video. Handled here rather than in the inventory router because the
+    // router answers with a finished {status, body}; a stream needs the raw
+    // response. It is gated on the same active assignment as every other
+    // supervised control, so watching a phone is never less controlled than
+    // touching one.
+    const streamMatch = path.match(/^\/api\/inventory\/devices\/(\d+)\/stream$/);
+    if (req.method === 'GET' && streamMatch) {
+      const deviceId = Number(streamMatch[1]);
+      const snapshot = inventory.service.buildInventory();
+      const device = snapshot.devices.find(item => item.id === deviceId);
+      if (!device) return send(res, 404, { error: 'That device does not exist.' });
+      const assigned = snapshot.assignments.some(item => item.active && item.deviceId === deviceId);
+      if (!assigned) return send(res, 409, { error: 'The device needs an active assignment before supervised control is available.' });
+      if (device.status !== 'online') return send(res, 409, { error: 'The device must be online to stream its screen.' });
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      const asInt = (key, fallback) => {
+        const value = Number(url.searchParams.get(key));
+        return Number.isInteger(value) && value > 0 ? value : fallback;
+      };
+      try {
+        res.writeHead(200, {
+          'content-type': 'video/h264',
+          'cache-control': 'no-store, no-transform',
+          'x-accel-buffering': 'no',
+          connection: 'keep-alive'
+        });
+        deviceStream.attach(device.adbSerial, res, {
+          width: asInt('w', 720), height: asInt('h', 1600), bitRate: asInt('bitrate', 2000000)
+        });
+      } catch (error) {
+        if (!res.headersSent) return send(res, 503, { error: error.message });
+        try { res.end(); } catch {}
+      }
+      return undefined;
+    }
     if (isInventoryPath(path)) {
       const payload = req.method === 'GET' ? {} : await safeJson(req);
       const result = await inventory.handle({ method: req.method, path, body: payload });

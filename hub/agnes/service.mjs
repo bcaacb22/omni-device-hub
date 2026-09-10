@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 const AUTO_TOOLS = new Set(['fleet_status', 'device_status', 'sync_fleet', 'inspect_safety', 'check_proxy']);
-const APPROVAL_TOOLS = new Set(['device_action', 'launch_app', 'create_assignment', 'release_assignment']);
+const APPROVAL_TOOLS = new Set([
+  'device_action', 'launch_app', 'create_assignment', 'release_assignment',
+  // On-phone work: scrolling a feed, liking, tapping, and typing. Messaging is
+  // deliberately NOT here -- Omni's messaging tool owns conversations and replies.
+  'scroll_feed', 'like_post', 'phone_tap', 'phone_type'
+]);
 const ALL_TOOLS = new Set([...AUTO_TOOLS, ...APPROVAL_TOOLS]);
 const MAX_HISTORY = 24;
 const MAX_TOOL_ROUNDS = 3;
@@ -57,6 +62,18 @@ export function createAgnesService({ db, inventory, complete, runDeviceAction, c
 
   const now = () => clock().toISOString();
   const inventorySnapshot = () => inventory.service.buildInventory();
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // On-phone gestures go through the same supervised input route the operator UI
+  // uses, so the assignment and safety gates apply to Agnes exactly as they do to
+  // a human. Agnes never touches ADB directly.
+  async function sendPhoneInput(deviceId, input) {
+    const response = await inventory.handle({
+      method: 'POST', path: `/api/inventory/devices/${deviceId}/input`, body: input, actor: 'agnes'
+    });
+    if (response?.status >= 400) throw new Error(response.body?.error || 'The phone rejected that input.');
+    return response;
+  }
 
   function ensureConversation({ conversationId, serial, firstMessage }) {
     let conversation = conversationId ? findConversation.get(conversationId) : null;
@@ -152,6 +169,46 @@ export function createAgnesService({ db, inventory, complete, runDeviceAction, c
       if (!['com.zhiliaoapp.musically', 'com.instagram.android'].includes(packageName)) throw new Error('Only the gated TikTok and Instagram launch paths are available.');
       return { args: { deviceId: device.id, packageName }, label: `Launch ${packageName === 'com.instagram.android' ? 'Instagram' : 'TikTok'}`, effect: 'Runs the server launch gate, then opens the assigned social app only if credentials/session, VPN lockdown, proxy health, and Android egress all pass.' };
     }
+    if (name === 'scroll_feed') {
+      if (!device) throw new Error('Choose a known ReDroid device first.');
+      const direction = clean(args.direction).toLowerCase() || 'up';
+      if (!['up', 'down'].includes(direction)) throw new Error('Scroll direction must be up or down.');
+      const times = Math.min(Math.max(asId(args.times) || 1, 1), 10);
+      return {
+        args: { deviceId: device.id, direction, times },
+        label: `Scroll ${direction} ${times}x on ${device.displayName || device.adbSerial}`,
+        effect: `Swipes the feed ${direction} ${times} time(s) on the assigned phone.`
+      };
+    }
+    if (name === 'like_post') {
+      if (!device) throw new Error('Choose a known ReDroid device first.');
+      return {
+        args: { deviceId: device.id },
+        label: `Like the current post on ${device.displayName || device.adbSerial}`,
+        effect: 'Double-taps the current post to like it. This is a public action on the assigned account.'
+      };
+    }
+    if (name === 'phone_tap') {
+      if (!device) throw new Error('Choose a known ReDroid device first.');
+      const x = Number(args.x), y = Number(args.y);
+      if (!Number.isInteger(x) || !Number.isInteger(y)) throw new Error('Tap needs integer x and y coordinates.');
+      return {
+        args: { deviceId: device.id, x, y },
+        label: `Tap (${x}, ${y}) on ${device.displayName || device.adbSerial}`,
+        effect: 'Taps that point on the assigned phone.'
+      };
+    }
+    if (name === 'phone_type') {
+      if (!device) throw new Error('Choose a known ReDroid device first.');
+      const text = clean(args.text);
+      if (!text) throw new Error('Enter the text to type.');
+      if (text.length > 256) throw new Error('Type at most 256 characters at a time.');
+      return {
+        args: { deviceId: device.id, text },
+        label: `Type ${text.length} characters on ${device.displayName || device.adbSerial}`,
+        effect: 'Types into whatever field is focused on the assigned phone.'
+      };
+    }
     if (name === 'create_assignment') {
       const accountId = asId(args.accountId), deviceId = asId(args.deviceId), proxyId = asId(args.proxyId);
       if (!accountId || !deviceId || !proxyId) throw new Error('Account, device, and proxy ids are required.');
@@ -241,6 +298,22 @@ export function createAgnesService({ db, inventory, complete, runDeviceAction, c
       let result;
       if (action.tool_name === 'device_action') result = await runDeviceAction(args.serial, args.action, 'agnes');
       else if (action.tool_name === 'launch_app') result = await inventory.handle({ method: 'POST', path: `/api/inventory/devices/${args.deviceId}/apps/${encodeURIComponent(args.packageName)}/launch`, body: {}, actor: 'agnes' });
+      else if (action.tool_name === 'scroll_feed') {
+        // Feed geometry is fractional so it holds on any vessel resolution.
+        const up = args.direction === 'up';
+        for (let index = 0; index < args.times; index += 1) {
+          result = await sendPhoneInput(args.deviceId, {
+            action: 'swipe',
+            x1: 540, y1: up ? 1700 : 900,
+            x2: 540, y2: up ? 900 : 1700,
+            durationMs: 320
+          });
+          if (index < args.times - 1) await pause(1200);
+        }
+      }
+      else if (action.tool_name === 'like_post') result = await sendPhoneInput(args.deviceId, { action: 'double_tap', x: 540, y: 1200 });
+      else if (action.tool_name === 'phone_tap') result = await sendPhoneInput(args.deviceId, { action: 'tap', x: args.x, y: args.y });
+      else if (action.tool_name === 'phone_type') result = await sendPhoneInput(args.deviceId, { action: 'text', text: args.text });
       else if (action.tool_name === 'create_assignment') result = await inventory.handle({ method: 'POST', path: '/api/inventory/assignments', body: args, actor: 'agnes' });
       else if (action.tool_name === 'release_assignment') result = await inventory.handle({ method: 'DELETE', path: `/api/inventory/assignments/${args.assignmentId}`, body: {}, actor: 'agnes' });
       else throw new Error('That Agnes action type is no longer available.');

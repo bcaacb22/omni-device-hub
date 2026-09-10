@@ -1,0 +1,130 @@
+/* RealOmni theme.
+ *
+ * The app is already built on CSS variables, so the palette is retargeted at the
+ * root and the rest of the sheet follows. Values are taken from
+ * effortlessmetaphor.org so Omni reads as the same product: near-black surfaces,
+ * one green accent, square corners, no shadows, and mono uppercase for anything
+ * that is a control or a label.
+ *
+ * Loaded after styles.css; it overrides tokens and the few places that hard-code
+ * a colour, radius, or font instead of using them.
+ */
+
+:root{
+  color-scheme:dark;
+  --bg:#0A0A0A;
+  --sidebar:#0A0A0A;
+  --surface:#121212;
+  --surface-2:#1A1A1A;
+  --surface-3:#0F0F0F;
+  --line:#27272A;
+  --line-soft:#1F1F22;
+  --ink:#FFFFFF;
+  --muted:#A1A1A1;
+  --faint:#6B6B6F;
+  --primary:#00FF6A;
+  --primary-deep:#00C853;
+  --green:#00FF6A;
+  --amber:#FFB020;
+  --red:#EF4444;
+  --shadow:none;
+}
+
+/* Flat, not glassy. The old radial gradient read as decoration. */
+html,body{background:var(--bg)!important}
+body{
+  font-family:Outfit,ui-sans-serif,system-ui,sans-serif;
+  font-weight:300;
+  -webkit-font-smoothing:antialiased;
+}
+
+h1,h2,h3,h4,.brandName,.brand strong{
+  font-family:Unbounded,ui-sans-serif,system-ui,sans-serif;
+  letter-spacing:-.02em;
+  font-weight:700;
+}
+
+/* Square everything. The reference design has no rounded corners at all except
+   status dots, which stay pills so they still read as indicators. */
+*:not(.led):not(.dot):not(.badgeDot){border-radius:0!important}
+
+/* Controls are mono and uppercase so they are unmistakably controls. */
+button,.btn{
+  font-family:'JetBrains Mono',ui-monospace,monospace;
+  font-size:.72rem;
+  font-weight:700;
+  letter-spacing:.12em;
+  text-transform:uppercase;
+  border:1px solid var(--line);
+  background:transparent;
+  color:var(--muted);
+  box-shadow:none;
+}
+button:hover:not(:disabled),.btn:hover:not(:disabled){
+  background:var(--surface-2);
+  border-color:var(--faint);
+  color:var(--ink);
+}
+button.primary,.primary{
+  background:var(--primary)!important;
+  border-color:var(--primary)!important;
+  color:#000!important;
+  font-weight:700;
+}
+button.primary:hover:not(:disabled),.primary:hover:not(:disabled){
+  background:#4dff96!important;border-color:#4dff96!important;
+}
+.danger{color:#ffb4af;border-color:#5b2a2a;background:transparent}
+.textButton{border:0;background:transparent;color:var(--primary);text-transform:none;letter-spacing:0;font-family:Outfit,sans-serif}
+
+input,select,textarea{
+  background:var(--bg);
+  border:1px solid var(--line);
+  color:var(--ink);
+  box-shadow:none;
+}
+input:focus,select:focus,textarea:focus{border-color:var(--primary);outline:none}
+
+/* Panels are outlined, not floated. */
+.card,.panel,.surface,.tile,section,aside,.sidebar{box-shadow:none!important}
+.sidebar{border-right:1px solid var(--line);background:var(--bg)}
+
+/* Small uppercase mono labels, matching the reference. */
+.label,.eyebrow,.kicker,th,legend,caption{
+  font-family:'JetBrains Mono',ui-monospace,monospace;
+  font-size:.66rem;
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:var(--faint);
+  font-weight:500;
+}
+
+a{color:var(--primary)}
+hr{border:0;border-top:1px solid var(--line)}
+::selection{background:rgba(0,255,106,.28)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:var(--bg)}
+::-webkit-scrollbar-thumb{background:#2A2A2E;border:2px solid var(--bg)}
+::-webkit-scrollbar-thumb:hover{background:#3A3A40}
+
+/* ---------- Overview: the day's work ---------- */
+.workFlag{display:grid;grid-template-columns:4px 1fr;gap:14px;align-items:center;padding:14px 18px;border:1px solid var(--line);background:var(--surface);margin-bottom:12px}
+.workFlagBar{align-self:stretch;background:var(--red)}
+.workFlagWhat{font-weight:600;font-size:.95rem}
+.workFlagWhy{font-size:.83rem;color:var(--muted);margin-top:3px}
+
+.workList{border:1px solid var(--line);background:var(--surface)}
+.workHead{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--line)}
+.workCount{font-family:'JetBrains Mono',monospace;font-size:.68rem;letter-spacing:.14em;color:var(--faint)}
+.workItem{display:grid;grid-template-columns:auto 1fr auto;gap:14px;padding:14px 18px;border-bottom:1px solid var(--line);align-items:start;cursor:pointer}
+.workItem:last-child{border-bottom:0}
+.workItem:hover{background:var(--surface-2)}
+.workAv{width:32px;height:32px;border:1px solid var(--line);display:grid;place-items:center;font-family:'JetBrains Mono',monospace;font-size:.66rem;color:var(--muted);background:var(--bg)}
+.workWho{font-weight:600;font-size:.9rem}
+.workSaid{font-size:.86rem;color:var(--muted);margin-top:4px;line-height:1.5}
+.workNoText{color:var(--faint);font-style:italic}
+.workVia{font-family:'JetBrains Mono',monospace;font-size:.6rem;letter-spacing:.11em;text-transform:uppercase;color:var(--primary);margin-top:7px}
+.workAge{font-family:'JetBrains Mono',monospace;font-size:.64rem;color:var(--faint);white-space:nowrap}
+.workDone{padding:40px 20px;text-align:center;border:1px solid var(--line);background:var(--surface)}
+.workDoneBig{font-family:Unbounded,sans-serif;font-weight:700;font-size:1.05rem;letter-spacing:-.02em}
+.workDoneSmall{color:var(--muted);font-size:.86rem;margin-top:7px}

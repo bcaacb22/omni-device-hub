@@ -311,10 +311,21 @@ export function createRepository(db) {
         // Android-restart scoped identity. Without it, evidence recorded before a
         // ReDroid restart would look current, because the host boot id is reused.
         && safety.androidBootToken
-        && safety.superProxyInstalled
-        && safety.alwaysOnVpnPackage === 'com.scheler.superproxy'
-        && safety.lockdownEnabled
-        && safety.vpnTransportVisible
+        // Two enforcement mechanisms, held to the same standard. An x86 vessel
+        // proves it with Super Proxy's always-on VPN lockdown. An ARM vessel has
+        // no VPN app by design, so it must instead prove that the two paths which
+        // bypass a TCP redirect - QUIC and IPv6 - are shut. Neither branch is
+        // optional: a device that satisfies neither is not launch-safe.
+        && (
+          safety.egressEnforcement === 'host-enforcer'
+            ? (safety.quicBlocked === true && safety.ipv6Blocked === true)
+            : (
+              safety.superProxyInstalled
+              && safety.alwaysOnVpnPackage === 'com.scheler.superproxy'
+              && safety.lockdownEnabled
+              && safety.vpnTransportVisible
+            )
+        )
         && Number.isInteger(safety.assignmentId)
         && Number.isInteger(safety.proxyId)
         && safety.proxyCheckedAt

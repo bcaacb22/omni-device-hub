@@ -265,6 +265,13 @@ export function createInventoryService({
       alwaysOnVpnPackage,
       lockdownEnabled: observed?.lockdownEnabled === true,
       vpnTransportVisible: observed?.vpnTransportVisible === true,
+      // Two enforcement mechanisms exist. x86 vessels run Super Proxy as an
+      // always-on VPN inside Android. ARM vessels have no VPN app at all (real
+      // phones do not have one either); egress is forced by the host-side
+      // enforcer, so its guarantee is recorded as observed outcomes.
+      egressEnforcement: observed?.superProxyInstalled === true ? 'android-vpn' : 'host-enforcer',
+      quicBlocked: observed?.quicBlocked === true,
+      ipv6Blocked: observed?.ipv6Blocked === true,
       assignmentId: context.assignment?.id ?? null,
       proxyId: context.proxy?.id ?? null,
       proxyCheckedAt: context.proxyCheckedAt,
@@ -1120,12 +1127,20 @@ export function createInventoryService({
           if (!safety.bootId) blockers.push('The host boot identity was not recorded.');
           if (!safety.androidBootToken) blockers.push('The Android boot identity was not recorded.');
           if (!safety.bootCompleted) blockers.push('Android has not completed boot.');
-          if (!safety.superProxyInstalled) blockers.push('Super Proxy is not installed.');
-          if (safety.alwaysOnVpnPackage !== 'com.scheler.superproxy') {
-            blockers.push('Super Proxy is not configured as the always-on VPN.');
+          if (safety.egressEnforcement === 'host-enforcer') {
+            // No VPN app to inspect, so the guarantee is proven by outcome: the
+            // two paths that bypass a TCP redirect must both be shut, or the
+            // phone could leak the host IP around the proxy.
+            if (!safety.quicBlocked) blockers.push('QUIC (UDP/443) is not blocked, so app traffic can bypass the proxy.');
+            if (!safety.ipv6Blocked) blockers.push('IPv6 is not blocked, so app traffic can bypass the proxy.');
+          } else {
+            if (!safety.superProxyInstalled) blockers.push('Super Proxy is not installed.');
+            if (safety.alwaysOnVpnPackage !== 'com.scheler.superproxy') {
+              blockers.push('Super Proxy is not configured as the always-on VPN.');
+            }
+            if (!safety.lockdownEnabled) blockers.push('Android block-without-VPN lockdown is not enabled.');
+            if (!safety.vpnTransportVisible) blockers.push('Android does not report an active VPN transport.');
           }
-          if (!safety.lockdownEnabled) blockers.push('Android block-without-VPN lockdown is not enabled.');
-          if (!safety.vpnTransportVisible) blockers.push('Android does not report an active VPN transport.');
           if (!safety.egressProbeSucceeded || safety.egressProbeSource !== 'android-shell-http') {
             blockers.push('The Android-side egress probe did not complete successfully.');
           }

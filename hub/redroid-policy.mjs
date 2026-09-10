@@ -79,6 +79,12 @@ export function classifyAdbDevice(device) {
   const details = device.details || {};
   const fingerprint = `${details.product || ''} ${details.model || ''} ${details.device || ''}`.toLowerCase();
   if (fingerprint.includes('redroid')) return OPERATIONAL_PROVIDER;
+  // Identity-spoofed vessels deliberately do NOT announce redroid -- that is the
+  // whole point of the ARM Pixel 6 build, which reports oriole/Pixel 6. Falling
+  // back to the fingerprint alone would make a correctly disguised phone
+  // unenrollable. Trust the transport instead: ADB endpoints are configured by the
+  // operator and reached over worker loopback or an SSH tunnel, never discovered.
+  if (isWorkerSerial(serial)) return OPERATIONAL_PROVIDER;
   return null;
 }
 

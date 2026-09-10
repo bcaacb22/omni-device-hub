@@ -1,5 +1,13 @@
 # ARM TikTok Android 12 recovery — 2026-09-07
 
+> RETIRED: The user requires Android 15. The Android 12 workaround was reversed on 2026-09-08 UTC. This document records a rejected workaround, not the current production configuration.
+
+## Restoration
+
+The original Android 15 data was restored from `omni-phone-a11.a15-backup-20260908T011640Z`. The Android 12 data is preserved at `/srv/redroid/omni-phone-a11.a12-retired`. The Android 12 systemd override was removed from the active drop-in directory and preserved as `/root/a12-tiktok.conf.retired`. The original `omni-phones-up.sh` supervisor is active again. Android reports version 15 and the original `omni-ready.sh` returns `OMNI_READY=1`.
+
+TikTok still reproduces the `Invalid GrBackendTexture` crash on the restored Android 15 configuration. Infrastructure readiness does not establish application readiness. The previous completion claim was incorrect; sustained TikTok operation on Android 15 remains unresolved.
+
 ## Outcome
 
 `omni-phone-a11` runs TikTok 42.4.3 on native ARM64 Android 12 through its fail-closed residential proxy network. TikTok remained alive after launch and screen capture; Android's compositor remained running.

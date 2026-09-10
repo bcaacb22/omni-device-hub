@@ -190,6 +190,49 @@ export function createAdbControl({
       await command(serial, ['shell', 'input', 'tap', String(x), String(y)], { timeout: 15000 });
       return { action: 'tap', x, y };
     }
+    if (actionName === 'motion') {
+      // Real finger events. `input swipe` is a single canned gesture with a fixed
+      // path, so flings, slow drags and inertial scrolling all feel identical and
+      // wrong. DOWN / MOVE / UP lets the console track an actual pointer, which is
+      // what makes the phone feel live.
+      const phase = String(request.phase || '').trim().toUpperCase();
+      if (!['DOWN', 'MOVE', 'UP', 'CANCEL'].includes(phase)) {
+        throw new Error('Motion phase must be DOWN, MOVE, UP, or CANCEL.');
+      }
+      const x = Number(request.x);
+      const y = Number(request.y);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 8192 || y > 8192) {
+        throw new Error('Motion coordinates are outside the supported Android screen bounds.');
+      }
+      await command(serial, ['shell', 'input', 'motionevent', phase, String(x), String(y)], { timeout: 10000 });
+      return { action: 'motion', phase, x, y };
+    }
+    if (actionName === 'swipe') {
+      // Scrolling a feed is a swipe. Coordinates and duration are bounded so a
+      // malformed model argument cannot turn into an arbitrary gesture.
+      const coords = ['x1', 'y1', 'x2', 'y2'].map(key => Number(request[key]));
+      if (coords.some(value => !Number.isInteger(value) || value < 0 || value > 8192)) {
+        throw new Error('Swipe coordinates are outside the supported Android screen bounds.');
+      }
+      const duration = Number.isInteger(Number(request.durationMs))
+        ? Math.min(Math.max(Number(request.durationMs), 50), 3000)
+        : 300;
+      const [x1, y1, x2, y2] = coords;
+      await command(serial, ['shell', 'input', 'swipe', String(x1), String(y1), String(x2), String(y2), String(duration)], { timeout: 15000 });
+      return { action: 'swipe', x1, y1, x2, y2, durationMs: duration };
+    }
+    if (actionName === 'double_tap') {
+      // TikTok's like gesture. Sent as two taps because Android has no double-tap
+      // input verb; the gap must stay under the platform double-tap timeout.
+      const x = Number(request.x);
+      const y = Number(request.y);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 8192 || y > 8192) {
+        throw new Error('Tap coordinates are outside the supported Android screen bounds.');
+      }
+      await command(serial, ['shell', 'input', 'tap', String(x), String(y)], { timeout: 15000 });
+      await command(serial, ['shell', 'input', 'tap', String(x), String(y)], { timeout: 15000 });
+      return { action: 'double_tap', x, y };
+    }
     if (actionName === 'text') {
       const value = String(request.text || '');
       if (!value || value.length > 256 || /[\r\n\0]/.test(value)) {

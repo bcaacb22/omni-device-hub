@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#080b12">
   <title>RealOmni Operations</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;700;900&family=Outfit:wght@300;400;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/theme.css">
 </head>
 <body>
   <div class="appShell">
@@ -46,26 +46,13 @@
 
       <main class="mainCanvas" id="inventory">
         <section class="appView active" data-view-panel="overview" aria-labelledby="overviewHeading">
-          <div class="pageHead"><div><p class="eyebrow">FLEET CONTROL</p><h1 id="overviewHeading">Operational overview</h1><p class="sub">Readiness, exceptions, and the assignment that needs your attention.</p></div><div class="pageActions"><button id="syncDevices" class="ghost">Sync live devices</button><button id="refreshInventory" class="primary">Refresh inventory</button></div></div>
-          <div id="inventoryCounts" class="counts" aria-live="polite"><div class="skeleton wide"></div></div>
-          <div class="overviewGrid">
-            <article class="surface pilotSurface">
-              <div class="sectionHead"><div><p class="eyebrow">SELECTED PILOT</p><h2>Launch safety</h2></div><span id="pilotState" class="tag warn">Loading</span></div>
-              <div id="pilotSummary" class="pilotSummary loadingState">Reading assignment safety evidence…</div>
-              <div id="safetyRail" class="safetyRail" aria-label="Launch safety sequence"></div>
-              <div id="pilotBlockers" class="blockerPanel"></div>
-            </article>
-            <aside class="surface attentionSurface">
-              <div class="sectionHead"><div><p class="eyebrow">EXCEPTIONS</p><h2>Needs attention</h2></div><button class="textButton" data-view-jump="assignments">Review all →</button></div>
-              <div id="attentionList" class="attentionList loadingState">Scanning inventory…</div>
-            </aside>
-          </div>
-          <article class="surface recentSurface">
-            <div class="sectionHead"><div><p class="eyebrow">RECENT ACTIVITY</p><h2>Operations log</h2></div><button class="textButton" data-view-jump="activity">Open activity →</button></div>
-            <div id="recentActivity" class="activityList loadingState">Loading audit events…</div>
-          </article>
-        </section>
-
+          <div class="pageHead"><div><p class="eyebrow">TODAY</p><h1 id="overviewHeading">Your work</h1><p class="sub">People waiting on a reply, and anything stopping work.</p></div><div class="pageActions"><button id="syncDevices" class="ghost">Sync messages</button><button id="refreshInventory" class="primary">Refresh</button></div></div>
+          <div id="workProblems"></div>
+          <div id="workQueue" class="loadingState">Loading your work…</div>
+          <div id="inventoryCounts" class="counts" hidden></div>
+          <div id="pilotState" hidden></div><div id="pilotSummary" hidden></div><div id="safetyRail" hidden></div>
+          <div id="exceptionList" hidden></div><div id="recentActivity" hidden></div>
+          <div id="pilotBlockers" hidden></div><div id="attentionList" hidden></div>
         <section class="appView inboxView" data-view-panel="inbox" aria-labelledby="inboxHeading" hidden>
           <div class="pageHead inboxPageHead">
             <div><div class="inboxTitleLine"><p class="eyebrow">CONVERSATION OPERATIONS</p><span class="inboxScope">TikTok · native ReDroid</span></div><h1 id="inboxHeading">Unified Inbox</h1><p class="sub">Work conversations read from the authenticated account profile loaded on its assigned ReDroid phone.</p></div>
@@ -346,5 +333,6 @@
   <dialog id="importDialog" class="importer"><div class="sectionHead"><div><p class="eyebrow">PREVIEW-FIRST IMPORT</p><h2 id="importTitle">Import</h2></div><button id="closeImport" class="ghost" aria-label="Close import">×</button></div><aside class="templatePrompt" aria-labelledby="importTemplateTitle"><span class="fileTypeBadge" aria-hidden="true">.XLSX</span><div class="templatePromptCopy"><strong id="importTemplateTitle">Start with the import template</strong><span id="importTemplateDescription">Use the prepared columns so every row validates cleanly.</span></div><a id="importTemplateDownload" class="buttonLink ghost" href="/templates/RealOmni_Account_Import_Template.xlsx" download>Download template</a></aside><p class="hint" id="importHint">Choose an Excel or CSV file, or paste rows. Nothing is saved until review.</p><p class="secureImportNote" id="secureImportNote"><strong>Secrets stay private.</strong> Passwords and 2FA seeds are write-only, encrypted on import, and never returned in preview.</p><div class="importOptions"><label class="inline">Excel or CSV file<input type="file" id="importFile" accept=".xlsx,.csv,.tsv,.txt"></label><label class="inline" id="protocolField">Default protocol<select id="importProtocol"><option value="http">http</option><option value="https">https</option><option value="socks5">socks5</option><option value="socks4">socks4</option></select></label><label class="inline" id="platformField" hidden>Platform<select id="importPlatform"><option value="">From the file</option><option value="instagram">instagram</option><option value="facebook">facebook</option><option value="tiktok">tiktok</option><option value="snapchat">snapchat</option><option value="telegram">telegram</option><option value="discord">discord</option></select></label></div><textarea id="importText" spellcheck="false" aria-label="Paste import rows as an alternative to choosing a file" placeholder="host:port:user:pass&#10;protocol://user:pass@host:port&#10;host:port"></textarea><p class="importFallbackHint">Prefer the template for full fields. Pasted CSV, TSV, and line-based formats remain supported.</p><div class="row"><button id="previewImport" class="ghost">Preview</button><button id="commitImport" class="primary" disabled>Import</button></div><div id="importResult" class="plan empty">Preview results will appear here.</div></dialog>
   <dialog id="commandsDialog" class="commands"><button id="closeCommands" class="ghost close">Close</button><p class="eyebrow">CONTROL POLICY</p><h2>Server-enforced device controls</h2><p>Generic ADB launch commands are blocked. Social applications can start only through the assignment-bound server gate after fresh VPN, lockdown, proxy-health, and Android-egress evidence passes.</p><div class="policyList"><span>✓ Routine device actions remain available</span><span>✓ Launch-capable generic commands are denied</span><span>✓ Destructive actions require confirmation</span></div></dialog>
   <script src="/app.js"></script><script src="/inventory.js"></script><script src="/inbox.js"></script><script src="/discovery.js"></script><script src="/content-library.js"></script>
+  <script type="module" src="/work.js"></script>
 </body>
 </html>

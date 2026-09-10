@@ -16,7 +16,10 @@ ROOTS = {
     25: "/srv/redroid/device-2/data/com.zhiliaoapp.musically/databases",
     27: "/srv/redroid/device-15-canary/data/com.zhiliaoapp.musically/databases",
 }
-SERIALS = {25: "127.0.0.1:5558", 27: "127.0.0.1:5561"}
+# 28 is the ARM vessel on worker-2, reached over the loopback SSH tunnel. ADB is
+# the only transport the worker needs, so a remote phone is addressed exactly like
+# a local one.
+SERIALS = {25: "127.0.0.1:5558", 27: "127.0.0.1:5561", 28: "127.0.0.1:5562"}
 TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
 TIKTOK_ACTIVITY = "com.ss.android.ugc.aweme.splash.SplashActivity"
 

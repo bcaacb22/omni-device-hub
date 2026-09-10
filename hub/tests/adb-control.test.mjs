@@ -114,7 +114,16 @@ describe('in-process ADB control', () => {
     await control.input('127.0.0.1:5556', { action: 'text', text: 'hello world' });
     assert.deepEqual(calls[0].slice(-5), ['shell', 'input', 'tap', '120', '240']);
     assert.deepEqual(calls[1].slice(-4), ['shell', 'input', 'text', 'hello%sworld']);
-    await assert.rejects(() => control.input('127.0.0.1:5556', { action: 'swipe', x: 1, y: 2 }), /not allowed/);
+    // Swipe is supported so feeds can be scrolled and things dragged, but it is
+    // bounded exactly like tap, and unknown gestures stay rejected.
+    await control.input('127.0.0.1:5556', { action: 'swipe', x1: 10, y1: 900, x2: 10, y2: 300, durationMs: 250 });
+    assert.deepEqual(calls[2].slice(-8, -1), ['shell', 'input', 'swipe', '10', '900', '10', '300']);
+    assert.equal(calls[2].at(-1), '250');
+    await control.input('127.0.0.1:5556', { action: 'double_tap', x: 5, y: 6 });
+    assert.deepEqual(calls[3].slice(-5), ['shell', 'input', 'tap', '5', '6']);
+    assert.deepEqual(calls[4].slice(-5), ['shell', 'input', 'tap', '5', '6']);
+    await assert.rejects(() => control.input('127.0.0.1:5556', { action: 'pinch', x: 1, y: 2 }), /not allowed/);
+    await assert.rejects(() => control.input('127.0.0.1:5556', { action: 'swipe', x1: -1, y1: 2, x2: 3, y2: 4 }), /outside/);
     await assert.rejects(() => control.input('127.0.0.1:5556', { action: 'tap', x: -1, y: 2 }), /outside/);
   });
 });
