@@ -1,0 +1,173 @@
+import { createHash } from 'node:crypto';
+
+const json = value => JSON.stringify(value ?? {});
+const stableId = (kind, value) => `${kind}-${createHash('sha256').update(String(value)).digest('hex').slice(0, 32)}`;
+const iso = value => {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? new Date(number).toISOString() : null;
+};
+
+export function createNativeInstagramService({ db, snapshotDevice, sendDeviceMessage = null, assignmentReady = null, clock = () => new Date() }) {
+  if (!db || typeof snapshotDevice !== 'function') throw new Error('Native Instagram requires the Omni database and ReDroid snapshot worker.');
+
+  function ingest(accountId, deviceId, snapshot, actor = 'operator') {
+    const stamp = clock().toISOString();
+    const findConversation = db.prepare(`SELECT id FROM platform_conversations WHERE account_id = ? AND external_id = ?`);
+    const insertConversation = db.prepare(`INSERT INTO platform_conversations
+      (id, platform, account_id, external_id, peer_external_id, peer_username, peer_display_name,
+       peer_avatar_url, status, archived, unread_count, last_message_text, last_message_at,
+       last_message_direction, metadata, created_at, updated_at)
+      VALUES (?, 'instagram', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`);
+    const updateConversation = db.prepare(`UPDATE platform_conversations SET
+      peer_external_id=?, peer_username=?, peer_display_name=?, peer_avatar_url=?, status=?,
+      unread_count=?, last_message_text=?, last_message_at=?, last_message_direction=?, metadata=?, updated_at=?
+      WHERE id=?`);
+    const findMessage = db.prepare(`SELECT id FROM platform_messages WHERE account_id = ? AND external_id = ?`);
+    const insertMessage = db.prepare(`INSERT INTO platform_messages
+      (id, conversation_id, account_id, external_id, direction, body, media_json, status,
+       sent_at, observed_at, metadata, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'observed', ?, ?, ?, ?, ?)`);
+    const updateMessage = db.prepare(`UPDATE platform_messages SET direction=?, body=?, media_json=?,
+      sent_at=?, observed_at=?, metadata=?, updated_at=? WHERE id=?`);
+    const conversationIds = new Map();
+    const summary = { deviceId, accountId, observedConversations: snapshot.conversations.length,
+      observedMessages: snapshot.messages.length, conversationsCreated: 0, conversationsUpdated: 0,
+      messagesCreated: 0, messagesUpdated: 0 };
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const source of snapshot.conversations) {
+        const current = findConversation.get(accountId, source.externalId);
+        const id = current?.id || stableId('conversation', `${accountId}:${source.externalId}`);
+        conversationIds.set(source.externalId, id);
+        const status = source.unreadCount > 0 || source.lastMessageDirection === 'inbound' ? 'needs_reply' : 'read';
+        const metadata = json({ source: 'native-redroid', deviceId, selfExternalId: snapshot.selfExternalId,
+          lastMessageExternalId: source.lastMessageExternalId });
+        const values = [source.peer?.externalId || null, source.peer?.username || null,
+          source.peer?.displayName || null, source.peer?.avatarUrl || null, status,
+          source.unreadCount || 0, source.lastMessageBody || null, iso(source.lastMessageTime),
+          source.lastMessageDirection || null, metadata, stamp];
+        if (current) { updateConversation.run(...values, id); summary.conversationsUpdated++; }
+        else {
+          insertConversation.run(id, accountId, source.externalId, ...values.slice(0, 5), values[5],
+            ...values.slice(6), stamp);
+          summary.conversationsCreated++;
+        }
+      }
+      for (const source of snapshot.messages) {
+        const conversationId = conversationIds.get(source.conversationExternalId)
+          || findConversation.get(accountId, source.conversationExternalId)?.id;
+        if (!conversationId) continue;
+        const current = findMessage.get(accountId, source.externalId);
+        const id = current?.id || stableId('message', `${accountId}:${source.externalId}`);
+        const media = source.media ? [{ type: source.type, source: 'native-redroid' }] : [];
+        const metadata = json({ source: 'native-redroid', deviceId, instagramType: source.type,
+          readStatus: source.readStatus, statusCode: source.statusCode });
+        const values = [source.direction, source.body || null, json(media), iso(source.sentTime), stamp, metadata, stamp];
+        if (current) { updateMessage.run(...values, id); summary.messagesUpdated++; }
+        else {
+          insertMessage.run(id, conversationId, accountId, source.externalId, ...values.slice(0, 6), stamp, values[6]);
+          summary.messagesCreated++;
+        }
+      }
+      db.prepare(`INSERT INTO device_events (actor, device_id, account_id, event_type, result, detail, created_at)
+        VALUES (?, ?, ?, 'instagram.native.sync', 'ok', ?, ?)`).run(actor, deviceId, accountId,
+          `conversations=${summary.observedConversations} messages=${summary.observedMessages}`, stamp);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return summary;
+  }
+
+  async function syncActive({ actor = 'operator' } = {}) {
+    const assignments = db.prepare(`SELECT a.account_id, a.device_id
+      FROM device_assignments a JOIN platform_accounts p ON p.id=a.account_id
+      WHERE a.active=1 AND a.device_id IS NOT NULL AND p.platform='instagram' ORDER BY a.id`).all();
+    const result = { source: 'native-redroid', assignments: assignments.length, synced: [], failed: [] };
+    for (const assignment of assignments) {
+      try {
+        const snapshot = await snapshotDevice(Number(assignment.device_id));
+        result.synced.push(ingest(Number(assignment.account_id), Number(assignment.device_id), snapshot, actor));
+      } catch (error) {
+        result.failed.push({ accountId: Number(assignment.account_id), deviceId: Number(assignment.device_id), error: error.message });
+      }
+    }
+    return result;
+  }
+
+  async function syncConversation(conversationId, { actor = 'operator' } = {}) {
+    const context = db.prepare(`SELECT c.account_id, a.device_id FROM platform_conversations c
+      JOIN device_assignments a ON a.account_id=c.account_id AND a.active=1
+      WHERE c.id=? AND c.platform='instagram' AND a.device_id IS NOT NULL`).get(String(conversationId));
+    if (!context) throw new Error('That conversation has no active Instagram ReDroid assignment.');
+    const snapshot = await snapshotDevice(Number(context.device_id));
+    return ingest(Number(context.account_id), Number(context.device_id), snapshot, actor);
+  }
+
+  function actionRow(id) {
+    return db.prepare(`SELECT r.*, c.external_id AS conversation_external_id,
+      c.peer_username, c.peer_display_name, c.metadata AS conversation_metadata,
+      a.id AS assignment_id, a.device_id AS assigned_device_id, a.proxy_id AS assigned_proxy_id
+      FROM platform_action_receipts r
+      JOIN platform_conversations c ON c.id=r.conversation_id
+      JOIN device_assignments a ON a.account_id=r.account_id AND a.active=1
+      WHERE r.id=? AND r.action_name='message.reply' AND r.platform='instagram'`).get(String(id || ''));
+  }
+
+  async function approveAndExecuteReply(id, { actor = 'operator', approved = false } = {}) {
+    if (approved !== true) throw new Error('Explicit reply approval is required.');
+    if (typeof sendDeviceMessage !== 'function') throw new Error('Native Instagram reply execution is unavailable.');
+    const row = actionRow(id);
+    if (!row) throw new Error('That native Instagram reply approval does not exist.');
+    if (row.approval_state !== 'pending' || row.execution_state !== 'queued') throw new Error('That reply is not pending approval.');
+    const evidence = JSON.parse(row.evidence_json || '{}');
+    const request = JSON.parse(row.request_json || '{}');
+    if (new Date(evidence.approvalExpiresAt || 0).getTime() <= clock().getTime()) {
+      const stamp = clock().toISOString();
+      db.prepare(`UPDATE platform_action_receipts SET approval_state='expired', execution_state='cancelled',
+        failure_code='approval_expired', failure_detail='Approval expired before execution.', completed_at=?, updated_at=? WHERE id=?`)
+        .run(stamp, stamp, row.id);
+      throw new Error('That reply approval has expired.');
+    }
+    const metadata = JSON.parse(row.conversation_metadata || '{}');
+    if (metadata.source !== 'native-redroid') throw new Error('That conversation is not backed by a native ReDroid profile.');
+    if (!row.assigned_device_id || !row.assigned_proxy_id) throw new Error('The Instagram account is missing its active device or proxy binding.');
+    if (typeof assignmentReady === 'function') await assignmentReady(Number(row.assignment_id), actor);
+    const startedAt = clock().toISOString();
+    db.prepare(`UPDATE platform_action_receipts SET approval_state='approved', execution_state='running',
+      device_id=?, proxy_id=?, approved_by=?, approved_at=?, started_at=?, updated_at=? WHERE id=?`)
+      .run(row.assigned_device_id, row.assigned_proxy_id, actor, startedAt, startedAt, startedAt, row.id);
+    try {
+      const result = await sendDeviceMessage({
+        action: 'send', actionId: row.id, deviceId: Number(row.assigned_device_id),
+        conversationExternalId: row.conversation_external_id,
+        peerUsername: row.peer_username, peerDisplayName: row.peer_display_name || '', body: request.body
+      });
+      if (!result?.verified || !result.externalId) {
+        throw new Error('Instagram did not return verification for the approved reply.');
+      }
+      const snapshot = await snapshotDevice(Number(row.assigned_device_id));
+      ingest(Number(row.account_id), Number(row.assigned_device_id), snapshot, actor);
+      const stored = db.prepare(`SELECT 1 FROM platform_messages WHERE account_id=? AND external_id=?
+        AND direction='outbound' AND body=? AND json_extract(metadata,'$.source')='native-redroid'`)
+        .get(row.account_id, String(result.externalId), request.body);
+      if (!stored) throw new Error('The outbound message was verified on Android but was not persisted in Omni.');
+      const completedAt = clock().toISOString();
+      const publicResult = { externalId: String(result.externalId), sentAt: new Date(Number(result.sentTime)).toISOString(),
+        status: 'sent', verified: true };
+      db.prepare(`UPDATE platform_action_receipts SET execution_state='succeeded', result_json=?, evidence_json=?,
+        completed_at=?, updated_at=? WHERE id=?`).run(json(publicResult), json({ ...evidence,
+          verifiedBy: 'instagram-ui-thread', verifiedAt: completedAt,
+          screenshotSha256: result.screenshotSha256, deviceId: Number(row.assigned_device_id), proxyId: Number(row.assigned_proxy_id)
+        }), completedAt, completedAt, row.id);
+      return publicResult;
+    } catch (error) {
+      const completedAt = clock().toISOString();
+      db.prepare(`UPDATE platform_action_receipts SET execution_state='failed', failure_code='native_send_or_verify_failed',
+        failure_detail=?, completed_at=?, updated_at=? WHERE id=?`)
+        .run(String(error.message || error).slice(0, 500), completedAt, completedAt, row.id);
+      throw error;
+    }
+  }
+
+  return { status: () => ({ configured: true, mode: 'native-redroid', platform: 'instagram', sending: Boolean(sendDeviceMessage) }),
+    syncActive, syncConversation, approveAndExecuteReply };
+}

@@ -15,6 +15,7 @@ import { createOwnerRoom } from './owner/service.mjs';
 import { createAgnesService } from './agnes/service.mjs';
 import { createC2ShadowService } from './platform/c2-shadow.mjs';
 import { createNativeTikTokService } from './platform/native-tiktok.mjs';
+import { createNativeInstagramService } from './platform/native-instagram.mjs';
 import { createContentLibrary } from './platform/content-library.mjs';
 import { createScrapingService } from './platform/scraping.mjs';
 import { createDiscoveryRunner } from './platform/discovery-runner.mjs';
@@ -28,6 +29,7 @@ const adbControl = createAdbControl();
 const deviceStream = createDeviceStream({ adbPath: process.env.ADB_PATH || 'adb' });
 const profileWorkerSocket = process.env.OMNI_PROFILE_WORKER_SOCKET || '/run/realomni/profile-worker.sock';
 const tiktokNativeSocket = process.env.OMNI_TIKTOK_NATIVE_SOCKET || '/run/realomni/tiktok-native.sock';
+const instagramNativeSocket = process.env.OMNI_INSTAGRAM_NATIVE_SOCKET || '/run/realomni/instagram-native.sock';
 const agnesKeyPath = process.env.AGNES_API_KEY_PATH || '';
 let agnesKey = process.env.AGNES_API_KEY || '';
 delete process.env.AGNES_API_KEY;
@@ -224,6 +226,39 @@ function callProfileWorker(payload) {
   });
 }
 
+function callInstagramNativeWorker(payload, { timeoutMs = 120000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(instagramNativeSocket);
+    const chunks = [];
+    let size = 0;
+    let settled = false;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error); else resolve(result);
+    };
+    const timer = setTimeout(() => socket.destroy(new Error('The native Instagram worker timed out.')), timeoutMs);
+    socket.setEncoding('utf8');
+    socket.on('connect', () => socket.end(`${JSON.stringify(payload)}\n`));
+    socket.on('data', chunk => {
+      size += Buffer.byteLength(chunk);
+      if (size > 32 * 1024 * 1024) return socket.destroy(new Error('The native Instagram snapshot is too large.'));
+      chunks.push(chunk);
+    });
+    socket.on('error', error => finish(error));
+    socket.on('close', () => {
+      if (settled) return;
+      if (!chunks.length) return finish(new Error('The native Instagram worker returned no result.'));
+      try {
+        const result = JSON.parse(chunks.join(''));
+        if (!result.ok) finish(new Error(result.error || 'The native Instagram worker rejected the request.'));
+        else finish(null, result.snapshot ?? result.result);
+      } catch (error) { finish(error); }
+    });
+  });
+}
+
 function callTikTokNativeWorker(payload, { timeoutMs = 120000 } = {}) {
   return new Promise((resolve, reject) => {
     const socket = createConnection(tiktokNativeSocket);
@@ -324,6 +359,12 @@ const nativeTikTok = createNativeTikTokService({
   sendDeviceMessage: payload => callTikTokNativeWorker(payload),
   assignmentReady: (assignmentId, actor) => requireReadyAssignment(assignmentId, actor, 'TikTok execution')
 });
+const nativeInstagram = createNativeInstagramService({
+  db: inventoryDb,
+  snapshotDevice: deviceId => callInstagramNativeWorker({ action: 'snapshot', deviceId }),
+  sendDeviceMessage: payload => callInstagramNativeWorker(payload),
+  assignmentReady: (assignmentId, actor) => requireReadyAssignment(assignmentId, actor, 'Instagram execution')
+});
 // Live discovery adapters. Each one drives the real app on the assigned ReDroid
 // device through the native worker and is only reachable after
 // authorizeDiscoveryJob has proved a READY assignment for that exact binding.
@@ -395,6 +436,10 @@ async function handleApi(req, res, path) {
     if (req.method === 'GET' && path === '/api/ping') return send(res, 200, { ready: true });
     if (req.method === 'GET' && path === '/api/overview') return send(res, 200, await overview());
     if (req.method === 'GET' && path === '/api/platforms/tiktok/native/status') return send(res, 200, nativeTikTok.status());
+    if (req.method === 'GET' && path === '/api/platforms/instagram/native/status') return send(res, 200, nativeInstagram.status());
+    if (req.method === 'GET' && path === '/api/platforms/instagram/conversations') return send(res, 200, {
+      conversations: c2Shadow.listConversations().filter(item => item.metadata?.source === 'native-redroid' && item.platform === 'instagram')
+    });
     if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') return send(res, 200, {
       conversations: c2Shadow.listConversations().filter(item => item.metadata?.source === 'native-redroid')
     });
@@ -557,6 +602,24 @@ async function handleApi(req, res, path) {
     if (req.method === 'POST' && path === '/api/platforms/tiktok/native/sync') {
       return send(res, 200, { ok: true, summary: await nativeTikTok.syncActive({ actor: body.actor || 'operator' }) });
     }
+    if (req.method === 'POST' && path === '/api/platforms/instagram/native/sync') {
+      return send(res, 200, { ok: true, summary: await nativeInstagram.syncActive({ actor: body.actor || 'operator' }) });
+    }
+    const igConversationSyncMatch = path.match(/^\/api\/platforms\/instagram\/conversations\/([^/]+)\/sync$/);
+    if (req.method === 'POST' && igConversationSyncMatch) {
+      return send(res, 200, { ok: true, summary: await nativeInstagram.syncConversation(igConversationSyncMatch[1], { actor: body.actor || 'operator' }) });
+    }
+    const igReplyQueueMatch = path.match(/^\/api\/platforms\/instagram\/conversations\/([^/]+)\/replies$/);
+    if (req.method === 'POST' && igReplyQueueMatch) {
+      return send(res, 200, { ok: true, action: c2Shadow.queueReply(igReplyQueueMatch[1], body.body, { actor: body.actor || 'operator' }) });
+    }
+    const igReplyExecuteMatch = path.match(/^\/api\/platforms\/instagram\/reply-actions\/([^/]+)\/approve-and-execute$/);
+    if (req.method === 'POST' && igReplyExecuteMatch) {
+      const result = await nativeInstagram.approveAndExecuteReply(igReplyExecuteMatch[1], {
+        actor: body.actor || 'operator', approved: body.approved === true
+      });
+      return send(res, 200, { ok: true, action: c2Shadow.getReplyAction(igReplyExecuteMatch[1]), result });
+    }
     if (req.method === 'POST' && path === '/api/platforms/tiktok/message-templates') {
       return send(res, 201, { ok: true, template: c2Shadow.createMessageTemplate(body, { actor: body.actor || 'operator' }) });
     }
@@ -677,5 +740,5 @@ createServer(async (req, res) => {
   const requested = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
   const file = join(publicDir, requested);
   if (!file.startsWith(publicDir) || !existsSync(file)) { res.writeHead(404); return res.end('Not found'); }
-  try { const content = await readFile(file); res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream' }); res.end(content); } catch { res.writeHead(500); res.end('Unable to load this page.'); }
+  try { const content = await readFile(file); res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }); res.end(content); } catch { res.writeHead(500); res.end('Unable to load this page.'); }
 }).listen(port, '127.0.0.1', () => console.log(`Omni Device Hub is ready at http://127.0.0.1:${port}`));
