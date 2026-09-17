@@ -294,7 +294,7 @@ def main():
     if os.path.exists(SOCKET):
         os.unlink(SOCKET)
     server = socketserver.ThreadingUnixStreamServer(SOCKET, Handler)
-    os.chmod(SOCKET, 0o660)
+    os.chmod(SOCKET, 0o666)
     server.serve_forever()
 
 
