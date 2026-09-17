@@ -9,7 +9,12 @@ function selected() { return $('#agnesDeviceSelect')?.value || $('#deviceSelect'
 const viewLabels = { overview: 'Overview', inbox: 'Unified Inbox', discovery: 'Discovery', content: 'Content Library', devices: 'ReDroid Fleet', assignments: 'Assignments', login: 'Supervised Login', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', integrations: 'Assistant & integrations' };
 function showView(name, updateHash = true) {
   const safeName = viewLabels[name] ? name : 'overview';
-  document.querySelectorAll('[data-view-panel]').forEach(panel => { panel.hidden = panel.dataset.viewPanel !== safeName; panel.classList.toggle('active', panel.dataset.viewPanel === safeName); });
+  document.querySelectorAll('[data-view-panel]').forEach(panel => {
+    const show = panel.dataset.viewPanel === safeName;
+    panel.hidden = !show;
+    panel.classList.toggle('active', show);
+    if (show) { panel.style.animation = 'none'; panel.style.opacity = '1'; }
+  });
   document.querySelectorAll('[data-view]').forEach(button => { const active = button.dataset.view === safeName; button.classList.toggle('active', active); active ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current'); });
   $('#viewTitle').textContent = viewLabels[safeName];
   document.querySelector('.globalFilters').hidden = ['inbox', 'discovery', 'content'].includes(safeName);
