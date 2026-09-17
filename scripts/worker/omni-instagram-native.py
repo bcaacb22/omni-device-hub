@@ -31,14 +31,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def run(args, timeout=30, binary=False):
+def run(args, timeout=60, binary=False):
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, check=False)
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout).decode("utf-8", "replace").strip() or "Android command failed.")
     return result.stdout if binary else result.stdout.decode("utf-8", "replace")
 
 
-def adb(device_id, *args, timeout=30, binary=False):
+def adb(device_id, *args, timeout=60, binary=False):
     return run(["/usr/bin/adb", "-s", SERIALS[device_id], *map(str, args)], timeout=timeout, binary=binary)
 
 
