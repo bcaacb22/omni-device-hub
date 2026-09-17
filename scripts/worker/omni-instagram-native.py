@@ -21,7 +21,7 @@ import xml.etree.ElementTree as ET
 
 SOCKET = "/run/realomni/instagram-native.sock"
 # Device 28 is the ARM vessel on worker-2, reached over the loopback SSH tunnel.
-SERIALS = {28: "127.0.0.1:5562"}
+SERIALS = {1: "127.0.0.1:5561", 28: "127.0.0.1:5562"}
 INSTAGRAM_PACKAGE = "com.instagram.android"
 INSTAGRAM_ACTIVITY = "com.instagram.android/com.instagram.mainactivity.InstagramMainActivity"
 
