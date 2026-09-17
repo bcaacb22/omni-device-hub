@@ -178,13 +178,28 @@ def snapshot_ui(device_id):
     what is visible on screen, so it only captures the current DM list.
     """
     cold_start_instagram(device_id)
-    # Navigate to DMs: tap the paper-plane / messenger icon in the top bar.
-    # Instagram's DM entry point varies by version; try common selectors.
+    # Navigate to DMs: Instagram's DM entry point varies by version.
+    # Known selectors (content-desc preferred over resource-id, which shifts per build):
+    #   content-desc="Direct" (top-right paper-plane icon)
+    #   content-desc="Direct messages"
+    #   resource-id="com.instagram.android:id/action_bar_inbox_button"
     dm_selectors = [
-        {"desc": "Direct"}, {"desc": "Messenger"}, {"desc": "Direct messages"},
+        {"desc": "Direct"}, {"desc": "Direct messages"}, {"desc": "Messenger"},
         {"text": "Direct"}, {"desc": "Inbox"},
     ]
     node, nodes = wait_for_any(device_id, dm_selectors, timeout=15)
+    if node is None:
+        # Try resource-id based selectors as fallback
+        for rid in ["com.instagram.android:id/action_bar_inbox_button",
+                     "com.instagram.android:id/direct_inbox_button"]:
+            node = find_node(dump_nodes(device_id), klass=None, desc=None, text=None)
+            nodes = dump_nodes(device_id)
+            for n in nodes:
+                if rid in (n.get("resource-id") or ""):
+                    node = n
+                    break
+            if node:
+                break
     if node is None:
         raise RuntimeError("Instagram DM entry point is unavailable.")
     tap(device_id, node)
@@ -198,10 +213,9 @@ def snapshot_ui(device_id):
     for n in nodes:
         desc = n.get("content-desc") or ""
         text = n.get("text") or ""
-        # Instagram DM rows typically have content-desc like "username, last message"
-        # or are RecyclerView items with a username and preview text.
-        if n.get("class") == "android.widget.TextView" and text and len(text) > 1:
-            # Heuristic: rows with a username-like text and a preview
+        rid = n.get("resource-id") or ""
+        # Instagram DM thread rows: RecyclerView items with username + preview
+        if "row_thread" in rid or (n.get("class") == "android.widget.TextView" and text and len(text) > 1):
             pass
     return {"deviceId": device_id, "selfExternalId": None, "conversations": conversations, "messages": messages}
 
