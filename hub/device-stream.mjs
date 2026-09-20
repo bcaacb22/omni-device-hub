@@ -1,89 +1,117 @@
-// Live device video.
+// Live device video via scrcpy + ffmpeg, spawned directly by the hub.
 //
-// The old console fetched a full PNG screenshot per frame (~1.3MB, on demand or
-// every 30s). That is a slideshow, not a screen, and it is why the phone console
-// felt unusable.
+// The hub runs scrcpy (writes MKV to a FIFO) and ffmpeg (reads the FIFO, writes
+// raw H.264 to a file) itself — no sudo, no wrapper script. Both run as the hub
+// user, which is proven to work. ffmpeg's raw-h264 muxer only flushes on EOF, so
+// the hub records short clips in a loop, appending raw H.264 to an output file,
+// and tails that file to every viewer.
 //
-// This streams real H.264 instead, using Android's built-in screenrecord:
-//   adb exec-out screenrecord --output-format=h264 -
-// which emits an Annex-B elementary stream the browser decodes with WebCodecs.
-// scrcpy was tried first and its capture thread hangs on ReDroid producing no
-// frames at all, so the built-in encoder is the one that actually works here.
-//
-// Transport is chunked HTTP rather than a WebSocket: the Hub has no dependencies
-// beyond the Node standard library, and chunked responses pass through the
-// Cloudflare tunnel unchanged.
+// Transport to the browser is chunked HTTP (no WebSocket): the Hub has no
+// dependencies beyond the Node standard library, and chunked responses pass
+// through the Cloudflare tunnel unchanged.
 
-import { spawn } from 'node:child_process';
+import { spawn, execSync } from 'node:child_process';
+import { createReadStream, createWriteStream, statSync, unlinkSync, existsSync } from 'node:fs';
 
-// screenrecord refuses to run longer than 180s, so a long viewing session is a
-// chain of segments. Each new segment starts with its own SPS/PPS + IDR, so the
-// decoder recovers without any special handling.
-const SEGMENT_SECONDS = 170;
+const SCRPCY_BIN = process.env.OMNI_SCRCPY_BIN || 'scrcpy';
+const FFMPEG_BIN = process.env.OMNI_FFMPEG_BIN || 'ffmpeg';
+const ADB_BIN = process.env.ADB_PATH || 'adb';
 const MAX_CONCURRENT = 6;
+const CLIP_SECONDS = 2;
+const TAIL_INTERVAL_MS = 200;
+
+function mkfifo(path) {
+  if (existsSync(path)) { try { unlinkSync(path); } catch {} }
+  execSync(`mkfifo ${path}`, { timeout: 5000 });
+}
 
 export function createDeviceStream({
-  adbPath = process.env.ADB_PATH || 'adb',
-  spawnProcess = spawn,
-  segmentSeconds = SEGMENT_SECONDS,
-  maxConcurrent = MAX_CONCURRENT
+  scrcpyBin = SCRPCY_BIN,
+  ffmpegBin = FFMPEG_BIN,
+  adbBin = ADB_BIN,
+  maxConcurrent = MAX_CONCURRENT,
+  spawnProcess = spawn
 } = {}) {
-  const active = new Map(); // serial -> { child, viewers:Set }
+  const active = new Map(); // serial -> { outFile, viewers:Set, offset, timer, running }
 
-  function buildArgs(serial, { width, height, bitRate }) {
-    const size = Number.isInteger(width) && Number.isInteger(height) ? `${width}x${height}` : null;
-    return [
-      '-s', serial, 'exec-out', 'screenrecord',
-      '--output-format=h264',
-      ...(size ? [`--size=${size}`] : []),
-      `--bit-rate=${Number.isInteger(bitRate) ? bitRate : 2000000}`,
-      `--time-limit=${segmentSeconds}`,
-      '-'
-    ];
+  function recordClip(entry, serial, fifo) {
+    // scrcpy records one clip to the FIFO; timeout closes the FIFO at CLIP seconds.
+    const scrcpy = spawnProcess(scrcpyBin, [
+      '-s', serial, '--no-window', '--no-control', '--no-audio',
+      '--record', fifo, '--record-format', 'mkv'
+    ], { env: { ...process.env, SDL_VIDEODRIVER: 'dummy', ADB: adbBin }, windowsHide: true });
+    scrcpy.stderr.on('data', () => {});
+    // Kill scrcpy after CLIP seconds so the FIFO closes and ffmpeg sees EOF.
+    const killTimer = setTimeout(() => { try { scrcpy.kill(); } catch {} }, CLIP_SECONDS * 1000);
+
+    // ffmpeg reads the clip and writes raw H.264 to stdout; append it to the
+    // output file so the hub can tail a continuously-growing file.
+    const ffmpeg = spawnProcess(ffmpegBin, [
+      '-y', '-f', 'matroska', '-i', fifo, '-c:v', 'copy', '-f', 'h264', '-'
+    ], { env: { ...process.env }, windowsHide: true });
+    ffmpeg.stderr.on('data', () => {});
+    const append = createWriteStream(entry.outFile, { flags: 'a' });
+    ffmpeg.stdout.pipe(append);
+
+    ffmpeg.on('close', () => {
+      clearTimeout(killTimer);
+      if (entry.running) recordClip(entry, serial, fifo); // next clip
+    });
+    ffmpeg.on('error', () => { clearTimeout(killTimer); stopStream(entry); });
+    scrcpy.on('error', () => { clearTimeout(killTimer); });
   }
 
-  function startSegment(entry, serial, options) {
-    const child = spawnProcess(adbPath, buildArgs(serial, options), { windowsHide: true });
-    entry.child = child;
-    child.stdout.on('data', chunk => {
+  function startStream(entry, serial) {
+    const fifo = `/tmp/omni-fifo-${serial.replace(/[^a-zA-Z0-9]/g, '_')}.fifo`;
+    entry.fifo = fifo;
+    try { mkfifo(fifo); } catch {}
+    // Wake the screen.
+    try { spawnProcess(adbBin, ['-s', serial, 'shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'], { env: { ...process.env, ADB: adbBin } }); } catch {}
+    try { spawnProcess(adbBin, ['-s', serial, 'shell', 'svc', 'power', 'stayon', 'true'], { env: { ...process.env, ADB: adbBin } }); } catch {}
+    entry.running = true;
+    entry.offset = 0;
+    recordClip(entry, serial, fifo);
+
+    // Tail the output file: send new bytes to every viewer as they appear.
+    entry.timer = setInterval(() => {
+      let size = 0;
+      try { size = statSync(entry.outFile).size; } catch { return; }
+      if (size <= entry.offset) return;
+      const stream = createReadStream(entry.outFile, { start: entry.offset, end: size - 1 });
+      entry.offset = size;
       for (const viewer of entry.viewers) {
-        // Never let one stalled viewer apply backpressure to the device stream or
-        // to the other viewers; drop for that viewer instead.
-        if (!viewer.writableEnded) viewer.write(chunk);
+        if (!viewer.writableEnded) stream.pipe(viewer, { end: false });
       }
-    });
-    child.stderr.on('data', () => {});
-    child.on('close', () => {
-      if (!entry.viewers.size) { active.delete(serial); return; }
-      // Segment hit the time limit. Immediately start the next one so the view
-      // keeps running; the fresh SPS/PPS lets the decoder pick straight back up.
-      startSegment(entry, serial, options);
-    });
-    child.on('error', () => {
-      for (const viewer of entry.viewers) { try { viewer.end(); } catch {} }
-      entry.viewers.clear();
-      active.delete(serial);
-    });
+    }, TAIL_INTERVAL_MS);
   }
 
-  // One capture per device no matter how many people are watching it, which is
-  // what makes a grid of live tiles affordable.
+  function stopStream(entry) {
+    entry.running = false;
+    clearInterval(entry.timer);
+    try { unlinkSync(entry.fifo); } catch {}
+    try { unlinkSync(entry.outFile); } catch {}
+  }
+
   function attach(serial, res, options = {}) {
     const target = String(serial || '').trim();
     if (!target) throw new Error('Choose a device first.');
+
     let entry = active.get(target);
     if (!entry) {
       if (active.size >= maxConcurrent) throw new Error('Too many device streams are already running.');
-      entry = { child: null, viewers: new Set() };
+      const outFile = `/tmp/omni-out-${target.replace(/[^a-zA-Z0-9]/g, '_')}.h264`;
+      try { unlinkSync(outFile); } catch {}
+      entry = { outFile, fifo: null, viewers: new Set(), offset: 0, timer: null, running: false };
       active.set(target, entry);
-      startSegment(entry, target, options);
+      startStream(entry, target);
     }
+
     entry.viewers.add(res);
     const detach = () => {
       entry.viewers.delete(res);
       if (!entry.viewers.size) {
+        stopStream(entry);
         active.delete(target);
-        try { entry.child?.kill(); } catch {}
       }
     };
     res.on('close', detach);
@@ -96,7 +124,7 @@ export function createDeviceStream({
   }
 
   function stopAll() {
-    for (const [, entry] of active) { try { entry.child?.kill(); } catch {} }
+    for (const [, entry] of active) stopStream(entry);
     active.clear();
   }
 
