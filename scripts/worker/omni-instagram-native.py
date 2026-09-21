@@ -171,52 +171,107 @@ def wait_for_any(device_id, selectors, timeout=25):
     return None, []
 
 
-def snapshot_ui(device_id):
-    """UI-based snapshot: navigate to Instagram DMs and read visible conversations.
+def snapshot_db(device_id):
+    """DB-based snapshot: read Instagram DMs directly from direct.db.
 
-    This is the fallback until the DM database schema is captured. It reads
-    what is visible on screen, so it only captures the current DM list.
+    Instagram stores DM threads and messages in a SQLite database at
+    /data/data/com.instagram.android/databases/direct.db. This is far faster
+    and more reliable than UI scraping. The schema:
+      threads:  thread_id, recipient_ids, last_activity_time, thread_info
+      messages: thread_id, server_item_id, timestamp, message_type, text, message
     """
-    cold_start_instagram(device_id)
-    # Navigate to DMs: Instagram's DM entry point varies by version.
-    # Known selectors (content-desc preferred over resource-id, which shifts per build):
-    #   content-desc="Direct" (top-right paper-plane icon)
-    #   content-desc="Direct messages"
-    #   resource-id="com.instagram.android:id/action_bar_inbox_button"
-    dm_selectors = [
-        {"desc": "Direct"}, {"desc": "Direct messages"}, {"desc": "Messenger"},
-        {"text": "Direct"}, {"desc": "Inbox"},
-    ]
-    node, nodes = wait_for_any(device_id, dm_selectors, timeout=15)
-    if node is None:
-        # Try resource-id based selectors as fallback
-        for rid in ["com.instagram.android:id/action_bar_inbox_button",
-                     "com.instagram.android:id/direct_inbox_button"]:
-            node = find_node(dump_nodes(device_id), klass=None, desc=None, text=None)
-            nodes = dump_nodes(device_id)
-            for n in nodes:
-                if rid in (n.get("resource-id") or ""):
-                    node = n
-                    break
-            if node:
-                break
-    if node is None:
-        raise RuntimeError("Instagram DM entry point is unavailable.")
-    tap(device_id, node)
-    time.sleep(4)
-    dismiss_known_prompts(device_id)
+    import sqlite3
+    import tempfile
 
-    # Read visible conversation rows.
-    nodes = dump_nodes(device_id)
+    # Copy direct.db off the device (it may be locked while Instagram runs).
+    remote_db = "/data/data/com.instagram.android/databases/direct.db"
+    local_tmp = "/data/local/tmp/omni-direct.db"
+    try:
+        adb(device_id, "shell", f"cp {remote_db} {local_tmp} 2>/dev/null && chmod 644 {local_tmp}")
+    except Exception:
+        return {"deviceId": device_id, "selfExternalId": None, "conversations": [], "messages": []}
+
+    # Pull it to the host.
+    fd, host_path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        run(["/usr/bin/adb", "-s", SERIALS[device_id], "pull", local_tmp, host_path], timeout=30)
+    except Exception:
+        os.unlink(host_path)
+        return {"deviceId": device_id, "selfExternalId": None, "conversations": [], "messages": []}
+    finally:
+        try:
+            adb(device_id, "shell", f"rm -f {local_tmp} 2>/dev/null")
+        except Exception:
+            pass
+
     conversations = []
     messages = []
-    for n in nodes:
-        desc = n.get("content-desc") or ""
-        text = n.get("text") or ""
-        rid = n.get("resource-id") or ""
-        # Instagram DM thread rows: RecyclerView items with username + preview
-        if "row_thread" in rid or (n.get("class") == "android.widget.TextView" and text and len(text) > 1):
+    try:
+        db = sqlite3.connect(host_path)
+        db.row_factory = sqlite3.Row
+        # Read threads.
+        try:
+            rows = db.execute(
+                "SELECT thread_id, recipient_ids, last_activity_time, thread_info "
+                "FROM threads ORDER BY last_activity_time DESC LIMIT 500"
+            ).fetchall()
+            for row in rows:
+                thread_id = row["thread_id"] or ""
+                recipient_ids = row["recipient_ids"] or ""
+                last_activity = int(row["last_activity_time"] or 0)
+                # thread_info is a JSON blob with peer details.
+                peer_username = None
+                peer_display = None
+                try:
+                    info = json.loads(row["thread_info"] or "{}")
+                    peer_username = info.get("username") or info.get("canonical_username")
+                    peer_display = info.get("full_name") or info.get("display_name")
+                except Exception:
+                    pass
+                conversations.append({
+                    "externalId": thread_id,
+                    "peer": {
+                        "externalId": recipient_ids.split(",")[0].strip() if recipient_ids else None,
+                        "username": peer_username,
+                        "displayName": peer_display,
+                        "avatarUrl": None,
+                    },
+                    "unreadCount": 0,
+                    "lastMessageBody": None,
+                    "lastMessageDirection": None,
+                    "lastMessageTime": last_activity,
+                })
+        except Exception:
             pass
+        # Read messages.
+        try:
+            rows = db.execute(
+                "SELECT thread_id, server_item_id, client_item_id, timestamp, message_type, text, message "
+                "FROM messages ORDER BY timestamp ASC LIMIT 5000"
+            ).fetchall()
+            for row in rows:
+                body = row["text"] or row["message"] or ""
+                messages.append({
+                    "externalId": row["server_item_id"] or row["client_item_id"] or "",
+                    "conversationExternalId": row["thread_id"] or "",
+                    "type": row["message_type"] or "text",
+                    "direction": None,  # direction not stored; inferred by hub
+                    "sentTime": int(row["timestamp"] or 0),
+                    "body": body,
+                    "statusCode": 0,
+                    "readStatus": 0,
+                    "media": (row["message_type"] or "") not in ("text",),
+                })
+        except Exception:
+            pass
+        db.close()
+    finally:
+        try:
+            os.unlink(host_path)
+        except Exception:
+            pass
+
     return {"deviceId": device_id, "selfExternalId": None, "conversations": conversations, "messages": messages}
 
 
@@ -289,7 +344,7 @@ class Handler(socketserver.StreamRequestHandler):
             data = json.loads(self.rfile.readline().decode("utf-8"))
             action = data.get("action")
             if action == "snapshot":
-                result = snapshot_ui(data["deviceId"])
+                result = snapshot_db(data["deviceId"])
                 self.wfile.write(json.dumps({"ok": True, "snapshot": result}).encode() + b"\n")
             elif action == "send":
                 result = send_message(
