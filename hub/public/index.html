@@ -12,20 +12,17 @@
     <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
       <div class="brand"><span class="brandMark" aria-hidden="true">R</span><div><strong>RealOmni</strong><span>Operations console</span></div></div>
       <nav class="navList">
-        <button class="navItem active" data-view="overview" aria-current="page"><span class="navIcon">⌂</span><span>Overview</span></button>
-        <p class="navLabel">Operations</p>
-        <button class="navItem" data-view="inbox"><span class="navIcon">▥</span><span>Unified Inbox</span></button>
-        <button class="navItem" data-view="discovery"><span class="navIcon">⌖</span><span>Discovery</span></button>
-        <button class="navItem" data-view="content"><span class="navIcon">▦</span><span>Content Library</span></button>
-        <button class="navItem" data-view="devices"><span class="navIcon">▣</span><span>ReDroid Fleet</span></button>
-        <button class="navItem" data-view="assignments"><span class="navIcon">⇄</span><span>Assignments</span></button>
-        <button class="navItem" data-view="login"><span class="navIcon">▤</span><span>Supervised Login</span></button>
-        <button class="navItem" data-view="accounts"><span class="navIcon">◎</span><span>Accounts</span></button>
-        <button class="navItem" data-view="proxies"><span class="navIcon">◇</span><span>Proxies</span></button>
-        <button class="navItem" data-view="activity"><span class="navIcon">≋</span><span>Activity</span></button>
-        <p class="navLabel">Extensions</p>
-        <button class="navItem" data-view="integrations"><span class="navIcon">✦</span><span>Assistant & integrations</span></button>
-        <a class="navItem commandLabLink" href="/owner/" title="Command Lab — requires separate credentials" aria-label="Open Command Lab — separate credentials required"><span class="navIcon" aria-hidden="true">⌘</span><span>Command Lab</span></a>
+        <button class="navItem active" data-view="overview" aria-current="page"><span>Dashboard</span></button>
+        <button class="navItem" data-view="inbox"><span>Messages</span></button>
+        <button class="navItem" data-view="discovery"><span>Leads</span></button>
+        <button class="navItem" data-view="content"><span>Content</span></button>
+        <button class="navItem" data-view="devices"><span>Phones</span></button>
+        <button class="navItem" data-view="login"><span>Device Control</span></button>
+        <button class="navItem" data-view="accounts"><span>Accounts</span></button>
+        <button class="navItem" data-view="proxies"><span>Proxies</span></button>
+        <button class="navItem" data-view="activity"><span>Activity</span></button>
+        <button class="navItem" data-view="integrations"><span>AI</span></button>
+        <a class="navItem commandLabLink" href="/owner/" title="Admin — requires separate credentials" aria-label="Open Admin — separate credentials required"><span>Admin</span></a>
       </nav>
       <div class="sidebarFoot">
         <div class="controlPlane"><span class="pulseDot"></span><div><strong>Control plane</strong><span>GCP ReDroid fleet</span></div></div>
@@ -46,7 +43,7 @@
 
       <main class="mainCanvas" id="inventory">
         <section class="appView active" data-view-panel="overview" aria-labelledby="overviewHeading">
-          <div class="pageHead"><div><p class="eyebrow">TODAY</p><h1 id="overviewHeading">Your work</h1><p class="sub">People waiting on a reply, and anything stopping work.</p></div><div class="pageActions"><button id="syncDevices" class="ghost">Sync messages</button><button id="refreshInventory" class="primary">Refresh</button></div></div>
+          <div class="pageHead"><div><p class="eyebrow">TODAY</p><h1 id="overviewHeading">Dashboard</h1><p class="sub">People waiting on a reply, and anything stopping work.</p></div><div class="pageActions"><button id="syncDevices" class="ghost">Sync messages</button><button id="refreshInventory" class="primary">Refresh</button></div></div>
           <div id="workProblems"></div>
           <div id="workQueue" class="loadingState">Loading your work…</div>
           <div id="inventoryCounts" class="counts" hidden></div>
@@ -56,7 +53,7 @@
         </section>
         <section class="appView inboxView" data-view-panel="inbox" aria-labelledby="inboxHeading" hidden>
           <div class="pageHead inboxPageHead">
-            <div><div class="inboxTitleLine"><p class="eyebrow">CONVERSATION OPERATIONS</p><span class="inboxScope">TikTok · native ReDroid</span></div><h1 id="inboxHeading">Unified Inbox</h1><p class="sub">Work conversations read from the authenticated account profile loaded on its assigned ReDroid phone.</p></div>
+            <div><div class="inboxTitleLine"><p class="eyebrow">CONVERSATION OPERATIONS</p><span class="inboxScope">TikTok · native ReDroid</span></div><h1 id="inboxHeading">Messages</h1><p class="sub">Work conversations read from the authenticated account profile loaded on its assigned ReDroid phone.</p></div>
             <div class="pageActions"><span id="inboxStaleState" class="inboxFreshness">Not synchronized</span><button id="syncTikTokInbox" class="primary" type="button">Sync TikTok</button></div>
           </div>
           <div class="inboxBindingRail" aria-label="Selected conversation identity binding"><span><b>ACCOUNT</b><strong id="bindingAccount">No account selected</strong></span><i aria-hidden="true">→</i><span><b>CONVERSATION</b><strong id="bindingConversation">Choose a thread</strong></span><i aria-hidden="true">→</i><span><b>ACCOUNT PROFILE</b><strong id="bindingProfile">Pending selection</strong></span><i aria-hidden="true">→</i><span><b>EXECUTION CONTEXT</b><strong id="bindingExecution">Approval gated</strong></span></div>
@@ -94,7 +91,7 @@
 
         <section class="appView discoveryView" data-view-panel="discovery" aria-labelledby="discoveryHeading" hidden>
           <div class="pageHead discoveryHead">
-            <div><p class="eyebrow">PLATFORM-NEUTRAL ACQUISITION</p><h1 id="discoveryHeading">Discovery</h1><p class="sub">Collect platform results through a bound account, deduplicate them permanently, and qualify the right findings into Omni leads.</p></div>
+            <div><p class="eyebrow">PLATFORM-NEUTRAL ACQUISITION</p><h1 id="discoveryHeading">Leads</h1><p class="sub">Collect platform results through a bound account, deduplicate them permanently, and qualify the right findings into Omni leads.</p></div>
             <div class="pageActions"><span id="discoveryFreshness" class="discoveryFreshness"><i aria-hidden="true"></i><span>Not loaded</span></span><button id="refreshDiscovery" class="primary" type="button">Refresh discovery</button></div>
           </div>
 
@@ -155,7 +152,7 @@
 
         <section class="appView contentLibraryView" data-view-panel="content" aria-labelledby="contentLibraryHeading" hidden>
           <div class="pageHead contentLibraryHead">
-            <div><p class="eyebrow">SHARED OPERATOR MATERIALS</p><h1 id="contentLibraryHeading">Shared Content Library</h1><p class="sub">Find approved messages, captions, notes, and media without leaving the active workflow.</p></div>
+            <div><p class="eyebrow">SHARED OPERATOR MATERIALS</p><h1 id="contentLibraryHeading">Content</h1><p class="sub">Find approved messages, captions, notes, and media without leaving the active workflow.</p></div>
             <div class="pageActions"><span id="contentLibraryCount" class="contentLibraryCount">— items</span><button id="uploadContentAsset" type="button">Upload file</button><button id="createContentItem" class="primary" type="button">Create text item</button></div>
           </div>
           <div class="contentSafetyNote" role="note"><span aria-hidden="true">SAFE</span><p><strong>Selection is draft-only.</strong> Choosing library content never sends, posts, comments, or uploads to a platform by itself.</p></div>
@@ -176,7 +173,7 @@
         </section>
 
         <section class="appView" data-view-panel="devices" aria-labelledby="devicesHeading" hidden>
-          <div class="pageHead"><div><p class="eyebrow">REDROID FLEET</p><h1 id="devicesHeading">ReDroid Fleet</h1><p class="sub">GCP ReDroid workers only: identity, boot, ADB bridge, Super Proxy lockdown, assignment, and launch readiness.</p></div><button id="openAllCommands" class="ghost">Control policy</button></div>
+          <div class="pageHead"><div><p class="eyebrow">REDROID FLEET</p><h1 id="devicesHeading">Phones</h1><p class="sub">GCP ReDroid workers only: identity, boot, ADB bridge, Super Proxy lockdown, assignment, and launch readiness.</p></div><button id="openAllCommands" class="ghost">Control policy</button></div>
           <p class="bindingExplainer" role="note">A1/A2 labels identify account profiles; live execution runs on assigned ReDroid devices.</p>
           <div class="sectionSplit">
             <article class="surface liveDevices"><div class="sectionHead"><div><p class="eyebrow">LIVE ADB</p><h2>Registered ReDroid</h2></div><span class="metadata">Personal-computer emulators are ignored</span></div><div id="devices" class="items loadingState">Discovering ReDroid devices…</div></article>
@@ -194,7 +191,7 @@
         </section>
 
         <section class="appView loginView" data-view-panel="login" aria-labelledby="loginHeading" hidden>
-          <div class="pageHead loginPageHead"><div><p class="eyebrow">SECURE SESSION WORKSPACE</p><h1 id="loginHeading">Supervised Login</h1><p class="sub">Complete TikTok and Instagram sign-in with a human in control. Credentials are write-only; CAPTCHA and 2FA are never automated.</p></div><span id="loginOverallState" class="tag warn">Choose assignment</span></div>
+          <div class="pageHead loginPageHead"><div><p class="eyebrow">SECURE SESSION WORKSPACE</p><h1 id="loginHeading">Device Control</h1><p class="sub">Complete TikTok and Instagram sign-in with a human in control. Credentials are write-only; CAPTCHA and 2FA are never automated.</p></div><span id="loginOverallState" class="tag warn">Choose assignment</span></div>
           <div class="loginAssignmentBar surface">
             <label>Active ReDroid assignment<select id="loginAssignment"><option value="">Choose an assignment</option></select></label>
             <div id="loginAssignmentSummary" class="loginAssignmentSummary" aria-live="polite">Select an assignment to bind every action to one account, device, and proxy.</div>
