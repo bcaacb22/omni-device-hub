@@ -74,6 +74,8 @@
   let liveView = null; // live scrcpy H.264 stream view
 
   function startLiveView(deviceId) {
+    // Don't restart if already streaming this device.
+    if (liveView && liveView.deviceId === deviceId && liveView.running) return;
     stopLiveView();
     const canvas = pick('#deviceScreenCanvas');
     if (!canvas || !window.DeviceView) return;
@@ -691,8 +693,10 @@
     const eligible = eligibleLoginAssignments();
     select.innerHTML = '<option value="">Choose an assignment</option>' + eligible.map(assignment =>
       `<option value="${assignment.id}">${escape(assignment.accountPlatform)} · ${escape(assignment.accountUsername || `account ${assignment.accountId}`)} · device ${escape(assignment.deviceId)}</option>`).join('');
+    // Auto-select the first eligible assignment so the live view starts immediately.
     if (loginAssignmentId && eligible.some(item => item.id === loginAssignmentId)) select.value = String(loginAssignmentId);
-    else if (loginAssignmentId) loginAssignmentId = null;
+    else if (eligible.length) { loginAssignmentId = eligible[0].id; select.value = String(loginAssignmentId); }
+    else loginAssignmentId = null;
 
     const assignment = selectedLoginAssignment();
     const account = loginAccount(assignment);
@@ -749,6 +753,8 @@
     pick('#loginOverallState').textContent = ready ? 'Session ready' : hasSelection ? 'Operator action required' : 'Choose assignment';
     pick('#loginGatedLaunch').textContent = `3. ${SOCIAL_LAUNCH[assignment?.accountPlatform]?.label || 'Gated launch'}`;
     pick('#loginGatedLaunch').className = ready ? 'primary' : 'ghost';
+    // Start the live Android view automatically once an assignment is selected.
+    if (assignment?.deviceId) startLiveView(assignment.deviceId);
   }
 
   async function refreshLoginScreen(quiet = false) {
