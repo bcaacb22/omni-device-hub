@@ -71,6 +71,38 @@
   let screenRefreshInFlight = false;
   let screenCaptureBinding = null;
   let screenCaptureExpiryTimer = null;
+  let liveView = null; // live scrcpy H.264 stream view
+
+  function startLiveView(deviceId) {
+    stopLiveView();
+    const canvas = pick('#deviceScreenCanvas');
+    if (!canvas || !window.DeviceView) return;
+    pick('#deviceScreenEmpty').hidden = true;
+    liveView = new window.DeviceView({
+      deviceId,
+      canvas,
+      onStatus: state => {
+        const dot = pick('#screenLiveDot');
+        const observed = pick('#screenObservedAt');
+        if (state === 'live') {
+          dot.classList.remove('off');
+          observed.textContent = 'Live';
+        } else if (state === 'connecting') {
+          observed.textContent = 'Connecting…';
+        } else if (state === 'unsupported') {
+          observed.textContent = 'Live video unsupported in this browser';
+        } else if (String(state).startsWith('error')) {
+          dot.classList.add('off');
+          observed.textContent = 'Stream error';
+        }
+      }
+    });
+    liveView.start({ width: 720, height: 1600, bitrate: 2500000 });
+  }
+
+  function stopLiveView() {
+    if (liveView) { try { liveView.stop(); } catch {} liveView = null; }
+  }
 
   const relative = value => {
     if (!value) return 'never';
@@ -220,10 +252,9 @@
     screenDimensions = null;
     screenCaptureBinding = null;
     clearTimeout(screenCaptureExpiryTimer);
-    pick('#deviceScreen').hidden = true;
-    pick('#deviceScreen').removeAttribute('src');
+    stopLiveView();
     pick('#deviceScreenEmpty').hidden = false;
-    pick('#deviceScreenEmpty').innerHTML = '<strong>Screen unavailable</strong><small>Choose an assignment, then refresh the device screen.</small>';
+    pick('#deviceScreenEmpty').innerHTML = '<strong>Screen unavailable</strong><small>Choose an assignment to start the live view.</small>';
     pick('#screenLiveDot').classList.add('off');
     pick('#screenObservedAt').textContent = 'No screen captured';
   }
@@ -239,12 +270,8 @@
     clearLoginScreen();
     showView('login');
     renderSupervisedLogin();
-    const autoRefresh = pick('#autoRefreshScreen');
-    autoRefresh.checked = true;
-    clearInterval(screenRefreshTimer);
-    screenRefreshTimer = setInterval(() => refreshLoginScreen(true), 30000);
-    setLoginStatus('Opening live console', 'The assignment is selected. Capturing a fresh Android screen now.');
-    await refreshLoginScreen();
+    setLoginStatus('Opening live console', 'The assignment is selected. Starting the live Android view.');
+    startLiveView(deviceId);
   }
 
   function renderDevices() {
@@ -522,6 +549,7 @@
         </div>
         <div class="recordSide">
           <span class="tag ${assignment.launchState === 'READY' ? 'good' : 'bad'}">${escape(assignment.launchState)}</span>
+          ${assignment.launchState !== 'READY' && assignment.deviceId ? `<button data-recheck="${assignment.id}" data-recheck-device="${assignment.deviceId}" data-recheck-proxy="${assignment.proxyId || ''}" class="ghost" title="Re-run the Android safety inspection and proxy health check, then refresh.">Re-run checks</button>` : ''}
           ${assignment.deviceId ? `<button data-open-assignment-device="${assignment.deviceId}" class="primary" aria-label="Open Device for ${escape(profileIdentity(assignment))}">Open Device</button>` : ''}
           ${launch && assignment.deviceId ? `<button
             data-launch-device="${assignment.deviceId}"
@@ -713,7 +741,6 @@
     pick('#fillLoginPassword').disabled = !hasSelection || !account?.hasCredentials;
     pick('#fillLoginTotp').disabled = !hasSelection || !account?.hasTotp;
     pick('#loginGatedLaunch').disabled = !hasSelection || !loginPackage(assignment);
-    pick('#deviceViewport').disabled = !hasSelection || !screenDimensions;
     pick('#credentialState').className = `tag ${CREDENTIAL_TONES[credentialState] || ''}`;
     pick('#credentialState').textContent = account?.credentialStateLabel || CREDENTIAL_FALLBACK_LABELS[credentialState] || 'Credentials missing';
     pick('#loginGateState').className = `tag ${ready ? 'good' : 'bad'}`;
@@ -725,42 +752,9 @@
   }
 
   async function refreshLoginScreen(quiet = false) {
+    // The live scrcpy view is continuous; "refresh" just restarts it.
     const assignment = selectedLoginAssignment();
-    if (!assignment?.deviceId) return;
-    if (screenRefreshInFlight) return;
-    screenRefreshInFlight = true;
-    const button = pick('#refreshScreen');
-    if (!quiet) setLoginBusy(button, true, 'Refresh screen');
-    try {
-      const result = await request(`/api/inventory/devices/${assignment.deviceId}/screen`, null, 'GET');
-      screenDimensions = { width: Number(result.width), height: Number(result.height) };
-      screenCaptureBinding = { assignmentId: assignment.id, deviceId: assignment.deviceId, capturedAt: Date.now() };
-      clearTimeout(screenCaptureExpiryTimer);
-      screenCaptureExpiryTimer = setTimeout(() => renderSupervisedLogin(), 60000);
-      const image = pick('#deviceScreen');
-      image.src = `data:${result.mimeType || 'image/png'};base64,${result.imageBase64}`;
-      image.hidden = false;
-      pick('#deviceScreenEmpty').hidden = true;
-      pick('#deviceViewport').disabled = false;
-      pick('#screenLiveDot').classList.remove('off');
-      pick('#screenObservedAt').textContent = `Captured ${relative(result.observedAt)}`;
-      renderSupervisedLogin();
-      if (!quiet) setLoginStatus('Screen refreshed', 'Click the image to tap, or continue the sign-in manually.', 'good');
-    } catch (error) {
-      screenDimensions = null;
-      screenCaptureBinding = null;
-      clearTimeout(screenCaptureExpiryTimer);
-      pick('#deviceScreen').hidden = true;
-      pick('#deviceScreen').removeAttribute('src');
-      pick('#deviceScreenEmpty').hidden = false;
-      pick('#deviceScreenEmpty').innerHTML = `<strong>Screen temporarily unavailable</strong><small>${escape(error.message)} Selected assignment retained. Use Refresh screen to retry.</small>`;
-      pick('#screenLiveDot').classList.add('off');
-      renderSupervisedLogin();
-      if (!quiet) setLoginStatus('Screen unavailable', error.message, 'bad');
-    } finally {
-      screenRefreshInFlight = false;
-      if (!quiet) setLoginBusy(button, false, 'Refresh screen');
-    }
+    if (assignment?.deviceId) startLiveView(assignment.deviceId);
   }
 
   async function loginInput(action, extra = {}) {
@@ -776,84 +770,31 @@
     pick('#autoRefreshScreen').checked = false;
     clearLoginScreen();
     renderSupervisedLogin();
-    setLoginStatus(loginAssignmentId ? 'Assignment selected' : 'Waiting for an assignment', loginAssignmentId ? 'Refresh the screen and work through the readiness rail.' : 'The next safe action will appear here.');
-  };
-  pick('#refreshScreen').onclick = () => refreshLoginScreen();
-  pick('#autoRefreshScreen').onchange = event => {
-    clearInterval(screenRefreshTimer);
-    screenRefreshTimer = event.target.checked ? setInterval(() => refreshLoginScreen(true), 30000) : null;
-    setLoginStatus(event.target.checked ? 'Auto refresh enabled' : 'Auto refresh stopped', event.target.checked ? 'The device image updates every thirty seconds without overlapping captures.' : 'Use Refresh screen for a new capture.');
-  };
-  // Pointer geometry for the live screen. The image is letterboxed to fit, so a
-  // click has to be scaled back into Android's own coordinate space.
-  function viewportPoint(event) {
-    const image = pick('#deviceScreen');
-    const rect = image.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-    if (event.clientX < rect.left || event.clientX > rect.right) return null;
-    if (event.clientY < rect.top || event.clientY > rect.bottom) return null;
-    return {
-      x: Math.round((event.clientX - rect.left) / rect.width * screenDimensions.width),
-      y: Math.round((event.clientY - rect.top) / rect.height * screenDimensions.height),
-      localX: event.clientX - rect.left,
-      localY: event.clientY - rect.top
-    };
-  }
-
-  // A press that moves is a swipe, a press that does not is a tap. Without this the
-  // console could only tap, so feeds could not be scrolled and nothing could be
-  // dragged. The threshold is in Android pixels so it behaves the same at any
-  // display size.
-  const DRAG_THRESHOLD_PX = 24;
-  let dragOrigin = null;
-
-  // Browsers start a native image drag on mousedown, which swallows pointerup and
-  // would make every swipe silently do nothing.
-  pick('#deviceScreen').ondragstart = () => false;
-
-  pick('#deviceViewport').onpointerdown = event => {
-    if (!screenDimensions) return;
-    const point = viewportPoint(event);
-    if (!point) return;
-    dragOrigin = { ...point, at: Date.now() };
-    pick('#deviceViewport').setPointerCapture?.(event.pointerId);
-  };
-
-  pick('#deviceViewport').onpointercancel = () => { dragOrigin = null; };
-
-  pick('#deviceViewport').onpointerup = async event => {
-    if (!screenDimensions || !dragOrigin) return;
-    const start = dragOrigin;
-    dragOrigin = null;
-    pick('#deviceViewport').releasePointerCapture?.(event.pointerId);
-    const end = viewportPoint(event) || start;
-    const travelled = Math.hypot(end.x - start.x, end.y - start.y);
-
-    if (travelled < DRAG_THRESHOLD_PX) {
-      const marker = pick('#tapMarker');
-      marker.style.left = `${start.localX}px`; marker.style.top = `${start.localY}px`; marker.classList.add('show');
-      setTimeout(() => marker.classList.remove('show'), 450);
-      try { await loginInput('tap', { x: start.x, y: start.y }); setLoginStatus('Tap sent', `Android coordinate ${start.x}, ${start.y}.`, 'good'); setTimeout(() => refreshLoginScreen(true), 450); }
-      catch (error) { setLoginStatus('Tap failed', error.message, 'bad'); }
-      return;
+    const assignment = selectedLoginAssignment();
+    if (assignment?.deviceId) {
+      setLoginStatus('Assignment selected', 'Starting the live Android view.');
+      startLiveView(assignment.deviceId);
+    } else {
+      setLoginStatus('Waiting for an assignment', 'The next safe action will appear here.');
     }
-
-    // Match the gesture's real duration so Android reads a flick as a flick and a
-    // slow drag as a drag; a fixed duration turns every swipe into the same fling.
-    const durationMs = Math.min(Math.max(Date.now() - start.at, 60), 1200);
-    try {
-      await loginInput('swipe', { x1: start.x, y1: start.y, x2: end.x, y2: end.y, durationMs });
-      setLoginStatus('Swipe sent', `${start.x}, ${start.y} to ${end.x}, ${end.y} over ${durationMs}ms.`, 'good');
-      setTimeout(() => refreshLoginScreen(true), 600);
-    } catch (error) { setLoginStatus('Swipe failed', error.message, 'bad'); }
   };
+  pick('#refreshScreen').onclick = () => {
+    const assignment = selectedLoginAssignment();
+    if (assignment?.deviceId) startLiveView(assignment.deviceId);
+  };
+  pick('#autoRefreshScreen').onchange = event => {
+    // Live view is continuous; auto-refresh is no longer needed.
+    pick('#autoRefreshScreen').checked = false;
+  };
+  // Pointer input (tap, swipe, drag) is handled by the live DeviceView on the
+  // canvas. These buttons send device commands and text to the selected device.
   for (const [id, action] of [['loginWake', 'wake'], ['loginBack', 'back'], ['loginHome', 'home']]) pick(`#${id}`).onclick = async () => {
-    try { await loginInput(action); setLoginStatus(`${action[0].toUpperCase()}${action.slice(1)} sent`, 'The command was sent to the selected device.', 'good'); setTimeout(() => refreshLoginScreen(true), 400); }
+    try { await loginInput(action); setLoginStatus(`${action[0].toUpperCase()}${action.slice(1)} sent`, 'The command was sent to the selected device.', 'good'); }
     catch (error) { setLoginStatus('Device command failed', error.message, 'bad'); }
   };
   pick('#sendLoginText').onclick = async () => {
     const input = pick('#loginTextInput'); if (!input.value) return;
-    try { await loginInput('text', { text: input.value }); input.value = ''; setLoginStatus('Text sent', 'The local entry field was cleared.', 'good'); setTimeout(() => refreshLoginScreen(true), 400); }
+    try { await loginInput('text', { text: input.value }); input.value = ''; setLoginStatus('Text sent', 'The local entry field was cleared.', 'good'); }
     catch (error) { setLoginStatus('Text entry failed', error.message, 'bad'); }
   };
   pick('#clearCredentialsForm').onclick = () => { pick('#loginPassword').value = ''; pick('#loginTotp').value = ''; setLoginStatus('Credential form cleared', 'No stored credential was changed.'); };
