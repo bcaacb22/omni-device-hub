@@ -8,7 +8,10 @@ a live phone (NewOmni/.tmp/direct.db) is never committed - it holds live user da
 import importlib.util
 import json
 from pathlib import Path
+import sqlite3
+import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -110,6 +113,74 @@ class FindSentMessageTests(unittest.TestCase):
 
     def test_verification_sentinel_value(self):
         self.assertEqual(ig.VERIFICATION, 'native-instagram-direct-db')
+
+
+class SnapshotFailureTests(unittest.TestCase):
+    """An outage must never look like an empty inbox.
+
+    A terminated worker VM once produced a 'successful' sync reporting 0
+    conversations because the ADB failure was swallowed. These lock that out.
+    """
+
+    def test_unreachable_device_raises_instead_of_reporting_zero(self):
+        with patch.object(ig, 'adb', side_effect=RuntimeError('device offline')):
+            with self.assertRaises(RuntimeError):
+                ig.snapshot_db(28)
+
+    def test_missing_direct_db_on_device_raises(self):
+        with patch.object(ig, 'adb', return_value=''), \
+             patch.object(ig, 'run', side_effect=RuntimeError('adb pull failed')):
+            with self.assertRaises(RuntimeError):
+                ig.snapshot_db(28)
+
+    def test_schema_drift_raises_instead_of_reporting_zero(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'drift.db'
+            db = sqlite3.connect(str(path))
+            db.execute('CREATE TABLE session (user_id TEXT, value TEXT)')
+            db.execute('INSERT INTO session VALUES (?, ?)', (SELF, '{}'))
+            db.execute('CREATE TABLE threads (thread_id TEXT, recipient_ids TEXT,'
+                       ' last_activity_time INTEGER, is_unread_badging INTEGER, thread_info TEXT)')
+            db.commit(); db.close()
+            # `messages` is absent - an Instagram schema change, not an empty inbox.
+            with self.assertRaises(sqlite3.OperationalError):
+                ig.parse_direct_db(str(path))
+
+    def test_genuinely_empty_inbox_still_reports_zero(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'empty.db'
+            db = sqlite3.connect(str(path))
+            db.execute('CREATE TABLE session (user_id TEXT, value TEXT)')
+            db.execute('INSERT INTO session VALUES (?, ?)', (SELF, '{}'))
+            db.execute('CREATE TABLE threads (thread_id TEXT, recipient_ids TEXT,'
+                       ' last_activity_time INTEGER, is_unread_badging INTEGER, thread_info TEXT)')
+            db.execute('CREATE TABLE messages (thread_id TEXT, server_item_id TEXT,'
+                       ' client_item_id TEXT, timestamp INTEGER, message_type TEXT,'
+                       ' text TEXT, message TEXT)')
+            db.commit(); db.close()
+            snap = ig.parse_direct_db(str(path))
+            self.assertEqual(snap['selfExternalId'], SELF)
+            self.assertEqual(snap['conversations'], [])
+            self.assertEqual(snap['messages'], [])
+
+    def test_malformed_row_does_not_void_the_snapshot(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'partial.db'
+            db = sqlite3.connect(str(path))
+            db.execute('CREATE TABLE session (user_id TEXT, value TEXT)')
+            db.execute('INSERT INTO session VALUES (?, ?)', (SELF, '{}'))
+            db.execute('CREATE TABLE threads (thread_id TEXT, recipient_ids TEXT,'
+                       ' last_activity_time INTEGER, is_unread_badging INTEGER, thread_info TEXT)')
+            db.execute('CREATE TABLE messages (thread_id TEXT, server_item_id TEXT,'
+                       ' client_item_id TEXT, timestamp INTEGER, message_type TEXT,'
+                       ' text TEXT, message TEXT)')
+            db.execute('INSERT INTO messages VALUES (?,?,?,?,?,?,?)',
+                       ('T1', 'S1', None, 1, 'text', 'good', 'not json at all'))
+            db.commit(); db.close()
+            snap = ig.parse_direct_db(str(path))
+            self.assertEqual(len(snap['messages']), 1)
+            self.assertEqual(snap['messages'][0]['body'], 'good')
+            self.assertIsNone(snap['messages'][0]['direction'])
 
 
 if __name__ == '__main__':
