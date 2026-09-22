@@ -23,6 +23,10 @@ if (Test-Path $stagedData) { Remove-Item $stagedData -Recurse -Force }
 $stagedTests = Join-Path $staging 'hub\tests'
 if (Test-Path $stagedTests) { Remove-Item $stagedTests -Recurse -Force }
 Copy-Item (Join-Path $repo 'scripts\worker') (Join-Path $staging 'scripts\worker') -Recurse -Force
+# Worker tests are not part of the deployed payload, and their fixtures must never
+# reach a production host (the secret guard below rejects any .db in the payload).
+$stagedWorkerTests = Join-Path $staging 'scripts\worker\tests'
+if (Test-Path $stagedWorkerTests) { Remove-Item $stagedWorkerTests -Recurse -Force }
 
 # Publish the home connector as a small authenticated download so a Linux host
 # does not need a checkout of this repository before it can enroll.
