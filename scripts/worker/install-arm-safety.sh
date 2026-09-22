@@ -13,7 +13,9 @@ for script in "$SOURCE"/scripts/worker/*.sh "$SOURCE/redroid/enforcer/entrypoint
 done
 docker image inspect omni-egress-enforcer:2 >/dev/null
 command -v nft >/dev/null
-systemctl stop omni-phones.service
+# Tolerate a first-time provision: the supervisor is installed below and does not
+# exist yet. `stop` on an unloaded unit fails, and set -e would abort the install.
+systemctl stop omni-phones.service 2>/dev/null || true
 shopt -s nullglob
 for config in /etc/realomni/phones.d/*.env; do
   phone=$(basename "$config" .env)
@@ -31,10 +33,23 @@ done
 files=(/etc/realomni /etc/systemd/system/omni-phones.service
        /usr/local/bin/omni*.sh /usr/local/bin/launch-identity-device.sh
        /usr/local/bin/launch-egress-enforcer.sh)
-tar -czf "$BACKUP/config-and-scripts.tar.gz" "${files[@]}"
+# A first-time provision has no prior config to preserve. Back up only what
+# exists so the install cannot abort on an absent path.
+existing=()
+shopt -s nullglob
+for candidate in "${files[@]}"; do
+  [[ -e "$candidate" ]] && existing+=("$candidate")
+done
+if ((${#existing[@]})); then
+  tar -czf "$BACKUP/config-and-scripts.tar.gz" "${existing[@]}"
+fi
 nft list ruleset >"$BACKUP/firewall.nft"
-sha256sum "$BACKUP"/*.tar.gz >"$BACKUP/SHA256SUMS"
-sha256sum -c "$BACKUP/SHA256SUMS" >/dev/null
+shopt -s nullglob
+backups=("$BACKUP"/*.tar.gz)
+if ((${#backups[@]})); then
+  sha256sum "${backups[@]}" >"$BACKUP/SHA256SUMS"
+  sha256sum -c "$BACKUP/SHA256SUMS" >/dev/null
+fi
 for name in omni-host-guard.py omni-readiness.py omni-ready.sh omni-phone-up.sh \
             omni-phones-up.sh launch-identity-device.sh launch-egress-enforcer.sh; do
   install -m 0755 "$SOURCE/scripts/worker/$name" "/usr/local/bin/$name"

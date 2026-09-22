@@ -59,6 +59,46 @@ def adb(device_id, *args, timeout=60, binary=False):
     return run(["/usr/bin/adb", "-s", SERIALS[device_id], *map(str, args)], timeout=timeout, binary=binary)
 
 
+def adb_uid(device_id):
+    """The uid adbd is currently running as, or None when it cannot be read."""
+    try:
+        output = adb(device_id, "shell", "id -u", timeout=20).strip()
+    except Exception:
+        return None
+    return int(output) if output.isdigit() else None
+
+
+def ensure_adb_root(device_id):
+    """Instagram's direct.db lives in another app's private directory, which the
+    default shell uid cannot read, so the worker needs adbd running as root.
+
+    Root is per-adbd-instance: a phone container or VM restart returns adbd to
+    uid 2000 and every snapshot would then fail. Asking for root unconditionally
+    would restart adbd on every call and disrupt work in flight, so check the
+    uid first. `adb root` exits 0 even on images that refuse it, so the uid is
+    re-read afterwards rather than trusting the command's status.
+    """
+    if adb_uid(device_id) == 0:
+        return
+    try:
+        run(["/usr/bin/adb", "-s", SERIALS[device_id], "root"], timeout=30)
+    except Exception:
+        pass
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            run(["/usr/bin/adb", "-s", SERIALS[device_id], "wait-for-device"], timeout=10)
+        except Exception:
+            pass
+        if adb_uid(device_id) == 0:
+            return
+        time.sleep(1)
+    raise RuntimeError(
+        f"adbd on device {device_id} is not running as root; Instagram's direct.db "
+        "cannot be read. The image must be debuggable for `adb root` to apply."
+    )
+
+
 def bounds(node):
     match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     require(match, "Android control bounds are unavailable.")
@@ -322,6 +362,7 @@ def fetch_direct_db(device_id, dest_dir):
     """
     local_tmp = f"/data/local/tmp/omni-direct-{os.getpid()}.db"
     copied = []
+    ensure_adb_root(device_id)
     try:
         for suffix in ("", "-wal", "-shm"):
             try:

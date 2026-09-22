@@ -123,12 +123,16 @@ class SnapshotFailureTests(unittest.TestCase):
     """
 
     def test_unreachable_device_raises_instead_of_reporting_zero(self):
-        with patch.object(ig, 'adb', side_effect=RuntimeError('device offline')):
+        # ensure_adb_root has its own tests; stubbed so this one fails fast
+        # instead of burning the root-establishment deadline.
+        with patch.object(ig, 'ensure_adb_root'), \
+             patch.object(ig, 'adb', side_effect=RuntimeError('device offline')):
             with self.assertRaises(RuntimeError):
                 ig.snapshot_db(28)
 
     def test_missing_direct_db_on_device_raises(self):
-        with patch.object(ig, 'adb', return_value=''), \
+        with patch.object(ig, 'ensure_adb_root'), \
+             patch.object(ig, 'adb', return_value=''), \
              patch.object(ig, 'run', side_effect=RuntimeError('adb pull failed')):
             with self.assertRaises(RuntimeError):
                 ig.snapshot_db(28)
@@ -181,6 +185,53 @@ class SnapshotFailureTests(unittest.TestCase):
             self.assertEqual(len(snap['messages']), 1)
             self.assertEqual(snap['messages'][0]['body'], 'good')
             self.assertIsNone(snap['messages'][0]['direction'])
+
+
+class EnsureAdbRootTests(unittest.TestCase):
+    """direct.db lives in another app's private dir, so adbd must be root.
+
+    Root does not survive a phone container or VM restart; without this the
+    snapshot silently returns nothing and the gate looks healthy while unreadable.
+    """
+
+    def test_no_root_call_when_already_root(self):
+        calls = []
+        with patch.object(ig, 'adb', return_value='0'), \
+             patch.object(ig, 'run', side_effect=lambda *a, **k: calls.append(a)):
+            ig.ensure_adb_root(28)
+        self.assertEqual(calls, [], 'a rooted adbd must not be restarted')
+
+    def test_requests_root_when_adbd_is_shell_uid(self):
+        uids = iter(['2000', '2000', '0'])
+        clock = iter([0, 1, 2, 3, 4])
+        with patch.object(ig, 'adb', side_effect=lambda *a, **k: next(uids)), \
+             patch.object(ig, 'run', return_value='') as mock_run, \
+             patch.object(ig.time, 'sleep'), \
+             patch.object(ig.time, 'monotonic', side_effect=lambda: next(clock, 4)):
+            ig.ensure_adb_root(28)
+        argv = [call.args[0] for call in mock_run.call_args_list]
+        self.assertTrue(any('root' in command for command in argv),
+                        'adbd at uid 2000 must be asked to become root')
+
+    def test_raises_when_image_refuses_root(self):
+        # `adb root` exits 0 even where it is refused, so the uid must be re-read.
+        clock = iter([0, 1, 2, 100])
+        with patch.object(ig, 'adb', return_value='2000'), \
+             patch.object(ig, 'run', return_value=''), \
+             patch.object(ig.time, 'sleep'), \
+             patch.object(ig.time, 'monotonic', side_effect=lambda: next(clock, 100)):
+            with self.assertRaises(RuntimeError) as ctx:
+                ig.ensure_adb_root(28)
+        self.assertIn('not running as root', str(ctx.exception))
+
+    def test_fetch_direct_db_ensures_root_before_copying(self):
+        with tempfile.TemporaryDirectory() as d:
+            with patch.object(ig, 'ensure_adb_root') as ensure, \
+                 patch.object(ig, 'adb', return_value=''), \
+                 patch.object(ig, 'run', side_effect=RuntimeError('pull failed')):
+                with self.assertRaises(RuntimeError):
+                    ig.fetch_direct_db(28, d)
+            ensure.assert_called_once_with(28)
 
 
 if __name__ == '__main__':
