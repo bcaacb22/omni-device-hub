@@ -203,6 +203,16 @@ if [ -f "$SOURCE_DIR/omni-tiktok-native.py" ]; then
   sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-tiktok-native.service" /etc/systemd/system/omni-tiktok-native.service \
     || fail "install_tiktok_native_unit"
 fi
+INSTAGRAM_NATIVE_CHANGED=false
+if [ -f "$SOURCE_DIR/omni-instagram-native.py" ]; then
+  if ! sudo cmp -s "$SOURCE_DIR/omni-instagram-native.py" /usr/local/bin/omni-instagram-native.py; then
+    INSTAGRAM_NATIVE_CHANGED=true
+  fi
+  sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-instagram-native.py" /usr/local/bin/omni-instagram-native.py \
+    || fail "install_instagram_native_worker"
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-instagram-native.service" /etc/systemd/system/omni-instagram-native.service \
+    || fail "install_instagram_native_unit"
+fi
 sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-hub.service" /etc/systemd/system/omni-hub.service \
   || fail "install_unit"
 
@@ -226,6 +236,14 @@ if sudo test -f /etc/systemd/system/omni-tiktok-native.service; then
     echo "TIKTOK_NATIVE_WORKER_RESTARTED=true"
   fi
   echo "TIKTOK_NATIVE_WORKER_ACTIVE=$(systemctl is-active omni-tiktok-native.service)"
+fi
+if sudo test -f /etc/systemd/system/omni-instagram-native.service; then
+  sudo systemctl enable --now omni-instagram-native.service >/dev/null 2>&1 || fail "start_instagram_native_worker"
+  if [ "$INSTAGRAM_NATIVE_CHANGED" = true ]; then
+    sudo systemctl restart omni-instagram-native.service || fail "restart_instagram_native_worker"
+    echo "INSTAGRAM_NATIVE_WORKER_RESTARTED=true"
+  fi
+  echo "INSTAGRAM_NATIVE_WORKER_ACTIVE=$(systemctl is-active omni-instagram-native.service)"
 fi
 sudo systemctl enable omni-hub.service >/dev/null 2>&1 || fail "enable_hub"
 sudo systemctl restart omni-hub.service || fail "start_hub"

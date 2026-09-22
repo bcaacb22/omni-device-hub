@@ -141,8 +141,8 @@ export function createNativeInstagramService({ db, snapshotDevice, sendDeviceMes
         conversationExternalId: row.conversation_external_id,
         peerUsername: row.peer_username, peerDisplayName: row.peer_display_name || '', body: request.body
       });
-      if (!result?.verified || !result.externalId) {
-        throw new Error('Instagram did not return verification for the approved reply.');
+      if (!result?.verified || result.verification !== 'native-instagram-direct-db' || !result.externalId) {
+        throw new Error('Instagram did not return direct.db verification for the approved reply.');
       }
       const snapshot = await snapshotDevice(Number(row.assigned_device_id));
       ingest(Number(row.account_id), Number(row.assigned_device_id), snapshot, actor);
@@ -155,7 +155,7 @@ export function createNativeInstagramService({ db, snapshotDevice, sendDeviceMes
         status: 'sent', verified: true };
       db.prepare(`UPDATE platform_action_receipts SET execution_state='succeeded', result_json=?, evidence_json=?,
         completed_at=?, updated_at=? WHERE id=?`).run(json(publicResult), json({ ...evidence,
-          verifiedBy: 'instagram-ui-thread', verifiedAt: completedAt,
+          verifiedBy: 'native-instagram-direct-db', verifiedAt: completedAt,
           screenshotSha256: result.screenshotSha256, deviceId: Number(row.assigned_device_id), proxyId: Number(row.assigned_proxy_id)
         }), completedAt, completedAt, row.id);
       return publicResult;

@@ -5,25 +5,42 @@ Follows the omni-tiktok-native.py pattern: a Unix-socket server that the hub
 calls to snapshot Instagram DM state from the device and to send approved
 replies through the Instagram app UI.
 
-Instagram's DM database schema is not yet captured. Until it is, the snapshot
-path falls back to UI-based reading via uiautomator, which is slower but
-does not depend on knowing the internal schema. Once the schema is captured
-on a logged-in device, a direct-DB path replaces the UI path (same as TikTok).
+Snapshot path: direct read of Instagram's DM SQLite database
+(/data/data/com.instagram.android/databases/direct.db), captured 2026-09-21:
+  session:   user_id (the logged-in account's Instagram ID), value (JSON)
+  threads:   thread_id, recipient_ids, last_activity_time, is_unread_badging,
+             thread_info (JSON: users[] with pk/username/full_name/profile_pic_url)
+  messages:  thread_id, server_item_id, client_item_id, timestamp,
+             message_type, text, message (JSON: user_id = SENDER, text)
+
+Direction is inferred by comparing the sender inside the message JSON against
+the session user_id. Send verification mirrors the TikTok worker: after the UI
+send, poll direct.db until the outbound message is persisted, and return its
+server_item_id as the external ID.
+
+Offline parsing: `omni-instagram-native.py --parse <file.db>` runs the parser
+against a local database file and prints the snapshot JSON (used by hub tests).
 """
+import hashlib
 import json
 import os
 import re
 import shlex
 import socketserver
+import sqlite3
 import subprocess
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
 SOCKET = "/run/realomni/instagram-native.sock"
-# Device 28 is the ARM vessel on worker-2, reached over the loopback SSH tunnel.
+# Device 1 is the x86 canary on worker-1 (DO NOT TOUCH without permission);
+# device 28 is the ARM vessel on worker-2, reached over the loopback SSH tunnel.
 SERIALS = {1: "127.0.0.1:5561", 28: "127.0.0.1:5562"}
 INSTAGRAM_PACKAGE = "com.instagram.android"
 INSTAGRAM_ACTIVITY = "com.instagram.android/com.instagram.mainactivity.InstagramMainActivity"
+REMOTE_DB = "/data/data/com.instagram.android/databases/direct.db"
+VERIFICATION = "native-instagram-direct-db"
 
 
 def require(condition, message):
@@ -171,112 +188,211 @@ def wait_for_any(device_id, selectors, timeout=25):
     return None, []
 
 
-def snapshot_db(device_id):
-    """DB-based snapshot: read Instagram DMs directly from direct.db.
+# ---------------------------------------------------------------- direct.db
 
-    Instagram stores DM threads and messages in a SQLite database at
-    /data/data/com.instagram.android/databases/direct.db. This is far faster
-    and more reliable than UI scraping. The schema:
-      threads:  thread_id, recipient_ids, last_activity_time, thread_info
-      messages: thread_id, server_item_id, timestamp, message_type, text, message
-    """
-    import sqlite3
-    import tempfile
-
-    # Copy direct.db off the device (it may be locked while Instagram runs).
-    remote_db = "/data/data/com.instagram.android/databases/direct.db"
-    local_tmp = "/data/local/tmp/omni-direct.db"
+def _message_sender_and_body(message_json, text):
+    """The `message` column holds the item JSON; its user_id is the SENDER."""
     try:
-        adb(device_id, "shell", f"cp {remote_db} {local_tmp} 2>/dev/null && chmod 644 {local_tmp}")
+        blob = json.loads(message_json or "{}")
     except Exception:
-        return {"deviceId": device_id, "selfExternalId": None, "conversations": [], "messages": []}
+        blob = {}
+    sender = blob.get("user_id") or blob.get("sender_id") or blob.get("sender")
+    body = text if text else blob.get("text") or ""
+    if not isinstance(body, str):
+        body = ""
+    return (str(sender) if sender is not None else None), body
 
-    # Pull it to the host.
-    fd, host_path = tempfile.mkstemp(suffix=".db")
-    os.close(fd)
+
+def _direction(sender, self_id):
+    if sender is None or not self_id:
+        return None
+    return "outbound" if sender == str(self_id) else "inbound"
+
+
+def _thread_peer(thread_info, recipient_ids, self_id):
     try:
-        run(["/usr/bin/adb", "-s", SERIALS[device_id], "pull", local_tmp, host_path], timeout=30)
+        info = json.loads(thread_info or "{}")
     except Exception:
-        os.unlink(host_path)
-        return {"deviceId": device_id, "selfExternalId": None, "conversations": [], "messages": []}
-    finally:
+        info = {}
+    users = info.get("users") or info.get("canonical_users") or []
+    peer = None
+    if isinstance(users, list):
+        for candidate in users:
+            if not isinstance(candidate, dict):
+                continue
+            uid = str(candidate.get("pk") or candidate.get("pk_id") or candidate.get("user_id") or "")
+            if uid and uid != str(self_id or ""):
+                peer = candidate
+                break
+    if peer is not None:
+        return {
+            "externalId": str(peer.get("pk") or peer.get("pk_id") or peer.get("user_id") or "") or None,
+            "username": peer.get("username") or None,
+            "displayName": peer.get("full_name") or peer.get("display_name") or None,
+            "avatarUrl": peer.get("profile_pic_url") or None,
+        }
+    ids = [part.strip() for part in (recipient_ids or "").split(",")
+           if part.strip() and part.strip() != str(self_id or "")]
+    return {
+        "externalId": ids[0] if ids else None,
+        "username": info.get("username") or info.get("canonical_username") or None,
+        "displayName": info.get("full_name") or info.get("display_name") or None,
+        "avatarUrl": None,
+    }
+
+
+def parse_direct_db(host_path):
+    """Parse a captured direct.db into the hub snapshot shape. Pure function."""
+    db = sqlite3.connect(host_path)
+    db.row_factory = sqlite3.Row
+    try:
+        self_id = None
         try:
-            adb(device_id, "shell", f"rm -f {local_tmp} 2>/dev/null")
+            row = db.execute("SELECT user_id FROM session LIMIT 1").fetchone()
+            self_id = str(row["user_id"]) if row and row["user_id"] is not None else None
         except Exception:
             pass
 
-    conversations = []
-    messages = []
-    try:
-        db = sqlite3.connect(host_path)
-        db.row_factory = sqlite3.Row
-        # Read threads.
-        try:
-            rows = db.execute(
-                "SELECT thread_id, recipient_ids, last_activity_time, thread_info "
-                "FROM threads ORDER BY last_activity_time DESC LIMIT 500"
-            ).fetchall()
-            for row in rows:
-                thread_id = row["thread_id"] or ""
-                recipient_ids = row["recipient_ids"] or ""
-                last_activity = int(row["last_activity_time"] or 0)
-                # thread_info is a JSON blob with peer details.
-                peer_username = None
-                peer_display = None
-                try:
-                    info = json.loads(row["thread_info"] or "{}")
-                    peer_username = info.get("username") or info.get("canonical_username")
-                    peer_display = info.get("full_name") or info.get("display_name")
-                except Exception:
-                    pass
-                conversations.append({
-                    "externalId": thread_id,
-                    "peer": {
-                        "externalId": recipient_ids.split(",")[0].strip() if recipient_ids else None,
-                        "username": peer_username,
-                        "displayName": peer_display,
-                        "avatarUrl": None,
-                    },
-                    "unreadCount": 0,
-                    "lastMessageBody": None,
-                    "lastMessageDirection": None,
-                    "lastMessageTime": last_activity,
-                })
-        except Exception:
-            pass
-        # Read messages.
+        messages = []
+        latest = {}  # thread_id -> (timestamp, message dict)
         try:
             rows = db.execute(
                 "SELECT thread_id, server_item_id, client_item_id, timestamp, message_type, text, message "
                 "FROM messages ORDER BY timestamp ASC LIMIT 5000"
             ).fetchall()
             for row in rows:
-                body = row["text"] or row["message"] or ""
-                messages.append({
+                sender, body = _message_sender_and_body(row["message"], row["text"])
+                message_type = str(row["message_type"] or "")
+                message = {
                     "externalId": row["server_item_id"] or row["client_item_id"] or "",
                     "conversationExternalId": row["thread_id"] or "",
-                    "type": row["message_type"] or "text",
-                    "direction": None,  # direction not stored; inferred by hub
+                    "type": message_type or "text",
+                    "direction": _direction(sender, self_id),
                     "sentTime": int(row["timestamp"] or 0),
                     "body": body,
                     "statusCode": 0,
                     "readStatus": 0,
-                    "media": (row["message_type"] or "") not in ("text",),
+                    "media": bool(message_type) and message_type != "text" and not body,
+                }
+                if not message["externalId"]:
+                    continue
+                messages.append(message)
+                thread_id = message["conversationExternalId"]
+                if thread_id and (thread_id not in latest or message["sentTime"] >= latest[thread_id][0]):
+                    latest[thread_id] = (message["sentTime"], message)
+        except Exception:
+            pass
+
+        conversations = []
+        try:
+            rows = db.execute(
+                "SELECT thread_id, recipient_ids, last_activity_time, is_unread_badging, thread_info "
+                "FROM threads ORDER BY last_activity_time DESC LIMIT 500"
+            ).fetchall()
+            for row in rows:
+                thread_id = row["thread_id"] or ""
+                last = latest.get(thread_id)
+                last_message = last[1] if last else None
+                conversations.append({
+                    "externalId": thread_id,
+                    "peer": _thread_peer(row["thread_info"], row["recipient_ids"], self_id),
+                    # direct.db exposes an unread badge flag, not a count; the hub
+                    # only needs >0 to mark needs_reply.
+                    "unreadCount": 1 if int(row["is_unread_badging"] or 0) else 0,
+                    "lastMessageExternalId": last_message["externalId"] if last_message else None,
+                    "lastMessageBody": last_message["body"] if last_message else None,
+                    "lastMessageDirection": last_message["direction"] if last_message else None,
+                    "lastMessageTime": last[0] if last else int(row["last_activity_time"] or 0),
                 })
         except Exception:
             pass
-        db.close()
+
+        return {"selfExternalId": self_id, "conversations": conversations, "messages": messages}
     finally:
+        db.close()
+
+
+def fetch_direct_db(device_id, dest_dir):
+    """Copy direct.db (+WAL sidecars) off the device. Returns the local path."""
+    local_tmp = f"/data/local/tmp/omni-direct-{os.getpid()}.db"
+    copied = []
+    try:
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                adb(device_id, "shell", f"cp {REMOTE_DB}{suffix} {local_tmp}{suffix} 2>/dev/null && chmod 644 {local_tmp}{suffix}")
+                copied.append(suffix)
+            except Exception:
+                if not suffix:
+                    return None  # the main DB file is mandatory
+        host_path = os.path.join(dest_dir, "direct.db")
+        for suffix in copied:
+            run(["/usr/bin/adb", "-s", SERIALS[device_id], "pull", f"{local_tmp}{suffix}", f"{host_path}{suffix}"], timeout=30)
+        return host_path
+    except Exception:
+        return None
+    finally:
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                adb(device_id, "shell", f"rm -f {local_tmp}{suffix} 2>/dev/null")
+            except Exception:
+                pass
+
+
+def snapshot_db(device_id):
+    dest_dir = tempfile.mkdtemp(prefix="omni-ig-")
+    try:
+        host_path = fetch_direct_db(device_id, dest_dir)
+        if host_path is None:
+            return {"deviceId": device_id, "selfExternalId": None, "conversations": [], "messages": []}
+        parsed = parse_direct_db(host_path)
+        return {"deviceId": device_id, **parsed}
+    finally:
+        for name in os.listdir(dest_dir):
+            try:
+                os.unlink(os.path.join(dest_dir, name))
+            except Exception:
+                pass
         try:
-            os.unlink(host_path)
+            os.rmdir(dest_dir)
         except Exception:
             pass
 
-    return {"deviceId": device_id, "selfExternalId": None, "conversations": conversations, "messages": messages}
+
+def find_sent_message(host_path, thread_id, body, earliest_ms, self_id):
+    """Locate the approved outbound message once Instagram persisted it."""
+    db = sqlite3.connect(host_path)
+    db.row_factory = sqlite3.Row
+    try:
+        rows = db.execute(
+            "SELECT server_item_id, client_item_id, timestamp, text, message FROM messages "
+            "WHERE thread_id=? AND timestamp>=? ORDER BY timestamp DESC LIMIT 50",
+            (thread_id, earliest_ms)
+        ).fetchall()
+    except Exception:
+        return None
+    finally:
+        db.close()
+    fallback = None
+    for row in rows:
+        sender, text = _message_sender_and_body(row["message"], row["text"])
+        if text != body:
+            continue
+        if self_id and sender and sender != str(self_id):
+            continue
+        found = {"externalId": row["server_item_id"] or row["client_item_id"] or "",
+                 "sentTime": int(row["timestamp"] or 0)}
+        if not found["externalId"]:
+            continue
+        # Prefer the server-assigned ID; it is stable across re-syncs.
+        if row["server_item_id"]:
+            return found
+        fallback = fallback or found
+    return fallback
 
 
 def send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id):
-    """Send an approved reply through the Instagram app UI."""
+    """Send an approved reply through the Instagram app UI, then verify it in direct.db."""
+    started_ms = int(time.time() * 1000) - 5000
     cold_start_instagram(device_id)
     # Navigate to DMs
     dm_selectors = [
@@ -322,20 +438,49 @@ def send_message(device_id, conversation_id, peer_username, peer_display_name, b
     clear_focused_text(device_id)
     type_ascii(device_id, body)
     time.sleep(1)
+    # The draft must match the approved body exactly before send is tapped.
+    nodes = dump_nodes(device_id)
+    draft = find_node(nodes, klass="android.widget.EditText")
+    require(draft is not None and draft.get("text") == body, "Instagram draft did not match the approved message.")
 
     # Find and tap send.
     send_selectors = [{"desc": "Send"}, {"text": "Send"}, {"desc": "Send message"}]
     send_node, nodes = wait_for_any(device_id, send_selectors, timeout=10)
     require(send_node is not None, "Instagram send control is unavailable.")
     tap(device_id, send_node)
-    time.sleep(3)
 
-    # Verify the message appeared in the thread.
-    nodes = dump_nodes(device_id)
-    sent_node = find_node(nodes, text=body)
-    require(sent_node is not None, "Instagram did not confirm the sent message in the thread.")
-    return {"verified": True, "verification": "instagram-ui-thread", "externalId": action_id,
-            "sentTime": int(time.time() * 1000)}
+    # Verify by polling direct.db until Instagram persists the outbound message.
+    verified = None
+    dest_dir = tempfile.mkdtemp(prefix="omni-ig-verify-")
+    try:
+        for _ in range(10):
+            time.sleep(2)
+            host_path = fetch_direct_db(device_id, dest_dir)
+            if host_path is None:
+                continue
+            try:
+                parsed_self = parse_direct_db(host_path).get("selfExternalId")
+                verified = find_sent_message(host_path, conversation_id, body, started_ms, parsed_self)
+            except Exception:
+                verified = None
+            for name in os.listdir(dest_dir):
+                try:
+                    os.unlink(os.path.join(dest_dir, name))
+                except Exception:
+                    pass
+            if verified:
+                break
+    finally:
+        try:
+            os.rmdir(dest_dir)
+        except Exception:
+            pass
+    require(verified is not None, "Instagram did not persist the approved outbound message in direct.db.")
+
+    screenshot = adb(device_id, "exec-out", "screencap", "-p", timeout=20, binary=True)
+    return {"verified": True, "verification": VERIFICATION,
+            "externalId": verified["externalId"], "sentTime": verified["sentTime"],
+            "screenshotSha256": hashlib.sha256(screenshot).hexdigest(), "deviceId": device_id}
 
 
 class Handler(socketserver.StreamRequestHandler):
@@ -368,4 +513,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == "--parse":
+        print(json.dumps(parse_direct_db(sys.argv[2])))
+    else:
+        main()
