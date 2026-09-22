@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 const publicDir = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
 const inventoryJs = readFileSync(join(publicDir, 'inventory.js'), 'utf8');
+const deviceViewJs = readFileSync(join(publicDir, 'device-view.js'), 'utf8');
 const appJs = readFileSync(join(publicDir, 'app.js'), 'utf8');
 const css = readFileSync(join(publicDir, 'styles.css'), 'utf8');
 
@@ -127,9 +128,9 @@ describe('inventory UI wiring', () => {
 
   test('supervised login is assignment-bound, write-only, and never uses generic ADB', () => {
     assert.match(html, /data-view="login"/);
-    for (const id of ['loginAssignment', 'loginPassword', 'loginTotp', 'deviceViewport', 'deviceScreen',
-      'refreshScreen', 'autoRefreshScreen', 'loginWake', 'loginBack', 'loginHome', 'loginTextInput',
-      'sendLoginText', 'loginProxyCheck', 'loginSafetyInspect', 'loginGatedLaunch',
+    for (const id of ['loginAssignment', 'loginPassword', 'loginTotp', 'deviceViewport', 'deviceScreenCanvas',
+      'deviceScreenEmpty', 'refreshScreen', 'autoRefreshScreen', 'loginWake', 'loginBack', 'loginHome',
+      'loginTextInput', 'sendLoginText', 'loginProxyCheck', 'loginSafetyInspect', 'loginGatedLaunch',
       'markVerificationRequired', 'confirmAndroidSession', 'rejectAndroidSession', 'loginReadinessRail',
       'fillLoginUsername', 'fillLoginPassword', 'fillLoginTotp']) {
       assert.ok(idsInHtml.has(id), `supervised-login control #${id} is missing`);
@@ -137,13 +138,14 @@ describe('inventory UI wiring', () => {
     assert.ok(inventoryJs.includes('/credentials`'));
     assert.ok(inventoryJs.includes('/session/verification-required`'));
     assert.ok(inventoryJs.includes('/session/confirm`'));
-    assert.ok(inventoryJs.includes('/screen`'));
     assert.ok(inventoryJs.includes('/input`'));
-    assert.ok(inventoryJs.includes("loginInput('tap', { x: start.x, y: start.y })"), 'screenshot clicks must scale into Android tap coordinates');
-    // Dragging the live screen has to reach Android as a swipe, otherwise the
-    // console can only tap and feeds cannot be scrolled.
-    assert.ok(inventoryJs.includes("loginInput('swipe',"), 'dragging the live screen must send an Android swipe');
-    assert.ok(inventoryJs.includes('onpointerdown'), 'the viewport must track press-and-drag, not just click');
+    // The live console streams H.264 from the device and sends real pointer
+    // motion, so a drag on the canvas is a drag on the phone (no canned swipes).
+    assert.ok(deviceViewJs.includes("/stream?w="), 'the live view must stream from the device stream endpoint');
+    assert.ok(deviceViewJs.includes("addEventListener('pointerdown'") && deviceViewJs.includes("addEventListener('pointermove'"),
+      'the viewport must track press-and-drag, not just click');
+    assert.ok(deviceViewJs.includes("this.input({ action: 'motion', phase, x: point.x, y: point.y })"),
+      'pointer motion must reach Android as scaled motion events');
     assert.ok(inventoryJs.includes("pick('#loginPassword').value = ''; pick('#loginTotp').value = ''"), 'write-only values must clear after save');
     assert.equal(/\/api\/adb\/run/.test(inventoryJs), false, 'supervised login must never call generic ADB');
     assert.match(html, /CAPTCHA and 2FA are human-only/);
@@ -177,12 +179,11 @@ describe('inventory UI wiring', () => {
       'the matching assignment must be selected before opening the console');
     assert.ok(inventoryJs.includes("showView('login')"),
       'the Fleet action must navigate to the existing Supervised Login view');
-    assert.ok(inventoryJs.includes('await refreshLoginScreen()'),
-      'opening the console must request a fresh Android screenshot immediately');
-    assert.ok(inventoryJs.includes('autoRefresh.checked = true'),
-      'opening a device must enable the existing auto-refresh control');
-    assert.ok(inventoryJs.includes('screenRefreshTimer = setInterval'),
-      'opening a device must start the screen refresh interval');
+    const openConsole = inventoryJs.slice(inventoryJs.indexOf('async function openAssignedDeviceConsole'), inventoryJs.indexOf('function renderDevices'));
+    assert.match(openConsole, /startLiveView\(deviceId\)/,
+      'opening the console must start the live Android stream immediately');
+    assert.match(openConsole, /clearLoginScreen\(\)/,
+      'opening a device must reset stale screen state before streaming');
     assert.match(inventoryJs, /Assign an active account profile before opening this device/,
       'unassigned devices must explain why the console action is disabled');
   });
@@ -195,11 +196,21 @@ describe('inventory UI wiring', () => {
       'historical DuoPlus records must never expose an Open Device action');
   });
 
-  test('a transient screen failure keeps assignment context and exposes retry copy', () => {
-    const refreshFailure = inventoryJs.slice(inventoryJs.indexOf('async function refreshLoginScreen'), inventoryJs.indexOf('async function loginInput'));
-    assert.equal(refreshFailure.includes('loginAssignmentId = null'), false,
-      'screen failure must not clear the selected assignment');
-    assert.match(refreshFailure, /Selected assignment retained\. Use Refresh screen to retry\./);
+  test('screen observation is assignment-bound and fails closed', () => {
+    // The confirm-session gate requires a recent live observation of THIS
+    // assignment's device; a lost stream must invalidate it, never leak an
+    // observation across assignments.
+    assert.match(inventoryJs, /function markScreenLive\(deviceId\)/);
+    assert.match(inventoryJs, /loginAssignmentForDevice\(deviceId\)/);
+    assert.match(inventoryJs, /screenCaptureBinding = \{ assignmentId: assignment\.id, deviceId, capturedAt: Date\.now\(\) \}/);
+    assert.match(inventoryJs, /function invalidateScreenBinding\(\)/);
+    assert.match(inventoryJs, /Date\.now\(\) - screenCaptureBinding\.capturedAt < 60000/,
+      'observation must expire so the gate closes when the stream goes silent');
+    const statusHandler = inventoryJs.slice(inventoryJs.indexOf('function startLiveView'), inventoryJs.indexOf('function markScreenLive'));
+    assert.match(statusHandler, /markScreenLive\(deviceId\)/, 'a live frame must record the observation');
+    assert.match(statusHandler, /invalidateScreenBinding\(\)/, 'a failed or ended stream must clear the observation');
+    assert.match(inventoryJs, /pick\('#confirmAndroidSession'\)\.disabled = !hasSelection \|\| !freshScreen/,
+      'session confirmation must require a fresh screen observation for the selected assignment');
   });
 
   test('styles cover the new markup and stay responsive', () => {
@@ -218,8 +229,11 @@ describe('inventory UI wiring', () => {
 });
 
 describe('GCP cutover UI copy', () => {
-  test('the workspace is ReDroid Fleet, not Cloud Phones', () => {
-    assert.match(html, /ReDroid Fleet/);
+  test('the workspace is the ReDroid fleet, not Cloud Phones', () => {
+    // The nav label is plain-language ("Phones") but the workspace still
+    // identifies itself as the ReDroid fleet (eyebrow + control-plane footer).
+    assert.match(html, /REDROID FLEET/i);
+    assert.match(html, /data-view="devices"[^>]*><span>Phones<\/span>/);
     assert.equal(/Cloud phones/i.test(html), false);
     assert.equal(/startCloud/.test(html), false);
     assert.equal(/DUOPLUS/.test(html), false);

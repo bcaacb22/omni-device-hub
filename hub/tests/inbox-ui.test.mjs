@@ -15,7 +15,9 @@ describe('Unified Inbox UI', () => {
   test('is a first-class navigable workspace with all functional controls', () => {
     assert.match(html, /data-view="inbox"/);
     assert.match(html, /data-view-panel="inbox"/);
-    assert.match(html, /Unified Inbox/);
+    // Plain-language nav rename: the workspace heading is "Messages" (was
+    // "Unified Inbox"); it must still be a real panel with its scope line.
+    assert.match(html, /id="inboxHeading">Messages</);
     assert.match(html, /TikTok · native ReDroid/);
     for (const id of [
       'syncTikTokInbox', 'conversationSearch', 'inboxFilters', 'conversationQueue',
@@ -30,7 +32,7 @@ describe('Unified Inbox UI', () => {
       'responseTemplateShortcut', 'responseTemplatePlatform', 'responseTemplateBody',
       'deactivateResponseTemplate', 'saveResponseTemplate', 'closeResponseLibrary'
     ]) assert.ok(ids.has(id), `missing inbox control #${id}`);
-    assert.match(html, /<script src="\/inbox\.js"><\/script>/);
+    assert.match(html, /<script src="\/inbox\.js(\?v=\d+)?"><\/script>/);
   });
 
   test('wires native sync, per-thread sync, message reads, and local search filters', () => {

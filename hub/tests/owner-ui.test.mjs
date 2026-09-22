@@ -11,7 +11,9 @@ test('Command Lab is linked from operations but keeps a separate security surfac
   assert.match(html, /Separate security boundary/);
   const operationsHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   assert.match(operationsHtml, /href=["']\/owner\//i);
-  assert.match(operationsHtml, /Command Lab/);
+  // The operations-side link is labeled "Admin" (plain-language nav rename);
+  // the separate-credentials warning and the commandLabLink class must remain.
+  assert.match(operationsHtml, /commandLabLink/);
   assert.match(operationsHtml, /separate credentials/i);
   assert.match(js, /\/api\/owner\/login/);
   assert.match(js, /X-Omni-Owner-CSRF/);

@@ -18,7 +18,7 @@ describe('GCP cutover source surface', () => {
       assert.equal(combined.includes(banned), false, `live reference remains: ${banned}`);
     }
     assert.equal(server.includes('createAdbControl'), true);
-    assert.match(html, /ReDroid Fleet/);
+    assert.match(html, /REDROID FLEET/i);
     assert.equal(/Cloud phones/i.test(html), false);
   });
 

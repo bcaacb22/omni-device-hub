@@ -89,17 +89,42 @@
         if (state === 'live') {
           dot.classList.remove('off');
           observed.textContent = 'Live';
+          markScreenLive(deviceId);
         } else if (state === 'connecting') {
           observed.textContent = 'Connecting…';
         } else if (state === 'unsupported') {
           observed.textContent = 'Live video unsupported in this browser';
-        } else if (String(state).startsWith('error')) {
+          invalidateScreenBinding();
+        } else if (state === 'ended' || String(state).startsWith('error')) {
           dot.classList.add('off');
-          observed.textContent = 'Stream error';
+          observed.textContent = state === 'ended' ? 'Stream ended' : 'Stream error';
+          invalidateScreenBinding();
         }
       }
     });
     liveView.start({ width: 720, height: 1600, bitrate: 2500000 });
+  }
+
+  // A decoded live frame is the operator's proof of observation for the selected
+  // assignment — the session-confirm gate requires it, exactly as the old
+  // screenshot fetch did. Frames arrive ~30/s, so only the first one after a
+  // change re-renders; the 60s expiry timer disables the gate if the stream
+  // goes silent without reporting an error.
+  function markScreenLive(deviceId) {
+    const assignment = loginAssignmentForDevice(deviceId);
+    if (!assignment) { invalidateScreenBinding(); return; }
+    const binding = screenCaptureBinding;
+    const changed = !binding || binding.assignmentId !== assignment.id || binding.deviceId !== deviceId;
+    screenCaptureBinding = { assignmentId: assignment.id, deviceId, capturedAt: Date.now() };
+    clearTimeout(screenCaptureExpiryTimer);
+    screenCaptureExpiryTimer = setTimeout(() => renderSupervisedLogin(), 60000);
+    if (changed) renderSupervisedLogin();
+  }
+
+  function invalidateScreenBinding() {
+    if (!screenCaptureBinding) return;
+    screenCaptureBinding = null;
+    renderSupervisedLogin();
   }
 
   function stopLiveView() {
