@@ -1,16 +1,16 @@
 # RealOmni Operator Manual
 
-Last verified: 2026-08-24 (America/New_York)
+Last verified: 2026-09-24 (America/New_York) — §1, §2, §20, §21 reflect the live ARM fleet; mid-manual procedure sections (§5–§19) still describe the August x86 pilot workflow and are being updated.
 
 This is the operating manual for the GCP-hosted RealOmni ReDroid control plane. It covers the system that exists now, identifies features that are not finished, and gives safe operating, recovery, backup, and rollback procedures.
 
 ## 1. Read this first
 
-RealOmni currently manages two GCP ReDroid devices. It does **not** use DuoPlus or LDPlayer as live devices. Those rows remain visible only as retired history.
+RealOmni currently manages **two live ARM Android 15 phones** (device 28 `omni-phone-a11`, device 29 `omni-phone-u4`), reached through loopback SSH tunnels to the Hub host. It does **not** use DuoPlus or LDPlayer as live devices; those rows remain visible only as retired history. The x86 ReDroid pilot devices are offline.
 
 The most important rules are:
 
-- Never expose GCP ports `3036`, `3037`, `5555`, `5556`, `5558`, or ADB to the public Internet.
+- Never expose GCP ports `3036`, `3037`, the ADB tunnels (`5555`–`5563`), or ADB to the public Internet. ARM phones reach the Hub only over loopback SSH tunnels (`127.0.0.1:5562`, `:5563`); never publish ADB to the network.
 - Never disable Android VPN lockdown to make ADB easier.
 - Check the proxy **before** inspecting Android safety. A new proxy check invalidates earlier safety evidence.
 - Do not launch a social app unless the server launch gate is `READY`.
@@ -22,34 +22,36 @@ The most important rules are:
 
 ## 2. Current live state
 
-> **Update 2026-09-05.** The TikTok reply loop is proven on production (see `docs/REPLY_LOOP_ACCEPTANCE_2026-09-05.md`). Device layout changed: profile A11 (`catturd`) now runs on **device 25** (Android 12, assignment 37, proxy 15) and is the only active TikTok execution slot. **Device 27, the Android 15 canary, is parked** with no assignment: its compositor aborts on screen capture whenever video is on screen, so do not run capture-based automation (supervised login live view, discovery, replies) on it until the image is fixed. Profiles on TikTok 45.x (A2, A5) keep an encrypted message database and cannot be verified natively; prefer TikTok 42.x profiles for inbox and reply work. The Super Proxy profile edit was fixed for Android 12 and now fails closed if the saved endpoint does not match. The table below predates these changes.
+> **Refreshed 2026-09-24 (America/New_York).** The fleet moved from the August x86 ReDroid pilot to **ARM Android 15 phones**. Production device work happens on ARM only (see `docs/REALOMNI_MODEL.md` §4 — no `libndk_translation`, no x86 capture crash, coherent Pixel 6 identity). The x86 devices (1, 2, 25, 27) are offline/retired; the x86 Android 15 canary (device 27) stays parked. Historical acceptance/diagnosis records are dated files under `docs/`.
 
-
-At the time this manual was written:
+### Fleet (verified live)
 
 | Resource | Current state |
 |---|---|
-| Public URL | `https://realomni.deadbread.space` |
-| Public authentication | One shared HTTP Basic-auth account |
-| GCP VM | `omni-android-worker-1`, zone `us-east1-b`, project `project-23e647c6-9f3e-44dd-bd5` |
-| GCP public IP | `34.26.65.147` (not the application URL) |
+| Public URL | `https://realomni.deadbread.space` — returns `401` unauthenticated (auth intact) |
+| Public authentication | One shared HTTP Basic-auth account (every actor recorded as `operator`) |
+| Hub host | `omni-android-worker-1` (`e2-standard-2`, `us-east1-b`) — runs the Hub, gateway, cloudflared, **and both native workers** |
+| ARM phone hosts | `omni-android-worker-2` (`n4a-standard-2`) = `omni-phone-a11`; `fuck` (`c4a-standard-4-lssd`, `us-east4-a`) = `omni-phone-u4`; `omni-arm-lab` (`n4a-standard-4`) idle |
 | Hub | `omni-hub.service`, loopback `127.0.0.1:3036` |
 | Auth gateway | `omni-hub-gateway.service`, loopback `127.0.0.1:3037` |
-| Public connector | `realomni-cloudflared.service` |
-| ReDroid | `omni-device-1` and `omni-device-2` |
-| ReDroid data | `/srv/redroid/device-1` and `/srv/redroid/device-2` |
-| ADB paths | Lockdown-safe worker bridges at `127.0.0.1:5556` and `127.0.0.1:5558` |
-| VPN | Super Proxy 3.2.2, always-on, lockdown enabled |
-| Expected Android exits | Device 1: `168.235.150.25` (proxy 16); device 2: `199.187.190.17` (proxy 17) |
-| Active assignments | 16: account 16 → device 1 → proxy 16; 17: account 17 → device 2 → proxy 17 |
-| Historical assignments | Assignments 1–15, archived |
-| Active devices | 2 ReDroid |
-| Retired device records | 21 DuoPlus and 2 LDPlayer |
-| Accounts | 28 TikTok, 0 Instagram |
-| Stored account credentials | 0 |
-| Installed social apps | Device 1: TikTok 46.6.3 and Instagram 443.0.0.48.82, provenance verified, both stopped; device 2: neither installed |
+| Public connector | `realomni-cloudflared.service` (GCP-side; public reachability does not depend on the operator PC) |
+| Live devices | 2 ARM Android 15 Pixel 6: device **28** = `omni-phone-a11` (serial `127.0.0.1:5562`), device **29** = `omni-phone-u4` (serial `127.0.0.1:5563`) |
+| ADB path to ARM phones | loopback SSH tunnels on worker-1 → `127.0.0.1:5562` / `:5563`; ADB is never published to the network. Enrolling a new phone requires appending its serial to `OMNI_ADB_ENDPOINTS` in `/etc/systemd/system/omni-hub.service.d/20-arm-phone.conf`. |
+| Native TikTok worker | `omni-tiktok-native.service` on worker-1 — `active`, status `configured:true, sending:true` |
+| Native Instagram worker | `omni-instagram-native.service` on worker-1 — `active`, status `configured:true, sending:true` |
+| Active assignments | **40**: Instagram `raya.sage_j55` (account 41) → device 28 → proxy 74. **37**: TikTok `catturd` (account 29) → device 25 → proxy 15, but device 25 is the offline x86 pilot device — treat 37 as stale and re-bind to an ARM phone before any TikTok run. |
+| Accounts | TikTok 37 (21 stored credentials, 14 TOTP, 9 Android-session-confirmed); Instagram 4 (4 credentials, 2 still need login verification) |
+| Account profiles | 18 (16 validated, 1 loaded, 1 error) |
+| Proxies | 77 (75 active, 2 dead) |
+| Discovery | 2 completed jobs, 25 deduplicated TikTok follower results, 1 lead |
+| GCP CPU quota | global `CPUS_ALL_REGIONS` limit 12 vCPU — fully consumed (worker-1 2 + worker-2 2 + arm-lab 4 + `fuck` 4). Adding another ARM phone host requires freeing or raising quota. |
 
-Safety evidence expires after five minutes. Both assignments also remain `BLOCKED` because their TikTok accounts have no stored credentials or confirmed Android sessions. Refresh stale network evidence with section 8, but do not expect `READY` until account credentials are imported. Instagram has no live inventory account or assignment.
+### Gate state
+
+- **TikTok vertical — first §29 gate effectively passed.** Reply loop proven on production (`docs/REPLY_LOOP_ACCEPTANCE_2026-09-05.md`); bounded follower discovery accepted (`docs/DISCOVERY_ACCEPTANCE_2026-09-04.md`).
+- **Instagram vertical — second gate, code complete, acceptance pending.** The DM read/send path is built and the worker is healthy, but the approve→send→`direct.db`-verify acceptance run still needs a **real inbound DM** to `raya.sage_j55` (its inbox is currently empty, threads=0). See `docs/PLAN_REALOMNI_OPERATIONAL.md` Phase 1.
+
+Safety evidence expires after five minutes; refresh stale network evidence with section 8 before any launch. Both the proxy check and the Android-egress inspection must be current and bound to the active assignment for the gate to read `READY`.
 
 ## 3. Architecture
 
@@ -769,20 +771,37 @@ Windows `connect-gcp-worker.ps1` must remain tunnel-only. Do not restore the old
 
 ## 20. Source and deployment locations
 
+### Canonical checkout rule
+
+Two clones of this repository exist on the operator PC:
+
+- **`C:\Users\ogt\RealOmni\omni-device-hub` is the production checkout.** All edits, commits, and pushes originate here. The mainline branch is `feat/tiktok-follower-discovery`.
+- **`C:\Users\ogt\NewOmni\omni-device-hub` is a mirror.** Do not edit or push from it. To resync it after production pushes: `git fetch origin && git reset --hard origin/feat/tiktok-follower-discovery`.
+
+The `feat/platform-expansion-prep` branch is checked out in a separate worktree at `C:\Users\ogt\RealOmni\worktrees\platform-expansion-prep` and is parked until the second platform passes its gate. `wip/nav-rewrite-20260921` holds a broken half-rewrite — do **not** merge it.
+
 | Item | Location |
 |---|---|
-| Repository | `C:\Users\ogt\RealOmni\omni-device-hub` |
+| Repository (production) | `C:\Users\ogt\RealOmni\omni-device-hub` |
+| Repository (mirror) | `C:\Users\ogt\NewOmni\omni-device-hub` |
 | Hub source | `hub\` |
 | Operator scripts | `scripts\` |
 | Worker scripts/units | `scripts\worker\` |
+| Hub host (runs the Hub + both native workers) | `omni-android-worker-1`, `us-east1-b` |
+| ARM phone host (production) | `omni-android-worker-2` (`n4a-standard-2`, `us-east1-b`) — `omni-phone-a11`, device 28 |
+| ARM phone host (capacity) | `fuck` (`c4a-standard-4-lssd`, `us-east4-a`) — `omni-phone-u4`, device 29 |
+| ARM lab host (idle) | `omni-arm-lab` (`n4a-standard-4`, `us-east1-b`) |
 | GCP Hub code | `/opt/omni-device-hub/hub` |
 | GCP database/key | `/var/lib/omni-hub` |
 | Gateway code | `/opt/omni-device-hub/gateway` |
 | Gateway auth hash | `/var/lib/omni-hub-gateway/auth.json` |
 | Cloudflare config/credential | `/etc/cloudflared-realomni` |
-| ReDroid data | `/srv/redroid/device-1` and `/srv/redroid/device-2` |
+| Hub ADB endpoints (override) | `/etc/systemd/system/omni-hub.service.d/20-arm-phone.conf` — `OMNI_ADB_ENDPOINTS`; the Hub silently ignores serials not listed here. The ARM phones reach the Hub over loopback SSH tunnels `127.0.0.1:5562` (a11) and `:5563` (u4). |
+| ReDroid data (x86, retired) | `/srv/redroid/device-1` and `/srv/redroid/device-2` on worker-1 |
+| ReDroid data (ARM) | `/srv/redroid/omni-phone-a11` on worker-2; `/srv/redroid/omni-phone-u4` on `fuck` (bind-mounted from `/mnt/scratch`) |
+| Native TikTok worker (followers, inbox snapshot, reply) | `/usr/local/bin/omni-tiktok-native.py` on **worker-1**, socket `/run/realomni/tiktok-native.sock` |
+| Native Instagram worker (direct.db DM read/send) | `/usr/local/bin/omni-instagram-native.py` on **worker-1**, socket `/run/realomni/instagram-native.sock` |
 | TikTok APK evidence | `/var/lib/omni-hub/apks/com.zhiliaoapp.musically/2024606030` |
-| Native TikTok worker (followers, inbox snapshot, reply) | `/usr/local/bin/omni-tiktok-native.py`, socket `/run/realomni/tiktok-native.sock` |
 | Instagram APK evidence | `/var/lib/omni-hub/apks/com.instagram.android/384910610` |
 
 Relevant deployment commands:
@@ -810,19 +829,27 @@ Relevant acceptance/diagnostic scripts:
 
 ## 21. Known unfinished deliverables
 
-The following work remains before RealOmni meets the broader TikTok + Instagram multi-device deliverable:
+Status refreshed 2026-09-24 against the live ARM fleet. Items completed since the August pilot are listed first for traceability; the open list is what actually gates the broader TikTok + Instagram multi-device deliverable (spec authority: `inbox-from-sol/REALOMNI_FINAL_PRODUCT_HANDOFF.md` §29).
 
-1. Obtain and import the real Instagram account inventory.
-2. Import encrypted TikTok and Instagram account credentials/TOTP material.
-3. Build a usable supervised human-login/device-viewing workflow.
-4. Implement API/UI transitions for verification-required and Android-session-confirmed states.
-5. Prove TikTok login/session persistence through app, ReDroid, and VM restarts.
-6. Prove Instagram independently through the same sequence.
-7. Replace the shared public login with per-user access and revocation/audit identity.
-8. Perform and record a full VM-restart acceptance test for the public domain services.
-9. Send an operator-approved reply to an external recipient (the proven reply was between two of our own accounts).
-10. Decide how a loaded profile's second platform account (for example Instagram on A5) gets its own assignment without a conflict override.
-11. Fix or replace the Android 15 canary image so screen capture no longer aborts the compositor.
+### Completed since the August pilot
+
+- Real Instagram inventory imported (4 accounts; `raya.sage_j55` is the live production account on device 28).
+- Encrypted credential/TOTP import live: TikTok 21 credentials + 14 TOTP, Instagram 4 credentials. Plaintext is never returned by the API.
+- Supervised human-login / device-viewing workflow operational: scrcpy live view in the Device console plus the **Confirm Android session** gate (regression fixed in `c4e888c`; live frames record the observation, fails closed on stream loss).
+- API/UI transitions for `verification-required` and `android-session-confirmed` states implemented (`/api/inventory/accounts/{id}/session/...` routes).
+- Native Instagram DM vertical built end-to-end: `direct.db` parsing, DB-level send verification (sentinel `native-instagram-direct-db`), `omni-instagram-native` worker + unit on the Hub host (`a13ad9b`, `7497260`).
+- Android 15 ARM screen-capture compositor crash fixed by binary patch (`docs/ARM15_TIKTOK_DIAGNOSIS_2026-09-14.md`); the patched `omni-redroid:15-pixel6` image survives repeated real screencaps on ARM.
+
+### Still open
+
+1. **Instagram gate (active).** Prove Instagram independently through the supervised-login → real inbound DM → approve → execute → `direct.db` verify loop and record `docs/REPLY_LOOP_ACCEPTANCE_INSTAGRAM_<date>.md`. Blocked on a real inbound DM to `raya.sage_j55` (its inbox is currently empty, threads=0).
+2. Prove TikTok login/session persistence through app, ReDroid, and VM restarts.
+3. Send an operator-approved reply to an **external** recipient (the proven TikTok reply was between two of our own accounts).
+4. Replace the shared public Basic-auth login with per-user access and revocation/audit identity (today every actor is recorded only as `operator`).
+5. Perform and record a full VM-restart acceptance test for the public-domain services.
+6. Resolve multi-account-per-device assignment without a conflict override, and fix the native worker's `locate_im_database` so it keys to explicit account identity instead of "the DB with the most conversations" (`docs/REALOMNI_MODEL.md` §8). Blocking before a second account is ever placed on a device.
+7. **Fleet housekeeping.** Worker-2 (`omni-android-worker-2`) still carries an orphaned `omni-instagram-native.service` whose `ExecStart` points at a wiped staging path (`/tmp/arm-safety-final/...`); the script does not exist there, so the unit restart-loops. The real Instagram worker runs on the Hub host (worker-1). Disable and remove the orphan unit on worker-2.
+8. The x86 Android 15 canary (device 27) remains parked; ARM is now the production path, so its capture crash is no longer gate-blocking. Keep it parked unless x86 capacity is intentionally reintroduced.
 
 ## 22. Follower discovery (TikTok)
 
