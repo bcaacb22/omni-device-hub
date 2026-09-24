@@ -207,13 +207,13 @@ Agnes is optional and separate from core operations. Its key stays only in the r
 
 1. Open the public URL and authenticate.
 2. On Overview, select **Refresh inventory**.
-3. Confirm two active/online ReDroids and no active legacy devices.
-4. Confirm assignment 16 still binds the intended account, device 1, and proxy 16.
-5. If the device is missing/offline, select **Sync live devices** once.
+3. Confirm two online ARM Pixel 6 devices (28 `omni-phone-a11`, 29 `omni-phone-u4`) and no active legacy devices.
+4. Confirm assignment 40 still binds `raya.sage_j55` (account 41), device 28, and proxy 74. Assignment 37 (`catturd`) is bound to the offline x86 device 25 — it is expected to be BLOCKED until a TikTok profile is transplanted to an ARM phone.
+5. If the device is missing/offline, select **Sync live devices** once. ARM serials only appear while their loopback SSH tunnels (`omni-adb-tunnel-a11`, `omni-adb-tunnel-u4` on worker-1) are active.
 6. Go to Proxies and check the assigned proxy if its evidence is missing, failed, or over 24 hours old.
 7. Go to ReDroid Fleet and select **Inspect safety**.
 8. Return to Overview and refresh.
-9. Confirm the assignment is `READY` and Android exit is `168.235.150.25`.
+9. Confirm assignment 40 is `READY` and its Android exit matches proxy 74's verified exit.
 10. Review Activity for unexpected assignment, restart, proxy, or launch events.
 
 If no app launch or login is planned, there is no need to keep refreshing safety evidence every five minutes. Stale evidence blocks launch by design; it does not mean the VPN has been disabled.
@@ -247,7 +247,7 @@ Re-importing the same normalized identity with a supplied password or 2FA seed u
 
 Account-import source files contain plaintext secrets. Keep them outside Git, import over HTTPS, then store or destroy them according to the organization's credential policy.
 
-Current limitation: no real Instagram source file has been provided, so the live inventory still contains zero Instagram accounts.
+Current inventory: 4 Instagram accounts are imported with credentials stored; `raya.sage_j55` is bound to device 28 (assignment 40).
 
 ## 8. Importing and checking proxies
 
@@ -297,7 +297,7 @@ Proxy identity is protocol + host + port + username. Re-import the same identity
 11. After creation, inspect device safety because new assignments invalidate old evidence.
 12. Confirm the assignment state and blockers on Overview or Assignments.
 
-For the existing pilot, do not recreate assignment 16. It already binds account 16, device 1, and proxy 16.
+For the live fleet, do not recreate assignment 40. It already binds `raya.sage_j55` (account 41), device 28, and proxy 74. Assignment 16 was the retired x86 pilot's binding; it is historical.
 
 ## 10. Launch safety and blockers
 
@@ -339,20 +339,15 @@ The authoritative launch decision enforces account readiness. It accepts an assi
 
 ### Current availability
 
-Installation, network isolation, and the supervised-login console are operational:
+Installation, network isolation, and the supervised-login console are operational. As of 2026-09-24 the live devices are the two ARM Pixel 6 phones:
 
-- TikTok 46.6.3 (`com.zhiliaoapp.musically`, code 2024606030) is installed on device 1 and stopped.
-- Instagram 443.0.0.48.82 (`com.instagram.android`, code 384910610) is installed on devices 1 and 2 and stopped. Device 2 is ready for an Instagram assignment once a real Instagram identity is imported.
-- Every installed split passed `apksigner` verification. TikTok has one app signer and one Play source-stamp signer. Instagram has two valid signer certificates for its SDK ranges and one Play source-stamp signer.
-- No account password or TOTP seed is stored.
-- No Android account session is confirmed.
-- No Instagram account or assignment exists.
-- Assignment cards expose explicit Launch TikTok/Launch Instagram controls backed only by the server gate; they currently return the credential or platform blocker.
-- The browser-accessible **Supervised Login** workspace provides live screenshots, click-to-tap, Wake/Back/Home, bounded text input, gated launch controls, and explicit verification/session transitions.
-- Saved username/password/current-TOTP values can be entered into the focused Android field without returning the secret to the browser. CAPTCHA and interactive verification remain human-only.
-- Passwords and TOTP seeds are write-only, encrypted at rest, never prefilled, and cleared from the browser form immediately after saving.
-
-The server currently rejects TikTok before inspection because account 16 has no credentials, and rejects Instagram because device 1's active assignment is for TikTok. Both apps remain stopped after these rejection tests.
+- Device 28 (`omni-phone-a11`) has both `com.zhiliaoapp.musically` and `com.instagram.android` installed. Instagram is logged in as `raya.sage_j55` (assignment 40); TikTok is installed but **not logged in**, so it has no IM database and no live TikTok slot (see §2 gate state).
+- Device 29 (`omni-phone-u4`) is free capacity with no social apps and no assignment.
+- The retired x86 pilot devices (1, 2, 25, 27) still hold their provenance-verified APK evidence but are offline; do not launch social apps on them.
+- Credential/session state now differs from the pilot: TikTok 21 stored credentials + 14 TOTP + 9 Android-session-confirmed; Instagram 4 stored credentials, 2 still need login verification (see §2). Passwords and TOTP seeds remain write-only, encrypted at rest, never prefilled.
+- Assignment cards expose explicit Launch TikTok/Launch Instagram controls backed only by the server gate. A launch is rejected unless the gate is `READY` (current device, VPN/proxy, Android egress, and an assigned account with stored credentials or a confirmed session).
+- The browser-accessible **Supervised Login** workspace provides live scrcpy frames, click-to-tap, Wake/Back/Home, bounded text input, gated launch controls, and explicit verification/session transitions. The **Confirm Android session** step records the observation from the live frames and fails closed on stream loss (regression fixed `c4e888c`).
+- Saved username/password/current-TOTP values can be entered into the focused Android field without returning the secret to the browser. CAPTCHA and interactive verification remain human-only; no solver or bypass is provided.
 
 Installed APK evidence is retained on the worker at:
 
@@ -624,44 +619,23 @@ Release behavior:
 - Writes an audit event
 - Invalidates safety evidence on the released device
 
-Do not release assignment 16 or 17 unless intentionally ending or rebuilding that device. Do not delete assignments 1–15 from SQLite.
+Do not release assignment 40 (the live Instagram slot) unless intentionally ending or rebuilding device 28. Do not delete assignments 1–15 from SQLite; they are historical records. Assignment 37 (`catturd`) is bound to the offline x86 device 25 and stays BLOCKED until the profile is transplanted to a live ARM phone.
 
 ## 17. Adding another ReDroid device
 
-Device 2 is live. It was created from `omni-redroid:12.0.0_64only-vpn1`, which bakes `/dev/tun` compatibility and `rp_filter=0` into a reproducible image. Its persistent data, ADB bridge, VPN guard, account, and proxy are separate from device 1.
+> **Historical (x86 pilot).** The procedure below documents the retired two-device x86 ReDroid pilot (`omni-device-1`/`-2`, image `omni-redroid:12.0.0_64only-vpn1`, worker ADB bridges `5556`/`5558`, assignments 16/17). Those containers are offline. It is kept for the rollback path and because the x86 image is still the recovery anchor in `docs/FREEZE_2026-09-04.md`. **Do not use it to add a live phone.**
 
-Current device-2 resources:
+### Current path: adding an ARM phone
 
-| Item | Value |
-|---|---|
-| Container | `omni-device-2` |
-| Data | `/srv/redroid/device-2` |
-| Docker network/IP | `omni-redroid` / `172.28.0.2` |
-| Worker ADB bridge | `127.0.0.1:5558` |
-| Bridge service | `omni-device-2-adb-bridge.service` |
-| VPN guard | `omni-device-2-vpn-guard.service` |
-| Assignment | 17: account 17 → inventory device 25 → proxy 17 |
-| Expected exit | `199.187.190.17` |
+The live fleet is ARM Android 15 Pixel 6 vessels. A new phone is provisioned on an ARM host and supervised by the fail-closed lifecycle, not by a per-device bridge unit:
 
-Relevant engineering/operator scripts:
+1. Install the safety stack on the ARM host with `scripts/worker/install-arm-safety.sh` (runs the egress-safety tests, installs `omni-host-guard`, `omni-phones`, the launcher scripts, and the identity/enforcer images).
+2. Add a root-only config `/etc/realomni/phones.d/omni-phone-<name>.env` with `NAME`, `SERIAL`, and the `PROXY_*` fields. The supervisor (`omni-phones.service`) launches exactly the phones listed there via `launch-identity-device.sh` (Pixel 6 identity, `use_memfd=1`, binderfs) + `launch-egress-enforcer.sh`, then polls `omni-ready.sh` until `OMNI_READY=1`. A host with no `phones.d` config exits and stays stopped (`Restart=no`) — this is why device 29 needed its config written before it came under supervision.
+3. Bring the phone's ADB to the Hub over a loopback SSH tunnel from the ARM host to worker-1 (e.g. `omni-adb-tunnel-u4`), then append its serial to `OMNI_ADB_ENDPOINTS` in `/etc/systemd/system/omni-hub.service.d/20-arm-phone.conf` and restart the Hub. The Hub silently ignores serials not listed there.
+4. Add the per-device ADB bridge unit if the phone uses the docker-exec bridge pattern (`omni-phone-<name>-adb-bridge.service`).
+5. Verify egress matches the assigned proxy and `OMNI_READY=1`, then create the assignment through the UI (§9). GCP CPU quota is currently exhausted at 12 vCPU — a new ARM host needs quota freed or raised first.
 
-```text
-redroid/build-redroid-image.sh
-redroid/probe-redroid-image.sh
-redroid/provision-device-2.sh
-scripts/worker/enable-device-2-guard.sh
-scripts/worker/verify-two-device-fleet.sh
-```
-
-Run the final two-device acceptance report on the worker with:
-
-```bash
-bash /tmp/verify-two-device-fleet.sh
-```
-
-Expected: both containers running, both bridges and guards active, lockdown `1`, exits `168.235.150.25` and `199.187.190.17`, assignments 16 and 17 `BLOCKED` for missing credentials, unique resources, social APKs present only on device 1 and stopped, and `DOCKER_USER_RULE_COUNT=0`.
-
-Do not scale beyond two devices until the app/login deliverables in section 21 are complete and the next device receives the same independent recovery and egress proof.
+Relevant ARM scripts: `scripts/worker/install-arm-safety.sh`, `omni-phones-up.sh`, `omni-phone-up.sh`, `launch-identity-device.sh`, `launch-egress-enforcer.sh`, `omni-ready.sh`, `omni-host-guard.py`, and `scripts/worker/provision-arm-worker.sh`.
 
 ## 18. Full rollback
 
@@ -680,10 +654,10 @@ The Cloudflare DNS route remains until separately removed, but it no longer reac
 
 ### B. End the active assignment, if intended
 
-Release assignment 16 through the UI or:
+Release the active assignment through the UI or:
 
 ```text
-DELETE /api/inventory/assignments/16
+DELETE /api/inventory/assignments/{id}
 ```
 
 This archives/releases the relationship and invalidates device safety. It does not erase historical assignments.
