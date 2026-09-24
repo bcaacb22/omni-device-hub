@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 const publicDir = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'public');
 const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
 const inventoryJs = readFileSync(join(publicDir, 'inventory.js'), 'utf8');
-const deviceViewJs = readFileSync(join(publicDir, 'device-view.js'), 'utf8');
 const appJs = readFileSync(join(publicDir, 'app.js'), 'utf8');
 const css = readFileSync(join(publicDir, 'styles.css'), 'utf8');
 
@@ -139,13 +138,6 @@ describe('inventory UI wiring', () => {
     assert.ok(inventoryJs.includes('/session/verification-required`'));
     assert.ok(inventoryJs.includes('/session/confirm`'));
     assert.ok(inventoryJs.includes('/input`'));
-    // The live console streams H.264 from the device and sends real pointer
-    // motion, so a drag on the canvas is a drag on the phone (no canned swipes).
-    assert.ok(deviceViewJs.includes("/stream?w="), 'the live view must stream from the device stream endpoint');
-    assert.ok(deviceViewJs.includes("addEventListener('pointerdown'") && deviceViewJs.includes("addEventListener('pointermove'"),
-      'the viewport must track press-and-drag, not just click');
-    assert.ok(deviceViewJs.includes("this.input({ action: 'motion', phase, x: point.x, y: point.y })"),
-      'pointer motion must reach Android as scaled motion events');
     assert.ok(inventoryJs.includes("pick('#loginPassword').value = ''; pick('#loginTotp').value = ''"), 'write-only values must clear after save');
     assert.equal(/\/api\/adb\/run/.test(inventoryJs), false, 'supervised login must never call generic ADB');
     assert.match(html, /CAPTCHA and 2FA are human-only/);

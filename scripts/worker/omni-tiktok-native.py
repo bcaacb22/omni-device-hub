@@ -21,6 +21,7 @@ SOCKET = "/run/realomni/tiktok-native.sock"
 # worker-1, 28 is the ARM vessel on worker-2.
 SERIALS = {25: "127.0.0.1:5558", 27: "127.0.0.1:5561", 28: "127.0.0.1:5562"}
 REMOTE_DBS = "/data/data/com.zhiliaoapp.musically/databases"
+REMOTE_USER_PREFS = "/data/user/0/com.zhiliaoapp.musically/shared_prefs/aweme_user.xml"
 TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
 TIKTOK_ACTIVITY = "com.ss.android.ugc.aweme.splash.SplashActivity"
 
@@ -203,22 +204,54 @@ def ensure_adb_root(device_id):
         "databases cannot be read. The image must be debuggable for `adb root` to apply."
     )
 
-def fetch_im_databases(device_id, dest_dir):
-    """Pull TikTok's per-account IM databases and their contact databases
-    (+WAL sidecars) off the live device into dest_dir.
+def require_self_uid(value):
+    require(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,18}", value) is not None
+            and int(value) <= 9223372036854775807, "TikTok self UID is missing or invalid.")
+    return value
 
-    Mirrors the Instagram worker's fetch_direct_db. The worker used to read
-    host-side bind-mounts (ROOTS): a stopped container's files survived there,
-    so an exited vessel once reported a healthy 224-conversation sync from
-    five-day-old data, and remote ARM phones reached over SSH tunnels have no
-    bind-mount at all. Every read now comes from the phone over ADB, and any
-    unreachability raises instead of degrading to stale data.
-    """
+def foreground_account(device_id, expected_self_external_id=None):
+    """Read local foreground identity, not proof of a valid server session."""
+    require(device_id in SERIALS, "Device is not an approved TikTok execution slot.")
+    if expected_self_external_id is not None:
+        require_self_uid(expected_self_external_id)
     require_device_online(device_id)
     ensure_adb_root(device_id)
+    try:
+        root = ET.fromstring(adb(device_id, "shell", f"cat {REMOTE_USER_PREFS}", timeout=20))
+    except Exception:
+        raise ValueError("TikTok foreground account preferences are unavailable or malformed.") from None
+    require(root.tag == "map", "TikTok foreground account preferences are malformed.")
+    values = {}
+    for node in root:
+        name = node.get("name")
+        require(name not in values, "TikTok foreground account preferences contain duplicate keys.")
+        values[name] = node.text if node.tag == "string" else node.get("value")
+    self_id = require_self_uid(values.get("current_foreground_uid"))
+    if expected_self_external_id is not None:
+        require(self_id == expected_self_external_id, "TikTok foreground account does not match the approved sender.")
+    user_info = None
+    for suffix in ("account_user_info", "aweme_user_info"):
+        try:
+            info = json.loads(values[f"{self_id}_{suffix}"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("TikTok foreground account identity is missing or malformed.") from None
+        require(isinstance(info, dict), "TikTok foreground account identity is malformed.")
+        uid = info.get("uid")
+        require(type(uid) in (str, int) and str(uid) == self_id,
+                "TikTok foreground account identity is inconsistent.")
+        user_info = info
+    username = user_info.get("unique_id")
+    require(username is None or isinstance(username, str), "TikTok foreground username is malformed.")
+    return {"selfExternalId": self_id, "selfUsername": username}
+
+def fetch_im_databases(device_id, dest_dir, expected_self_external_id=None):
+    """Pull only the live foreground account's stores; reject a switch during pull."""
+    account = foreground_account(device_id, expected_self_external_id)
+    self_id = account["selfExternalId"]
     listing = adb(device_id, "shell", f"ls {REMOTE_DBS}", timeout=20).split()
-    wanted = [n for n in listing if re.fullmatch(r"\d+_im\.db", n) or re.fullmatch(r"db_im_contact-\d+", n)]
-    require(wanted, f"No TikTok IM database is present on device {device_id}; the loaded profile has never materialized its message store.")
+    wanted = [f"{self_id}_im.db", f"db_im_contact-{self_id}"]
+    require(wanted[0] in listing, f"No TikTok IM database is present for the foreground account on device {device_id}; the loaded profile has never materialized its message store.")
+    require(wanted[1] in listing, "The TikTok foreground peer identity database is unavailable.")
     staging = f"/data/local/tmp/omni-tt-{os.getpid()}"
     try:
         adb(device_id, "shell", f"rm -rf {staging}; mkdir -p {staging}", timeout=20)
@@ -229,42 +262,25 @@ def fetch_im_databases(device_id, dest_dir):
                 try:
                     adb(device_id, "shell", f"cp {REMOTE_DBS}/{name}{suffix} {remote} 2>/dev/null && chmod 644 {remote}", timeout=30)
                     run(["/usr/bin/adb", "-s", SERIALS[device_id], "pull", remote, local], timeout=60)
-                except Exception as error:
-                    # WAL sidecars are best-effort, and only the selected
-                    # account's contact db is required (checked in snapshot);
-                    # a missing IM database itself is always fatal.
-                    if not suffix and re.fullmatch(r"\d+_im\.db", name):
-                        raise RuntimeError(f"TikTok {name} could not be pulled from device {device_id}: {error}") from error
-        pulled = any(os.path.isfile(os.path.join(dest_dir, n)) for n in wanted if re.fullmatch(r"\d+_im\.db", n))
-        require(pulled, f"TikTok IM databases did not arrive from device {device_id}.")
+                except Exception:
+                    # WAL sidecars remain best-effort; both selected base stores are required.
+                    if not suffix:
+                        raise RuntimeError(f"TikTok foreground database could not be pulled from device {device_id}.") from None
+        require(all(os.path.isfile(os.path.join(dest_dir, n)) for n in wanted),
+                f"TikTok foreground databases did not arrive from device {device_id}.")
+        foreground_account(device_id, self_id)
+        return account
     finally:
         try:
             adb(device_id, "shell", f"rm -rf {staging}", timeout=20)
         except Exception:
             pass
 
-def locate_im_database(dest_dir):
-    """Pick the account database with the most conversations from a freshly
-    pulled copy (see fetch_im_databases). With one account per device that is
-    unambiguous; keying this to explicit account identity is a known open
-    defect (docs/REALOMNI_MODEL.md §8) and must be fixed before a device ever
-    carries a second account."""
-    candidates = []
-    for name in sorted(os.listdir(dest_dir)):
-        match = re.fullmatch(r"(\d+)_im\.db", name)
-        if not match: continue
-        path = os.path.join(dest_dir, name)
-        try:
-            db = ro(path)
-            count = db.execute("select count(*) from conversation_list").fetchone()[0]
-            db.close()
-            candidates.append((count, int(match.group(1)), path))
-        except sqlite3.Error:
-            pass
-    require(candidates, "No readable TikTok IM database is present for this profile.")
-    count, self_id, path = max(candidates)
-    require(count > 0, "The loaded TikTok profile has no locally cached conversations.")
-    return self_id, path
+def locate_im_database(dest_dir, self_external_id):
+    self_id = require_self_uid(self_external_id)
+    path = os.path.join(dest_dir, f"{self_id}_im.db")
+    require(os.path.isfile(path), "No TikTok IM database is present for the foreground account.")
+    return int(self_id), path
 
 def text_body(kind, content):
     try:
@@ -280,8 +296,8 @@ def text_body(kind, content):
 def snapshot(device_id):
     dest_dir = tempfile.mkdtemp(prefix="omni-tt-")
     try:
-        fetch_im_databases(device_id, dest_dir)
-        self_id, im_path = locate_im_database(dest_dir)
+        account = fetch_im_databases(device_id, dest_dir)
+        self_id, im_path = locate_im_database(dest_dir, account["selfExternalId"])
         contact_path = os.path.join(dest_dir, f"db_im_contact-{self_id}")
         require(os.path.isfile(contact_path), "The TikTok peer identity database is unavailable.")
         im = ro(im_path)
@@ -322,15 +338,16 @@ def snapshot(device_id):
                 "media": kind not in (7,),
             })
         im.close(); contacts.close()
-        return {"deviceId": device_id, "selfExternalId": str(self_id), "conversations": conversations, "messages": messages}
+        return {"deviceId": device_id, **account, "conversations": conversations, "messages": messages}
     finally:
         shutil.rmtree(dest_dir, ignore_errors=True)
 
-def matching_outbound(device_id, conversation_id, body, earliest_ms):
+def matching_outbound(device_id, conversation_id, body, earliest_ms, expected_self_external_id):
+    require_self_uid(expected_self_external_id)
     dest_dir = tempfile.mkdtemp(prefix="omni-tt-")
     try:
-        fetch_im_databases(device_id, dest_dir)
-        self_id, path = locate_im_database(dest_dir)
+        account = fetch_im_databases(device_id, dest_dir, expected_self_external_id)
+        self_id, path = locate_im_database(dest_dir, account["selfExternalId"])
         db = ro(path)
         rows = db.execute("""select msg_uuid,created_time,content,status,read_status from msg
           where conversation_id=? and sender=? and created_time>=? and deleted=0 order by created_time desc limit 50""",
@@ -340,7 +357,7 @@ def matching_outbound(device_id, conversation_id, body, earliest_ms):
         shutil.rmtree(dest_dir, ignore_errors=True)
     for row in rows:
         if text_body(7, row[2]) == body:
-            return {"externalId": row[0], "sentTime": int(row[1]), "statusCode": int(row[3] or 0), "readStatus": int(row[4] or 0)}
+            return {"externalId": row[0], "selfExternalId": str(self_id), "sentTime": int(row[1]), "statusCode": int(row[3] or 0), "readStatus": int(row[4] or 0)}
     return None
 
 def am_start(device_id, *args, attempts=3):
@@ -444,16 +461,19 @@ def navigate_to_chat(device_id, peer_username, peer_display_name):
       "TikTok opened a different conversation than the approved recipient.")
     return composer
 
-def send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id):
+def send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id, expected_self_external_id):
     require(device_id in SERIALS, "Device is not an approved TikTok execution slot.")
     require(re.fullmatch(r"[0-9a-f-]{16,64}", action_id, re.I), "TikTok action id is invalid.")
+    require_self_uid(expected_self_external_id)
     try:
-        return _send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id)
+        return _send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id, expected_self_external_id)
     finally:
         try: adb(device_id, "shell", "input", "keyevent", "KEYCODE_HOME")
         except Exception: pass
 
-def _send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id):
+def _send_message(device_id, conversation_id, peer_username, peer_display_name, body, action_id, expected_self_external_id):
+    require_self_uid(expected_self_external_id)
+    foreground_account(device_id, expected_self_external_id)
     started_ms = int(time.time() * 1000) - 5000
     composer = navigate_to_chat(device_id, peer_username, peer_display_name)
     tap(device_id, composer)
@@ -464,6 +484,7 @@ def _send_message(device_id, conversation_id, peer_username, peer_display_name, 
         require(draft is not None and draft.get("text") == body, "TikTok draft did not match the approved message.")
         send = find_node(nodes, desc="Send")
         require(send is not None, "TikTok send control is unavailable after drafting.")
+        foreground_account(device_id, expected_self_external_id)
         tap(device_id, send)
     except Exception:
         try: clear_focused_text(device_id, len(body) + 10)
@@ -472,7 +493,7 @@ def _send_message(device_id, conversation_id, peer_username, peer_display_name, 
     verified = None
     for _ in range(15):
         time.sleep(2)
-        verified = matching_outbound(device_id, conversation_id, body, started_ms)
+        verified = matching_outbound(device_id, conversation_id, body, started_ms, expected_self_external_id)
         if verified: break
     require(verified is not None, "TikTok did not persist the approved outbound message in its local database.")
     screenshot = adb(device_id, "exec-out", "screencap", "-p", timeout=20, binary=True)
@@ -666,10 +687,10 @@ class Handler(socketserver.StreamRequestHandler):
                 require(set(data) == {"action", "deviceId"}, "Unexpected native TikTok snapshot fields.")
                 response = {"ok": True, "snapshot": snapshot(data["deviceId"])}
             elif data.get("action") == "send":
-                require(set(data) == {"action", "deviceId", "conversationExternalId", "peerUsername", "peerDisplayName", "body", "actionId"},
+                require(set(data) == {"action", "deviceId", "conversationExternalId", "peerUsername", "peerDisplayName", "body", "actionId", "expectedSelfExternalId"},
                   "Unexpected native TikTok send fields.")
                 response = {"ok": True, "result": send_message(data["deviceId"], data["conversationExternalId"],
-                  data["peerUsername"], data["peerDisplayName"], data["body"], data["actionId"])}
+                  data["peerUsername"], data["peerDisplayName"], data["body"], data["actionId"], data["expectedSelfExternalId"])}
             elif data.get("action") == "followers":
                 require(set(data) == {"action", "deviceId", "seedUsername", "limit", "maxScrolls"},
                   "Unexpected native TikTok follower fields.")

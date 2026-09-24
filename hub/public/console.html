@@ -35,7 +35,7 @@ h1{font-size:1.25rem} h2{font-size:.95rem}
 /* focused control */
 .stage{display:grid;grid-template-columns:auto 300px;gap:24px;align-items:start}
 .big{border:1px solid var(--border);background:#000;width:min(420px,42vw);aspect-ratio:9/20;position:relative}
-.big canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.big canvas{width:100%;height:100%;display:block;object-fit:contain;touch-action:none;cursor:grab}
 .big canvas:active{cursor:grabbing}
 .side{display:flex;flex-direction:column;gap:16px}
 .pad{display:flex;gap:8px;flex-wrap:wrap}
@@ -158,6 +158,7 @@ async function load() {
 }
 
 function focus(phone) {
+  focused?.stop();
   if (!phone.assignment || phone.status !== 'online') return;
   for (const [, entry] of views) entry.view.stop();
   el('gridView').classList.add('hidden');

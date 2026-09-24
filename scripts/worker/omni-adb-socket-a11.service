@@ -1,0 +1,17 @@
+[Unit]
+Description=RealOmni lockdown-safe ADB bridge for omni-phone-a11
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+Environment=OMNI_CONTAINER=omni-phone-a11
+Environment=OMNI_BRIDGE_PORT=5562
+ExecStart=/usr/bin/python3 /usr/local/bin/omni-adb-bridge.py
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

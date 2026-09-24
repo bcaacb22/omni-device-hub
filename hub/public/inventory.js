@@ -80,10 +80,11 @@
     const canvas = pick('#deviceScreenCanvas');
     if (!canvas || !window.DeviceView) return;
     pick('#deviceScreenEmpty').hidden = true;
-    liveView = new window.DeviceView({
+    const view = new window.DeviceView({
       deviceId,
       canvas,
       onStatus: state => {
+        if (liveView !== view) return;
         const dot = pick('#screenLiveDot');
         const observed = pick('#screenObservedAt');
         if (state === 'live') {
@@ -102,7 +103,8 @@
         }
       }
     });
-    liveView.start({ width: 720, height: 1600, bitrate: 2500000 });
+    liveView = view;
+    view.start({ width: 720, bitrate: 2500000 });
   }
 
   // A decoded live frame is the operator's proof of observation for the selected
@@ -117,7 +119,11 @@
     const changed = !binding || binding.assignmentId !== assignment.id || binding.deviceId !== deviceId;
     screenCaptureBinding = { assignmentId: assignment.id, deviceId, capturedAt: Date.now() };
     clearTimeout(screenCaptureExpiryTimer);
-    screenCaptureExpiryTimer = setTimeout(() => renderSupervisedLogin(), 60000);
+    screenCaptureExpiryTimer = setTimeout(() => {
+      pick('#screenLiveDot').classList.add('off');
+      pick('#screenObservedAt').textContent = 'No recent frame — Wake or refresh';
+      renderSupervisedLogin();
+    }, 60000);
     if (changed) renderSupervisedLogin();
   }
 
@@ -128,7 +134,11 @@
   }
 
   function stopLiveView() {
-    if (liveView) { try { liveView.stop(); } catch {} liveView = null; }
+    const view = liveView;
+    liveView = null;
+    screenCaptureBinding = null;
+    clearTimeout(screenCaptureExpiryTimer);
+    try { view?.stop(); } catch {}
   }
 
   const relative = value => {
@@ -778,14 +788,18 @@
     pick('#loginOverallState').textContent = ready ? 'Session ready' : hasSelection ? 'Operator action required' : 'Choose assignment';
     pick('#loginGatedLaunch').textContent = `3. ${SOCIAL_LAUNCH[assignment?.accountPlatform]?.label || 'Gated launch'}`;
     pick('#loginGatedLaunch').className = ready ? 'primary' : 'ghost';
-    // Start the live Android view automatically once an assignment is selected.
-    if (assignment?.deviceId) startLiveView(assignment.deviceId);
+    // A failed view waits for explicit refresh; rendering is not a retry loop.
+    if (assignment?.deviceId && (!liveView || liveView.deviceId !== assignment.deviceId)) {
+      startLiveView(assignment.deviceId);
+    }
   }
 
   async function refreshLoginScreen(quiet = false) {
-    // The live scrcpy view is continuous; "refresh" just restarts it.
     const assignment = selectedLoginAssignment();
-    if (assignment?.deviceId) startLiveView(assignment.deviceId);
+    if (assignment?.deviceId) {
+      if (!quiet) stopLiveView();
+      startLiveView(assignment.deviceId);
+    }
   }
 
   async function loginInput(action, extra = {}) {
@@ -809,10 +823,7 @@
       setLoginStatus('Waiting for an assignment', 'The next safe action will appear here.');
     }
   };
-  pick('#refreshScreen').onclick = () => {
-    const assignment = selectedLoginAssignment();
-    if (assignment?.deviceId) startLiveView(assignment.deviceId);
-  };
+  pick('#refreshScreen').onclick = () => refreshLoginScreen();
   pick('#autoRefreshScreen').onchange = event => {
     // Live view is continuous; auto-refresh is no longer needed.
     pick('#autoRefreshScreen').checked = false;
@@ -871,7 +882,17 @@
   pick('#loginSafetyInspect').onclick = () => { const a = selectedLoginAssignment(); runLoginOperation('loginSafetyInspect', 'Safety inspected', () => request(`/api/inventory/devices/${a.deviceId}/safety/inspect`, {}), '2. Inspect safety'); };
   pick('#loginGatedLaunch').onclick = () => { const a = selectedLoginAssignment(); const app = SOCIAL_LAUNCH[a.accountPlatform]; runLoginOperation('loginGatedLaunch', `${app.label} requested`, () => request(`/api/inventory/devices/${a.deviceId}/apps/${app.packageName}/launch`, {}), `3. ${app.label}`); };
   pick('#markVerificationRequired').onclick = () => { const a = selectedLoginAssignment(); runLoginOperation('markVerificationRequired', 'Verification required recorded', () => request(`/api/inventory/accounts/${a.accountId}/session/verification-required`, {}), 'Mark verification required'); };
-  pick('#confirmAndroidSession').onclick = () => { const a = selectedLoginAssignment(); if (!confirm('Confirm only if the Android screen visibly shows the assigned account fully logged in. Continue?')) return; runLoginOperation('confirmAndroidSession', 'Authenticated Android session confirmed', () => request(`/api/inventory/accounts/${a.accountId}/session/confirm`, {}), 'Confirm authenticated session'); };
+  pick('#confirmAndroidSession').onclick = () => {
+    const assignment = selectedLoginAssignment();
+    if (!confirm('Confirm only if the Android screen visibly shows the assigned account fully logged in. Continue?')) return;
+    runLoginOperation('confirmAndroidSession', 'Authenticated Android session confirmed', async () => {
+      // WebSocket frames enable the human control; the server also requires a
+      // fresh device capture. Take it once at confirmation, not in a video loop.
+      await request(`/api/inventory/devices/${assignment.deviceId}/screen`, null, 'GET');
+      if (selectedLoginAssignment()?.id !== assignment.id) throw new Error('The selected assignment changed. Inspect its screen again.');
+      await request(`/api/inventory/accounts/${assignment.accountId}/session/confirm`, {});
+    }, 'Confirm authenticated session');
+  };
   pick('#rejectAndroidSession').onclick = () => { const a = selectedLoginAssignment(); if (!confirm('Reject and clear the stored Android session confirmation?')) return; runLoginOperation('rejectAndroidSession', 'Session confirmation cleared', () => request(`/api/inventory/accounts/${a.accountId}/session`, null, 'DELETE'), 'Reject / clear confirmation'); };
 
   async function load() {

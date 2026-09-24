@@ -3,7 +3,6 @@ set -euo pipefail
 
 container=${OMNI_CONTAINER:-omni-device-15-canary}
 serial=${OMNI_ADB_SERIAL:-127.0.0.1:5561}
-data_dir=${OMNI_DATA_DIR:-/srv/redroid/device-15-canary}
 extract_dir=${DUO_EXTRACT_DIR:?Set DUO_EXTRACT_DIR to a verified profile directory.}
 profile_name=${OMNI_PROFILE_NAME:?Set OMNI_PROFILE_NAME, for example A2.}
 packages_csv=${OMNI_PROFILE_PACKAGES:-com.zhiliaoapp.musically,com.instagram.android}
@@ -35,24 +34,54 @@ for package in "${packages[@]}"; do
 done
 
 sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" "$runtime_root" "$checkpoint_root"
-checkpoint="$checkpoint_root/${container}-pre-${profile_name}-${stamp}.tar.gz"
+# Stop every selected app before taking a consistent checkpoint. A failed stop
+# or missing credential-encrypted directory must prevent every pm clear.
+for package in "${packages[@]}"; do
+  docker exec "$container" am force-stop "$package"
+done
 paths=()
 for package in "${packages[@]}"; do
-  for path in "user/0/$package" "user_de/0/$package" "misc/profiles/cur/0/$package"; do
-    if sudo test -e "$data_dir/$path"; then paths+=("$path"); fi
+  path="user/0/$package"
+  if ! docker exec "$container" test -d "/data/$path" \
+    || docker exec "$container" test -L "/data/$path"; then
+    echo "FAILED=checkpoint_missing_app_data package=$package" >&2
+    exit 1
+  fi
+  paths+=("$path")
+  for path in "user_de/0/$package" "misc/profiles/cur/0/$package"; do
+    if docker exec "$container" test -e "/data/$path"; then paths+=("$path"); fi
   done
 done
-if [[ "${#paths[@]}" -gt 0 ]]; then
-  sudo tar --selinux --numeric-owner -C "$data_dir" -czf "$checkpoint" "${paths[@]}"
-  sudo chown "$(id -u):$(id -g)" "$checkpoint"
-  sha256sum "$checkpoint" > "$checkpoint.sha256"
-  gzip -t "$checkpoint"
-else
-  checkpoint=none
+docker exec "$container" sync
+
+# /data/user/0 can be an absolute Android symlink: resolve it in the same
+# container namespace used by restore, never through the host bind mount.
+# mktemp creates the backup with mode 0600 before any account bytes are written.
+checkpoint=$(mktemp "$checkpoint_root/${container}-pre-${profile_name}-${stamp}-XXXXXX.tar.gz")
+if ! docker exec "$container" tar -C /data -cf - "${paths[@]}" | gzip > "$checkpoint"; then
+  echo "FAILED=checkpoint_capture checkpoint=$checkpoint" >&2
+  exit 1
 fi
+if ! checkpoint_members=$(gzip -dc "$checkpoint" | tar -tf -); then
+  echo "FAILED=checkpoint_invalid checkpoint=$checkpoint" >&2
+  exit 1
+fi
+for package in "${packages[@]}"; do
+  root="user/0/$package/"
+  has_directory=false
+  has_data=false
+  while IFS= read -r member; do
+    if [[ "$member" == "$root" ]]; then has_directory=true; fi
+    if [[ "$member" == "$root"* && "$member" != */ ]]; then has_data=true; fi
+  done <<< "$checkpoint_members"
+  if [[ "$has_directory" != true || "$has_data" != true ]]; then
+    echo "FAILED=checkpoint_incomplete package=$package checkpoint=$checkpoint" >&2
+    exit 1
+  fi
+done
+(umask 077; sha256sum "$checkpoint" > "$checkpoint.sha256")
 
 for package in "${packages[@]}"; do
-  docker exec "$container" am force-stop "$package" >/dev/null 2>&1 || true
   docker exec "$container" pm clear "$package" >/dev/null
 done
 

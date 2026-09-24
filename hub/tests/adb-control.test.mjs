@@ -126,4 +126,37 @@ describe('in-process ADB control', () => {
     await assert.rejects(() => control.input('127.0.0.1:5556', { action: 'swipe', x1: -1, y1: 2, x2: 3, y2: 4 }), /outside/);
     await assert.rejects(() => control.input('127.0.0.1:5556', { action: 'tap', x: -1, y: 2 }), /outside/);
   });
+  test('scales reduced video gestures to the current rotated Android viewport', async () => {
+    const events = [];
+    let frame = '1080, 2400';
+    const control = createAdbControl({ run: async args => {
+      if (args.includes('dumpsys')) return {
+        output: `Viewport INTERNAL: displayId=0, logicalFrame=[0, 0, ${frame}], isActive=[1]`
+      };
+      events.push(args.slice(-3));
+      return { output: '' };
+    } });
+    const motion = (phase, x, y, width = 324, height = 720) =>
+      control.input('device', { action: 'motion', phase, x, y, width, height });
+    await motion('DOWN', 162, 360);
+    await motion('MOVE', 323, 719);
+    await motion('UP', 162, 360);
+    assert.deepEqual(events, [
+      ['DOWN', '540', '1200'], ['MOVE', '1076', '2396'], ['UP', '540', '1200']
+    ]);
+    await assert.rejects(motion('MOVE', 162, 360), /Start a new gesture/);
+    frame = '2400, 1080';
+    await motion('DOWN', 360, 162, 720, 324);
+    assert.deepEqual(events.at(-1), ['DOWN', '1200', '540']);
+    await assert.rejects(motion('MOVE', 162, 360), /viewport changes/);
+    await motion('CANCEL', 360, 162, 720, 324);
+    await assert.rejects(motion('DOWN', 324, 0), /outside the video viewport/);
+  });
+
+  test('refuses scaled input when Android cannot identify the active display', async () => {
+    const control = createAdbControl({ run: async () => ({ output: 'No active viewport' }) });
+    await assert.rejects(control.input('device', {
+      action: 'motion', phase: 'DOWN', x: 5, y: 5, width: 324, height: 720
+    }), /display dimensions are unavailable/);
+  });
 });

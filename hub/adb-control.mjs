@@ -71,6 +71,7 @@ export function createAdbControl({
   containerName = PILOT_CONTAINER
 } = {}) {
   const execute = (args, options) => (run ? run(args, options) : spawnProgram(adbPath, args, options));
+  const motionViewports = new Map();
 
   async function status() {
     try {
@@ -199,11 +200,39 @@ export function createAdbControl({
       if (!['DOWN', 'MOVE', 'UP', 'CANCEL'].includes(phase)) {
         throw new Error('Motion phase must be DOWN, MOVE, UP, or CANCEL.');
       }
-      const x = Number(request.x);
-      const y = Number(request.y);
+      let x = Number(request.x);
+      let y = Number(request.y);
       if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 8192 || y > 8192) {
         throw new Error('Motion coordinates are outside the supported Android screen bounds.');
       }
+      if (request.width !== undefined || request.height !== undefined) {
+        const width = Number(request.width);
+        const height = Number(request.height);
+        if (![width, height].every(value => Number.isInteger(value) && value > 0 && value <= 8192)
+            || x >= width || y >= height) {
+          throw new Error('Motion coordinates are outside the video viewport.');
+        }
+        if (phase === 'DOWN') {
+          motionViewports.delete(serial);
+          const result = await command(serial, ['shell', 'dumpsys', 'input'], { timeout: 10000 });
+          const viewport = String(result.output || '').split(/\r?\n/).find(line =>
+            /\bViewport\b/.test(line) && /\bdisplayId=0\b/.test(line) && /isActive=\[1\]/.test(line));
+          const frame = viewport?.match(/logicalFrame=\[\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)\]/);
+          if (!frame) throw new Error('Android display dimensions are unavailable.');
+          const [left, top, right, bottom] = frame.slice(1).map(Number);
+          if (right <= left || bottom <= top || right > 8192 || bottom > 8192) {
+            throw new Error('Android display dimensions are outside supported bounds.');
+          }
+          motionViewports.set(serial, { width, height, left, top, right, bottom });
+        }
+        const viewport = motionViewports.get(serial);
+        if (!viewport || viewport.width !== width || viewport.height !== height) {
+          throw new Error('Start a new gesture after the video viewport changes.');
+        }
+        x = Math.min(viewport.right - 1, viewport.left + Math.floor(x * (viewport.right - viewport.left) / width));
+        y = Math.min(viewport.bottom - 1, viewport.top + Math.floor(y * (viewport.bottom - viewport.top) / height));
+      }
+      if (phase === 'UP' || phase === 'CANCEL') motionViewports.delete(serial);
       await command(serial, ['shell', 'input', 'motionevent', phase, String(x), String(y)], { timeout: 10000 });
       return { action: 'motion', phase, x, y };
     }

@@ -1,31 +1,23 @@
-"""TikTok native worker fail-closed and ADB-pull regression tests.
+"""Fail-closed TikTok foreground identity tests using synthetic SQLite and ADB.
 
-Regression guard for a real production false-positive: the worker used to read
-TikTok's IM databases from ROOTS, bind-mounted data directories on the worker
-host. Those files survive a stopped container, so snapshot() once reported a
-healthy 224-conversation sync from five-day-old files belonging to an exited
-vessel (device 25) - and remote ARM phones reached over SSH tunnels have no
-bind-mount at all, making live ARM TikTok DMs impossible. The worker now pulls
-the databases off the device over ADB (fetch_im_databases, mirroring the
-Instagram worker's fetch_direct_db) and gates every read on `adb get-state`.
-
-No device, Docker, network, or root access is used; adb/run are mocked and the
-parser runs against synthetic SQLite files.
+The transport mock supplies only local fixtures; no device or real send is used.
+Preferences describe local identity, not proof of an authenticated server session.
 """
 import importlib.util
+import io
+import json
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
-from pathlib import Path
 import unittest
+import xml.etree.ElementTree as ET
+from contextlib import contextmanager, ExitStack
+from pathlib import Path
 from unittest.mock import patch
 
-# The worker imports grp at module top for its socket directory ownership, but
-# only uses it inside main(), which tests never run. grp is Unix-only, so stub
-# it to keep the suite runnable on the Windows operator PC too.
 sys.modules.setdefault('grp', type(sys)('grp'))
-
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 
@@ -38,156 +30,306 @@ def load(name, relative):
 
 
 tt = load('omni_tiktok_native', 'scripts/worker/omni-tiktok-native.py')
+DEVICE = 25
+SELF = '7454145068153963563'
+FOREIGN = '7454145068153963564'
+NOW = 1726574500
+ACTION = '12345678-1234-1234-1234-123456789abc'
 
-DEVICE = 25  # an approved execution slot present in SERIALS
+
+def prefs(uid=SELF, *, overrides=None, omit=()):
+    values = {
+        'current_foreground_uid': uid,
+        f'{uid}_account_user_info': json.dumps({'uid': uid}),
+        f'{uid}_aweme_user_info': json.dumps({
+            'uid': uid, 'unique_id': 'catturd_officiall', 'nickname': 'Local Fixture'}),
+    }
+    values.update(overrides or {})
+    root = ET.Element('map')
+    for key, value in values.items():
+        if key not in omit:
+            ET.SubElement(root, 'string', name=key).text = value
+    return ET.tostring(root, encoding='unicode')
 
 
-class RequireDeviceOnlineTests(unittest.TestCase):
-    def test_passes_when_adb_reports_device(self):
-        with patch.object(tt, 'run', return_value='device\n'):
-            tt.require_device_online(DEVICE)  # must not raise
+def make_im_databases(dest_dir, self_id=SELF, conversations=2, body='hello'):
+    """Create complete account stores, including genuinely empty message stores."""
+    with sqlite3.connect(os.path.join(dest_dir, f'{self_id}_im.db')) as im:
+        im.executescript("""
+          create table conversation_list (conversation_id text, unread_count int,
+            updated_time int, last_msg_uuid text);
+          create table participant (conversation_id text, user_id int);
+          create table msg (msg_uuid text, conversation_id text, type int, sender int,
+            created_time int, content text, status int, read_status int, deleted int);
+        """)
+        for i in range(1, conversations + 1):
+            conv, message = f'c{i}', f'm{i}'
+            sender = int(self_id) if i == 1 else 999
+            text = body if i == 1 else 'hi back'
+            im.execute('insert into conversation_list values (?,1,?,?)', (conv, NOW * 1000, message))
+            im.executemany('insert into participant values (?,?)', [(conv, int(self_id)), (conv, 999)])
+            im.execute('insert into msg values (?,?,7,?,?,?,2,0,0)',
+                       (message, conv, sender, NOW * 1000, json.dumps({'text': text})))
+    with sqlite3.connect(os.path.join(dest_dir, f'db_im_contact-{self_id}')) as contact:
+        contact.execute('create table IM_USER_BASE_INFO (UID int, UNIQUE_ID text, NICK_NAME text, AVATAR_THUMB text)')
+        contact.execute("insert into IM_USER_BASE_INFO values (999,'peeruser','Peer User','u')")
 
-    def test_fails_closed_when_adb_reports_offline(self):
-        with patch.object(tt, 'run', return_value='offline\n'):
-            with self.assertRaises(ValueError) as ctx:
-                tt.require_device_online(DEVICE)
-        self.assertIn('not online', str(ctx.exception))
 
-    def test_fails_closed_when_device_is_unreachable(self):
-        # `adb get-state` on a dead serial exits non-zero, which run() turns
-        # into a RuntimeError; blank stdout is the in-band unreachable case.
-        with patch.object(tt, 'run', return_value='\n'):
+class LocalDevice:
+    def __init__(self, directory, documents=None, online=True):
+        self.directory = directory
+        self.documents = list(documents if documents is not None else [prefs()])
+        self.online = online
+        self.pulled = []
+        self.commands = []
+
+    def run(self, args, **kwargs):
+        command = args[3:]
+        self.commands.append(command)
+        if command == ['get-state']:
+            return 'device\n' if self.online else 'offline\n'
+        if command == ['shell', 'id -u']:
+            return '0\n'
+        if command == ['shell', f'cat {tt.REMOTE_USER_PREFS}']:
+            document = self.documents.pop(0) if len(self.documents) > 1 else self.documents[0]
+            if isinstance(document, Exception):
+                raise document
+            return document
+        if command == ['shell', f'ls {tt.REMOTE_DBS}']:
+            return '\n'.join(os.listdir(self.directory))
+        if command[0] == 'pull':
+            name = command[1].rsplit('/', 1)[-1]
+            source = Path(self.directory) / name
+            if not source.is_file():
+                raise RuntimeError('fixture sidecar absent')
+            shutil.copyfile(source, command[2])
+            self.pulled.append(name)
+            return ''
+        if command == ['exec-out', 'screencap', '-p']:
+            return b'fixture screenshot'
+        if command[0] == 'shell' and (command[1].startswith(('cp ', 'rm -rf ')) or command[1] == 'input'):
+            return ''
+        raise AssertionError('Unexpected fixture transport command')
+
+
+@contextmanager
+def device(documents=None, online=True):
+    with tempfile.TemporaryDirectory() as directory:
+        local = LocalDevice(directory, documents, online)
+        with patch.object(tt, 'run', side_effect=local.run):
+            yield local
+
+
+class ForegroundAccountTests(unittest.TestCase):
+    def test_reads_consistent_local_identity_with_numeric_json_uid(self):
+        document = prefs(overrides={f'{SELF}_account_user_info': json.dumps({'uid': int(SELF)})})
+        with device([document]):
+            self.assertEqual(tt.foreground_account(DEVICE),
+                             {'selfExternalId': SELF, 'selfUsername': 'catturd_officiall'})
+
+    def test_rejects_missing_malformed_and_inconsistent_identity_without_leaking_prefs(self):
+        secret = 'fixture-private-token'
+        documents = [
+            '<map><string>' + secret,
+            '<not-map/>',
+            prefs(omit=('current_foreground_uid',)),
+            prefs(omit=(f'{SELF}_account_user_info',)),
+            prefs(omit=(f'{SELF}_aweme_user_info',)),
+            prefs(overrides={f'{SELF}_account_user_info': secret}),
+            prefs(overrides={f'{SELF}_aweme_user_info': '[]'}),
+            prefs(overrides={f'{SELF}_account_user_info': json.dumps({'uid': FOREIGN, 'token': secret})}),
+            prefs(overrides={f'{SELF}_aweme_user_info': json.dumps({'uid': FOREIGN})}),
+            prefs(overrides={f'{SELF}_aweme_user_info': json.dumps({'uid': True})}),
+            prefs(overrides={f'{SELF}_aweme_user_info': json.dumps({'uid': SELF, 'unique_id': {}})}),
+            prefs().replace('</map>', f'<string name="current_foreground_uid">{FOREIGN}</string></map>'),
+            RuntimeError(secret),
+        ]
+        documents.extend(prefs(uid) for uid in ('', '0', '-1', '01', '../111', '１２３', '123x', '9223372036854775808'))
+        for document in documents:
+            with self.subTest(case=documents.index(document)), device([document]) as local:
+                make_im_databases(local.directory, FOREIGN, 5)
+                with self.assertRaises(ValueError) as caught:
+                    tt.snapshot(DEVICE)
+                self.assertNotIn(secret, str(caught.exception))
+                self.assertEqual(local.pulled, [])
+
+    def test_offline_device_rejects_snapshot_without_reading_preferences(self):
+        with device(online=False) as local:
+            make_im_databases(local.directory)
             with self.assertRaises(ValueError):
-                tt.require_device_online(DEVICE)
-        with patch.object(tt, 'run', side_effect=RuntimeError('device offline')):
+                tt.snapshot(DEVICE)
+            self.assertEqual(local.commands, [['get-state']])
+
+    def test_root_failure_prevents_private_account_read(self):
+        with device() as local, patch.object(tt, 'ensure_adb_root', side_effect=RuntimeError('root unavailable')):
             with self.assertRaises(RuntimeError):
-                tt.require_device_online(DEVICE)
+                tt.snapshot(DEVICE)
+            self.assertEqual(local.commands, [['get-state']])
 
-
-def make_im_databases(dest_dir, self_id=7454145068153963563, conversations=2):
-    """Write a synthetic <self_id>_im.db + matching db_im_contact file."""
-    im = sqlite3.connect(os.path.join(dest_dir, f'{self_id}_im.db'))
-    im.executescript("""
-      create table conversation_list (conversation_id text, unread_count int,
-        updated_time int, last_msg_uuid text);
-      create table participant (conversation_id text, user_id int);
-      create table msg (msg_uuid text, conversation_id text, type int, sender int,
-        created_time int, content text, status int, read_status int, deleted int);
-      insert into conversation_list values ('c1', 1, 1726574500000, 'm1');
-      insert into conversation_list values ('c2', 0, 1726574400000, 'm2');
-      insert into participant values ('c1', ?); insert into participant values ('c1', 999);
-      insert into participant values ('c2', ?); insert into participant values ('c2', 888);
-      insert into msg values ('m1','c1',7,?,1726574500000,'{"text":"hello"}',2,0,0);
-      insert into msg values ('m2','c2',7,999,1726574400000,'{"text":"hi back"}',2,1,0);
-    """.replace('?', str(self_id)))
-    im.commit(); im.close()
-    contact = sqlite3.connect(os.path.join(dest_dir, f'db_im_contact-{self_id}'))
-    contact.execute("""create table IM_USER_BASE_INFO
-      (UID int, UNIQUE_ID text, NICK_NAME text, AVATAR_THUMB text)""")
-    contact.execute("insert into IM_USER_BASE_INFO values (999,'peeruser','Peer User','u')")
-    contact.execute("insert into IM_USER_BASE_INFO values (888,'other','Other','u2')")
-    contact.commit(); contact.close()
-    return self_id
-
-
-class FetchImDatabasesTests(unittest.TestCase):
-    def test_offline_device_raises_before_any_pull(self):
-        with patch.object(tt, 'run', return_value='offline\n'):
-            with tempfile.TemporaryDirectory() as d:
-                with self.assertRaises(ValueError):
-                    tt.fetch_im_databases(DEVICE, d)
-                self.assertEqual(os.listdir(d), [])
-
-    def test_no_im_database_on_device_raises(self):
-        # ls output has only pre-login placeholder dbs, no <digits>_im.db.
-        def fake_run(args, **kwargs):
-            if args[3:5] == ['get-state']:
-                return 'device\n'
-            if 'ls' in args:
-                return '1233@bd_tea_agent.db\n1233_feature_engineering.db\n'
-            if 'id -u' in ' '.join(map(str, args)):
-                return '0\n'
-            return ''
-        with patch.object(tt, 'run', side_effect=fake_run):
-            with tempfile.TemporaryDirectory() as d:
-                with self.assertRaises(ValueError) as ctx:
-                    tt.fetch_im_databases(DEVICE, d)
-        self.assertIn('never materialized', str(ctx.exception))
-
-    def test_pulls_im_and_contact_databases(self):
-        # Simulate the device shell ls, the cp-to-staging, and adb pull writing
-        # the file locally (a real pull writes to the destination path).
-        listing = '999_im.db\n999_im.db-wal\ndb_im_contact-999\njunk.db\n'
-
-        def fake_run(args, **kwargs):
-            joined = ' '.join(str(a) for a in args)
-            if 'get-state' in joined:
-                return 'device\n'
-            if ' id -u' in joined:
-                return '0\n'
-            if f'ls {tt.REMOTE_DBS}' in joined:
-                return listing
-            if 'pull' in args:
-                remote, local = args[-2], args[-1]
-                name = os.path.basename(remote)
-                if name.endswith('-wal'):
-                    raise RuntimeError('source not found')  # sidecars best-effort
-                with open(local, 'wb') as fh:
-                    fh.write(b'x')
-                return f'1 file pulled. {remote} -> {local}'
-            return ''
-
-        with patch.object(tt, 'run', side_effect=fake_run):
-            with tempfile.TemporaryDirectory() as d:
-                tt.fetch_im_databases(DEVICE, d)
-                names = set(os.listdir(d))
-        self.assertIn('999_im.db', names)
-        self.assertIn('db_im_contact-999', names)
-        self.assertNotIn('junk.db', names)  # only IM/contact files are pulled
-
-
-class LocateImDatabaseTests(unittest.TestCase):
-    def test_selects_database_with_most_conversations(self):
-        with tempfile.TemporaryDirectory() as d:
-            make_im_databases(d, self_id=111, conversations=2)
-            second = sqlite3.connect(os.path.join(d, '222_im.db'))
-            second.execute('create table conversation_list (x int)')
-            second.execute('insert into conversation_list values (1)')
-            second.commit(); second.close()
-            self_id, path = tt.locate_im_database(d)
-            self.assertEqual(self_id, 111)
-            self.assertTrue(path.endswith('111_im.db'))
-
-    def test_empty_directory_fails_closed(self):
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(ValueError):
-                tt.locate_im_database(d)
+    def test_unreachable_device_rejects_snapshot(self):
+        with patch.object(tt, 'run', side_effect=RuntimeError('device unreachable')):
+            with self.assertRaises(RuntimeError):
+                tt.snapshot(DEVICE)
 
 
 class SnapshotTests(unittest.TestCase):
-    def test_snapshot_propagates_liveness_failure_without_parsing(self):
-        # fetch_im_databases gates on require_device_online (covered above);
-        # snapshot must surface that failure and never return data.
-        boom = ValueError('Device 25 is not online over ADB')
-        with patch.object(tt, 'fetch_im_databases', side_effect=boom):
-            with self.assertRaises(ValueError):
-                tt.snapshot(DEVICE)
-
-    def test_snapshot_parses_pulled_databases(self):
-        self_id = 7454145068153963563
-        def fake_fetch(device_id, dest_dir):
-            make_im_databases(dest_dir, self_id=self_id)
-        with patch.object(tt, 'fetch_im_databases', side_effect=fake_fetch):
+    def test_foreground_account_wins_over_larger_foreign_database(self):
+        with device() as local:
+            make_im_databases(local.directory)
+            make_im_databases(local.directory, FOREIGN, 8, body='foreign secret')
             result = tt.snapshot(DEVICE)
-        self.assertEqual(result['deviceId'], DEVICE)
-        self.assertEqual(result['selfExternalId'], str(self_id))
-        self.assertEqual(len(result['conversations']), 2)
-        c1 = next(c for c in result['conversations'] if c['externalId'] == 'c1')
+            self.assertEqual(set(local.pulled), {f'{SELF}_im.db', f'db_im_contact-{SELF}'})
+        self.assertEqual(result['selfExternalId'], SELF)
+        self.assertEqual(result['selfUsername'], 'catturd_officiall')
+        self.assertEqual([c['externalId'] for c in result['conversations']], ['c1', 'c2'])
+        c1 = result['conversations'][0]
         self.assertEqual(c1['peer']['username'], 'peeruser')
         self.assertEqual(c1['unreadCount'], 1)
         self.assertEqual(c1['lastMessageBody'], 'hello')
         self.assertEqual(c1['lastMessageDirection'], 'outbound')
-        self.assertEqual(len(result['messages']), 2)
+        self.assertEqual([(m['body'], m['direction']) for m in result['messages']],
+                         [('hello', 'outbound'), ('hi back', 'inbound')])
+
+    def test_empty_foreground_store_is_valid_even_with_populated_foreign_store(self):
+        with device() as local:
+            make_im_databases(local.directory, conversations=0)
+            make_im_databases(local.directory, FOREIGN, 8)
+            result = tt.snapshot(DEVICE)
+        self.assertEqual(result['selfExternalId'], SELF)
+        self.assertEqual(result['conversations'], [])
+        self.assertEqual(result['messages'], [])
+
+    def test_missing_foreground_store_never_falls_back_to_foreign(self):
+        for missing in (f'{SELF}_im.db', f'db_im_contact-{SELF}'):
+            with self.subTest(missing=missing), device() as local:
+                make_im_databases(local.directory)
+                make_im_databases(local.directory, FOREIGN, 8)
+                (Path(local.directory) / missing).unlink()
+                with self.assertRaises(ValueError):
+                    tt.snapshot(DEVICE)
+                self.assertEqual(local.pulled, [])
+
+    def test_corrupt_foreground_database_does_not_select_readable_foreign(self):
+        with device() as local:
+            make_im_databases(local.directory)
+            make_im_databases(local.directory, FOREIGN, 8)
+            (Path(local.directory) / f'{SELF}_im.db').write_bytes(b'not a database')
+            with self.assertRaises(sqlite3.DatabaseError):
+                tt.snapshot(DEVICE)
+
+    def test_switch_or_lost_identity_during_pull_rejects_snapshot(self):
+        for after in (prefs(FOREIGN), prefs(omit=('current_foreground_uid',)), '<map>'):
+            with self.subTest(after=after), device([prefs(), after]) as local:
+                make_im_databases(local.directory)
+                make_im_databases(local.directory, FOREIGN, 8)
+                with self.assertRaises(ValueError):
+                    tt.snapshot(DEVICE)
+
+
+class MatchingOutboundTests(unittest.TestCase):
+    def test_verifies_only_approved_sender_even_when_foreign_store_is_larger(self):
+        with device() as local:
+            make_im_databases(local.directory)
+            make_im_databases(local.directory, FOREIGN, 8)
+            result = tt.matching_outbound(DEVICE, 'c1', 'hello', NOW * 1000, SELF)
+        self.assertEqual(result, {'externalId': 'm1', 'selfExternalId': SELF,
+                                 'sentTime': NOW * 1000, 'statusCode': 2, 'readStatus': 0})
+
+    def test_foreign_outbound_cannot_supply_missing_approved_receipt(self):
+        with device() as local:
+            make_im_databases(local.directory, body='different approved message')
+            make_im_databases(local.directory, FOREIGN, 8)
+            self.assertIsNone(tt.matching_outbound(DEVICE, 'c1', 'hello', NOW * 1000, SELF))
+
+    def test_rejects_account_mismatch_before_or_after_pull(self):
+        for documents in ([prefs(FOREIGN)], [prefs(), prefs(FOREIGN)]):
+            with self.subTest(documents=documents), device(documents) as local:
+                make_im_databases(local.directory)
+                make_im_databases(local.directory, FOREIGN, 8)
+                with self.assertRaises(ValueError):
+                    tt.matching_outbound(DEVICE, 'c1', 'hello', NOW * 1000, SELF)
+
+
+@contextmanager
+def send_ui():
+    composer = ET.Element('node', {'class': 'android.widget.EditText', 'text': 'hello'})
+    send = ET.Element('node', {'content-desc': 'Send'})
+    with ExitStack() as stack:
+        navigate = stack.enter_context(patch.object(tt, 'navigate_to_chat', return_value=composer))
+        tap = stack.enter_context(patch.object(tt, 'tap'))
+        stack.enter_context(patch.object(tt, 'type_ascii'))
+        stack.enter_context(patch.object(tt, 'dump_nodes', return_value=[composer, send]))
+        stack.enter_context(patch.object(tt, 'clear_focused_text'))
+        stack.enter_context(patch.object(tt.time, 'sleep'))
+        stack.enter_context(patch.object(tt.time, 'time', return_value=NOW))
+        yield navigate, tap, composer, send
+
+
+def send_request():
+    return {'action': 'send', 'deviceId': DEVICE, 'conversationExternalId': 'c1',
+            'peerUsername': 'peeruser', 'peerDisplayName': 'Peer User', 'body': 'hello',
+            'actionId': ACTION, 'expectedSelfExternalId': SELF}
+
+
+def handle(data):
+    handler = tt.Handler.__new__(tt.Handler)
+    handler.rfile = io.BytesIO((json.dumps(data) + '\n').encode())
+    handler.wfile = io.BytesIO()
+    handler.handle()
+    return json.loads(handler.wfile.getvalue())
+
+
+class SendIdentityTests(unittest.TestCase):
+    def test_invalid_or_missing_approved_sender_rejected_before_navigation(self):
+        for value in (None, '', 123, True, '0', '../123', '１２３', '123x'):
+            with self.subTest(value=value), device(), send_ui() as (navigate, tap, _, _):
+                request = send_request()
+                request['expectedSelfExternalId'] = value
+                self.assertFalse(handle(request)['ok'])
+                navigate.assert_not_called()
+                tap.assert_not_called()
+        with device(), send_ui() as (navigate, tap, _, _):
+            request = send_request()
+            del request['expectedSelfExternalId']
+            self.assertFalse(handle(request)['ok'])
+            navigate.assert_not_called()
+            tap.assert_not_called()
+
+    def test_wrong_or_unavailable_foreground_rejected_before_navigation(self):
+        for document in (prefs(FOREIGN), '<map>', prefs(omit=('current_foreground_uid',))):
+            with self.subTest(document=document), device([document]), send_ui() as (navigate, tap, _, _):
+                with self.assertRaises(ValueError):
+                    tt.send_message(DEVICE, 'c1', 'peeruser', 'Peer User', 'hello', ACTION, SELF)
+                navigate.assert_not_called()
+                tap.assert_not_called()
+
+    def test_account_switch_after_drafting_prevents_send_tap(self):
+        with device([prefs(), prefs(FOREIGN)]), send_ui() as (_, tap, composer, send):
+            with self.assertRaises(ValueError):
+                tt.send_message(DEVICE, 'c1', 'peeruser', 'Peer User', 'hello', ACTION, SELF)
+            self.assertEqual([call.args[1] for call in tap.call_args_list], [composer])
+
+    def test_switch_during_verification_cannot_return_success(self):
+        for documents in ([prefs(), prefs(), prefs(FOREIGN)],
+                          [prefs(), prefs(), prefs(), prefs(FOREIGN)]):
+            with self.subTest(documents=documents), device(documents) as local, send_ui() as (_, tap, composer, send):
+                make_im_databases(local.directory)
+                make_im_databases(local.directory, FOREIGN, 8)
+                response = handle(send_request())
+                self.assertFalse(response['ok'])
+                self.assertNotIn('result', response)
+                self.assertEqual([call.args[1] for call in tap.call_args_list], [composer, send])
+
+    def test_bound_send_returns_approved_identity_and_database_receipt(self):
+        with device() as local, send_ui():
+            make_im_databases(local.directory)
+            make_im_databases(local.directory, FOREIGN, 8)
+            response = handle(send_request())
+        self.assertTrue(response['ok'])
+        self.assertEqual(response['result']['selfExternalId'], SELF)
+        self.assertEqual(response['result']['externalId'], 'm1')
+        self.assertEqual(response['result']['sentTime'], NOW * 1000)
+        self.assertTrue(response['result']['verified'])
 
 
 if __name__ == '__main__':

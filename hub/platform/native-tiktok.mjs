@@ -11,6 +11,15 @@ export function createNativeTikTokService({ db, snapshotDevice, sendDeviceMessag
   if (!db || typeof snapshotDevice !== 'function') throw new Error('Native TikTok requires the Omni database and ReDroid snapshot worker.');
 
   function ingest(accountId, deviceId, snapshot, actor = 'operator') {
+    const account = db.prepare('SELECT username_normalized, metadata FROM platform_accounts WHERE id=?').get(accountId);
+    const accountMetadata = JSON.parse(account?.metadata || '{}');
+    const observedId = String(snapshot.selfExternalId || '');
+    const expectedId = accountMetadata.nativeSelfExternalId;
+    if (!/^\d+$/.test(observedId) || (expectedId
+      ? String(expectedId) !== observedId
+      : String(snapshot.selfUsername || '').toLowerCase() !== account?.username_normalized)) {
+      throw new Error('The foreground TikTok identity does not match the assigned account.');
+    }
     const stamp = clock().toISOString();
     const findConversation = db.prepare(`SELECT id FROM platform_conversations WHERE account_id = ? AND external_id = ?`);
     const insertConversation = db.prepare(`INSERT INTO platform_conversations
@@ -35,6 +44,10 @@ export function createNativeTikTokService({ db, snapshotDevice, sendDeviceMessag
       messagesCreated: 0, messagesUpdated: 0 };
     db.exec('BEGIN IMMEDIATE');
     try {
+      if (!expectedId) {
+        db.prepare('UPDATE platform_accounts SET metadata=?, updated_at=? WHERE id=?')
+          .run(json({ ...accountMetadata, nativeSelfExternalId: observedId }), stamp, accountId);
+      }
       for (const source of snapshot.conversations) {
         const current = findConversation.get(accountId, source.externalId);
         const id = current?.id || stableId('conversation', `${accountId}:${source.externalId}`);
@@ -130,6 +143,13 @@ export function createNativeTikTokService({ db, snapshotDevice, sendDeviceMessag
     const metadata = JSON.parse(row.conversation_metadata || '{}');
     if (metadata.source !== 'native-redroid') throw new Error('That conversation is not backed by a native ReDroid profile.');
     if (!row.assigned_device_id || !row.assigned_proxy_id) throw new Error('The TikTok account is missing its active device or proxy binding.');
+    if (!/^\d+$/.test(String(metadata.selfExternalId || ''))) {
+      throw new Error('Refresh this conversation to verify its TikTok sender identity.');
+    }
+    const accountMetadata = JSON.parse(db.prepare('SELECT metadata FROM platform_accounts WHERE id=?').get(row.account_id)?.metadata || '{}');
+    if (String(accountMetadata.nativeSelfExternalId || '') !== String(metadata.selfExternalId)) {
+      throw new Error('The approved conversation does not match the assigned TikTok identity.');
+    }
     if (typeof assignmentReady === 'function') await assignmentReady(Number(row.assignment_id), actor);
     const startedAt = clock().toISOString();
     db.prepare(`UPDATE platform_action_receipts SET approval_state='approved', execution_state='running',
@@ -139,16 +159,18 @@ export function createNativeTikTokService({ db, snapshotDevice, sendDeviceMessag
       const result = await sendDeviceMessage({
         action: 'send', actionId: row.id, deviceId: Number(row.assigned_device_id),
         conversationExternalId: row.conversation_external_id,
+        expectedSelfExternalId: String(metadata.selfExternalId),
         peerUsername: row.peer_username, peerDisplayName: row.peer_display_name || '', body: request.body
       });
-      if (!result?.verified || result.verification !== 'native-tiktok-im-db' || !result.externalId) {
+      if (!result?.verified || result.verification !== 'native-tiktok-im-db' || !result.externalId
+          || String(result.selfExternalId || '') !== String(metadata.selfExternalId)) {
         throw new Error('TikTok did not return native database verification for the approved reply.');
       }
       const snapshot = await snapshotDevice(Number(row.assigned_device_id));
       ingest(Number(row.account_id), Number(row.assigned_device_id), snapshot, actor);
-      const stored = db.prepare(`SELECT 1 FROM platform_messages WHERE account_id=? AND external_id=?
+      const stored = db.prepare(`SELECT 1 FROM platform_messages WHERE account_id=? AND conversation_id=? AND external_id=?
         AND direction='outbound' AND body=? AND json_extract(metadata,'$.source')='native-redroid'`)
-        .get(row.account_id, String(result.externalId), request.body);
+        .get(row.account_id, row.conversation_id, String(result.externalId), request.body);
       if (!stored) throw new Error('The outbound message was verified on Android but was not persisted in Omni.');
       const completedAt = clock().toISOString();
       const publicResult = { externalId: String(result.externalId), sentAt: new Date(Number(result.sentTime)).toISOString(),

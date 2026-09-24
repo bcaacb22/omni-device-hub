@@ -17,11 +17,13 @@ if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 New-Item -ItemType Directory -Path $staging | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $staging 'scripts') | Out-Null
 
-Copy-Item (Join-Path $repo 'hub') (Join-Path $staging 'hub') -Recurse -Force
-$stagedData = Join-Path $staging 'hub\data'
-if (Test-Path $stagedData) { Remove-Item $stagedData -Recurse -Force }
-$stagedTests = Join-Path $staging 'hub\tests'
-if (Test-Path $stagedTests) { Remove-Item $stagedTests -Recurse -Force }
+# Exclude private runtime data before copying: it includes APK archives and can
+# exhaust the operator disk before the old post-copy cleanup ever runs.
+$stagedHub = Join-Path $staging 'hub'
+New-Item -ItemType Directory -Path $stagedHub | Out-Null
+Get-ChildItem (Join-Path $repo 'hub') -Force |
+    Where-Object { $_.Name -notin @('data', 'tests') } |
+    ForEach-Object { Copy-Item $_.FullName $stagedHub -Recurse -Force }
 Copy-Item (Join-Path $repo 'scripts\worker') (Join-Path $staging 'scripts\worker') -Recurse -Force
 # Worker tests are not part of the deployed payload, and their fixtures must never
 # reach a production host (the secret guard below rejects any .db in the payload).

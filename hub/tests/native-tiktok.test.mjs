@@ -23,6 +23,7 @@ function harness({ sendDeviceMessage = null, assignmentReady = null } = {}) {
     VALUES (?,?,?,1,?,?)`).run(accountId, deviceId, proxyId, stamp, stamp);
   const snapshot = {
     selfExternalId: '7454145068153963563',
+    selfUsername: 'catturd',
     conversations: [{ externalId: 'thread-1', peer: { externalId: '2', username: 'lead', displayName: 'Lead' },
       unreadCount: 1, lastMessageExternalId: 'message-1', lastMessageBody: 'Hello',
       lastMessageDirection: 'inbound', lastMessageTime: Date.parse(stamp) }],
@@ -53,6 +54,23 @@ describe('native TikTok ReDroid ingestion', () => {
       assert.equal(h.db.prepare(`SELECT COUNT(*) count FROM platform_messages`).get().count, 1);
     } finally { h.db.close(); }
   });
+  test('rejects a foreign foreground account before ingestion and pins a verified UID', async () => {
+    const h = harness();
+    try {
+      h.snapshot.selfUsername = 'other_account';
+      const foreign = await h.service.syncActive();
+      assert.match(foreign.failed[0].error, /identity does not match/);
+      assert.equal(h.db.prepare('SELECT COUNT(*) count FROM platform_conversations').get().count, 0);
+      h.snapshot.selfUsername = 'catturd';
+      await h.service.syncActive();
+      assert.equal(JSON.parse(h.db.prepare('SELECT metadata FROM platform_accounts').get().metadata).nativeSelfExternalId,
+        h.snapshot.selfExternalId);
+      h.snapshot.selfExternalId = '123456789';
+      const switched = await h.service.syncActive();
+      assert.match(switched.failed[0].error, /identity does not match/);
+      assert.equal(h.db.prepare('SELECT COUNT(*) count FROM platform_conversations').get().count, 1);
+    } finally { h.db.close(); }
+  });
 
   test('executes only an approved ready reply and persists native verification', async () => {
     let readyChecked = 0;
@@ -67,6 +85,7 @@ describe('native TikTok ReDroid ingestion', () => {
         h.snapshot.messages.push({ externalId: sentExternalId, conversationExternalId: 'thread-1', type: 7,
           direction: 'outbound', body: 'Approved reply', sentTime: sentAt, statusCode: 0, readStatus: 0, media: false });
         return { externalId: sentExternalId, sentTime: sentAt, verified: true,
+          selfExternalId: request.expectedSelfExternalId,
           verification: 'native-tiktok-im-db', screenshotSha256: 'a'.repeat(64) };
       }
     });
@@ -87,6 +106,26 @@ describe('native TikTok ReDroid ingestion', () => {
       const receipt = h.db.prepare(`SELECT * FROM platform_action_receipts WHERE id=?`).get(actionId);
       assert.equal(receipt.execution_state, 'succeeded');
       assert.equal(JSON.parse(receipt.evidence_json).verifiedBy, 'native-tiktok-im-db');
+    } finally { h.db.close(); }
+  });
+  test('never marks a foreign sender receipt as a successful reply', async () => {
+    const h = harness({ sendDeviceMessage: async () => ({
+      verified: true, verification: 'native-tiktok-im-db', externalId: 'foreign-message',
+      selfExternalId: '123456789', sentTime: Date.parse(stamp)
+    }) });
+    try {
+      await h.service.syncActive();
+      const conversation = h.db.prepare('SELECT id FROM platform_conversations').get();
+      h.db.prepare(`INSERT INTO platform_action_receipts
+        (id,action_name,idempotency_key,platform,actor,account_id,conversation_id,approval_state,execution_state,
+         request_json,evidence_json,created_at,updated_at)
+        VALUES ('foreign-receipt','message.reply','foreign-receipt','tiktok','operator',?,?,'pending','queued',?,?,?,?)`)
+        .run(h.accountId, conversation.id, JSON.stringify({ body: 'Approved reply' }),
+          JSON.stringify({ approvalExpiresAt: '2026-08-30T00:15:00.000Z' }), stamp, stamp);
+      await assert.rejects(h.service.approveAndExecuteReply('foreign-receipt', { approved: true }), /native database verification/);
+      const receipt = h.db.prepare("SELECT execution_state FROM platform_action_receipts WHERE id='foreign-receipt'").get();
+      assert.equal(receipt.execution_state, 'failed');
+      assert.equal(h.db.prepare("SELECT COUNT(*) count FROM platform_messages WHERE direction='outbound'").get().count, 0);
     } finally { h.db.close(); }
   });
 });

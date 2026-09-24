@@ -61,11 +61,12 @@ def pump_socket_to_process(conn: socket.socket, process: subprocess.Popen) -> No
 def pump_process_to_socket(conn: socket.socket, process: subprocess.Popen) -> None:
     try:
         while True:
-            data = process.stdout.read(1)
+            # Popen(bufsize=0) provides FileIO: one bounded raw read returns
+            # available bytes without waiting to fill BUFFER or using read1().
+            data = process.stdout.read(BUFFER)
             if not data:
                 break
-            buffered = data + _drain(process)
-            conn.sendall(buffered)
+            conn.sendall(data)
     except (OSError, ValueError):
         pass
     finally:
@@ -73,22 +74,6 @@ def pump_process_to_socket(conn: socket.socket, process: subprocess.Popen) -> No
             conn.shutdown(socket.SHUT_WR)
         except OSError:
             pass
-
-
-def _drain(process: subprocess.Popen) -> bytes:
-    """Read whatever else is already available without blocking the stream."""
-    extra = b""
-    stream = process.stdout
-    while True:
-        try:
-            chunk = stream.read1(BUFFER)  # type: ignore[attr-defined]
-        except (AttributeError, OSError, ValueError):
-            return extra
-        if not chunk:
-            return extra
-        extra += chunk
-        if len(extra) >= BUFFER:
-            return extra
 
 
 def handle(conn: socket.socket) -> None:

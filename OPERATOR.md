@@ -39,8 +39,8 @@ The most important rules are:
 | ADB path to ARM phones | loopback SSH tunnels on worker-1 → `127.0.0.1:5562` / `:5563`; ADB is never published to the network. Enrolling a new phone requires appending its serial to `OMNI_ADB_ENDPOINTS` in `/etc/systemd/system/omni-hub.service.d/20-arm-phone.conf`. |
 | Native TikTok worker | `omni-tiktok-native.service` on worker-1 — `active`, status `configured:true, sending:true` |
 | Native Instagram worker | `omni-instagram-native.service` on worker-1 — `active`, status `configured:true, sending:true` |
-| Active assignments | **40**: Instagram `raya.sage_j55` (account 41) → device 28 → proxy 74. **37**: TikTok `catturd` (account 29) → device 25 → proxy 15, but device 25 is the offline x86 pilot device — treat 37 as stale and re-bind to an ARM phone before any TikTok run. |
-| Accounts | TikTok 37 (21 stored credentials, 14 TOTP, 9 Android-session-confirmed); Instagram 4 (4 credentials, 2 still need login verification) |
+| Active assignments | **41**: TikTok account 29 (inventory alias `catturd`, profile A11) → ARM device 28 → proxy 15 (`http`, `9.142.30.88:5746`). Assignments 37 and 40 were released. Instagram account 41 is no longer assigned. |
+| Accounts (prior snapshot; confirmation totals not re-audited) | TikTok 37 (21 stored credentials, 14 TOTP, 9 then Android-session-confirmed); Instagram 4 (4 credentials). Account 41's stale Instagram confirmation has since been cleared. |
 | Account profiles | 18 (16 validated, 1 loaded, 1 error) |
 | Proxies | 77 (75 active, 2 dead) |
 | Discovery | 2 completed jobs, 25 deduplicated TikTok follower results, 1 lead |
@@ -48,10 +48,19 @@ The most important rules are:
 
 ### Gate state
 
-- **TikTok vertical — proven historically, no live execution slot today.** The reply loop was accepted on production 2026-09-05 (`docs/REPLY_LOOP_ACCEPTANCE_2026-09-05.md`) and bounded follower discovery on 2026-09-04 (`docs/DISCOVERY_ACCEPTANCE_2026-09-04.md`), both on the x86 pilot device (25) that is now offline. The native worker was rewritten 2026-09-24 to pull the IM database off the device over ADB instead of reading host bind-mounts (see `docs/STALE_TIKTOK_SNAPSHOT_FIX_2026-09-24.md`), so it now reaches remote ARM phones and fails closed on an unreachable or not-logged-in device. To restore a live TikTok slot, transplant a logged-in profile (e.g. `catturd`) onto a live ARM phone and create an assignment binding it there — no ARM device currently has a logged-in TikTok, so every TikTok sync correctly reports `device offline` (device 25) or "profile has never materialized its message store" (device 28).
-- **Instagram vertical — second gate, code complete, acceptance pending.** The DM read/send path is built and the worker is healthy, but the approve→send→`direct.db`-verify acceptance run still needs a **real inbound DM** to `raya.sage_j55` (its inbox is currently empty, threads=0). See `docs/PLAN_REALOMNI_OPERATIONAL.md` Phase 1.
+- **TikTok vertical — ARM recovery, not full acceptance.** A11 is loaded on device 28. TikTok's own Profile screen displayed `@catturd_officiall` with Edit control, matching foreground UID `7454145068153963563`; the explicit fresh-capture session confirmation then succeeded. Live video, three successive browser refreshes, and scaled touch are verified. Native sync updated 225 conversations/370 messages; the six IDs in a sampled inbox thread matched its live-device cache, but server-side completeness and media contents remain unproven. The operator authorized the displayed daily-screen-time continuation code without changing the limit and explicitly prohibited a real reply. See `docs/REPLY_LOOP_ACCEPTANCE_TIKTOK_2026-09-24.md` for all fifteen gates.
+- **Instagram — recovery required.** The earlier A11 transplant cleared both social apps and released assignment 40. Its checkpoint contains no credential-encrypted Instagram database; it is not a valid full session backup. The surviving private `NewOmni/.tmp/direct.db` identifies user `40973713297` and has zero threads/messages, but cannot restore login by itself. Do not claim that `raya.sage_j55` remains logged in.
 
 Safety evidence expires after five minutes; refresh stale network evidence with section 8 before any launch. Both the proxy check and the Android-egress inspection must be current and bound to the active assignment for the gate to read `READY`.
+
+### Recovery details — 2026-09-24
+
+- Device 28 ADB uses `omni-adb-socket-a11.service` with `omni-adb-bridge.py`: host loopback `5562` → `docker exec` → Android loopback `5555`. The old Unix-socket chain is obsolete. The relay now reads bounded chunks from its unbuffered pipe instead of forwarding one byte per socket write; the corrected relay was applied to A11. No public ADB listener or firewall relaxation is needed. Previous unit and relay source are backed up under `/var/backups/realomni-recovery-20260924/`.
+- Device 28's root-owned `/etc/realomni/phones.d/omni-phone-a11.env` now persists proxy 15, matching the running enforcer. Original configuration is backed up in the same recovery directory. Host guard check and Android HTTP egress both passed; IPv6 and QUIC remained blocked. A VM reboot was not exercised.
+- Live video consumes scrcpy 4.0 readiness and frame metadata, sending one complete Annex-B encoded packet per binary WebSocket message. Session-specific jars avoid clobbering another client's server; closing the private control channel ends an idle encoder before replacement. Clipboard autosync and automatic power-on are disabled. Three real transport restarts each received frames and exited with code 0; three public-browser Refresh cycles also passed. Browser proof includes a late second viewer and scaled touch. A `101` handshake alone is not video proof.
+- Private checkpoint `omni-phone-a11-pre-A11-20260924T114645Z.tar.gz` contains only 15 entries under `user_de` and `misc`; do not use it as a full restore point. Preserve remaining archives and credentials; do not repeat a destructive profile load to diagnose login.
+- The deployment script excludes `hub/data` before copying, rather than copying private APK/database material and deleting it afterward. This fixes the observed disk-exhaustion failure during staging.
+
 
 ## 3. Architecture
 

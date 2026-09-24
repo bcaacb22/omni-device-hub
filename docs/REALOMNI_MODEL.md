@@ -151,9 +151,13 @@ Constraints that survive: concurrency is bounded by CPU (§6); swap cost is abou
 
 ---
 
-## 8. Known defect blocking multi-account devices
+## 8. Native TikTok account identity
 
-The native TikTok worker's `locate_im_database` selects whichever message database has the most conversations. With one account per device that happens to work. With more than one it is ambiguous, and the failure mode is reading or sending from the **wrong account**. This must be keyed to explicit account identity before a second account is ever placed on a device.
+The worker reads the foreground UID and matching user records from Android's `aweme_user.xml`, then pulls only that UID's IM/contact databases. A missing, inconsistent, or switched identity fails closed; a larger foreign database is never a fallback. Empty conversations are valid for the selected account.
+
+Omni pins `platform_accounts.metadata.nativeSelfExternalId` after a matching handle is observed. Historical aliases require an explicitly verified, audited UID binding rather than a guessed handle match. Account 29's alias `catturd` refers to verified A11 identity `catturd_officiall`, UID `7454145068153963563`.
+
+Replies carry required `expectedSelfExternalId` from the bound conversation. The worker checks it before navigation, immediately before the send tap, and during database verification; the hub requires the returned UID and receipt in the correct conversation. These safeguards do not prove server login from cached preferences, and do not authorize multi-account scaling or a real message send.
 
 ---
 

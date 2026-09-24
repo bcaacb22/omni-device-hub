@@ -4,6 +4,19 @@
 
 ---
 
+## PROGRESS — 2026-09-24 (ARM recovery and acceptance correction)
+
+- Device 28 ADB recovered with the same loopback-only `docker exec` bridge used by device 29. Fixed and deployed A11's one-byte relay bottleneck: a 1 MiB real-pipe/socket smoke fell from 1,048,581 writes to 17 with identical bytes and prompt short-message delivery. Persistent proxy configuration matches assignment 41/account 29/proxy 15; host guard and Android egress passed without weakening IPv6, QUIC, or VPN-lockdown controls.
+- Live video is browser-proven on the public gateway: decoded frames, a late second viewer, focused console, and scaled touch. Session-specific jars and a private scrcpy control channel provide clean idle-capture shutdown; three transport restarts received frames and exited normally, and three deployed browser Refresh cycles returned to Live. Explicit session confirmation succeeded after viewing the assigned TikTok Profile and obtaining the server-required fresh capture. Final integrated Node suite: 196/196 passed.
+- A11 was visually verified as `catturd_officiall`, UID `7454145068153963563`; the historical inventory alias remains `catturd`. The owner authorized the displayed daily-screen-time continuation code but explicitly selected **Do not send**. No delivery acceptance is claimed.
+- Foreground UID now determines TikTok DB selection and the approved sender. The hub pins verified account identity and requires a receipt in the correct conversation. These replace the largest-database heuristic.
+- **Instagram regression, not acceptance:** the previous transplant cleared both apps and released assignment 40. Its checkpoint omitted credential-encrypted app data. No worker-2 disk snapshot exists; a surviving empty `direct.db` identifies the original Instagram account but cannot restore its full login state. Original artifacts and credentials remain; the false session-confirmed flag was cleared.
+- Profile loading now captures inside the Android container and validates every selected package's private backup before any `pm clear`. The Linux isolated harness passed both backup/clear-boundary tests, including failure subcases; no real account was cleared to test the fix.
+- **Discord/Telegram absorption note:** neither platform was migrated or accepted in this recovery. `.gitignore` still excludes the standalone `Discord/`, `Telegram/`, and `TikTok/` trees. Treat legacy parity/absorption as unverified, not as delivered adapters; this update does not change the shared-core-first roadmap.
+- Complete gate-by-gate evidence: `REPLY_LOOP_ACCEPTANCE_TIKTOK_2026-09-24.md`. Historical claims below do not override this recovery record.
+
+---
+
 ## PROGRESS — 2026-09-24 (housekeeping + TikTok snapshot defect)
 
 - **Docs converged.** OPERATOR.md §1/§2/§20/§21 refreshed to the live ARM fleet; this plan committed into `docs/`; `origin/main` fast-forwarded to the mainline (`feat/tiktok-follower-discovery`), so main is no longer 24 commits behind. Both PC clones converged.
@@ -34,7 +47,7 @@
 
 ---
 
-## Where things actually stand
+## Historical planning baseline (superseded by progress above)
 
 **Done and accepted (TikTok vertical — the first Section 29 gate is effectively passed):**
 - ARM Android 15 production phone `omni-phone-a11` (worker-2): TikTok 42.4.3 logged in, YV12 renderer crash patched (`docs/ARM15_TIKTOK_DIAGNOSIS_2026-09-14.md`), proxy egress 82.23.103.150 verified, fail-closed lifecycle.

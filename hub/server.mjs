@@ -517,41 +517,9 @@ async function handleApi(req, res, path) {
       automaticTools: ['fleet_status', 'device_status', 'sync_fleet', 'inspect_safety', 'check_proxy'],
       approvalTools: ['device_action', 'launch_app', 'create_assignment', 'release_assignment']
     });
-    // Live video. Handled here rather than in the inventory router because the
-    // router answers with a finished {status, body}; a stream needs the raw
-    // response. It is gated on the same active assignment as every other
-    // supervised control, so watching a phone is never less controlled than
-    // touching one.
-    const streamMatch = path.match(/^\/api\/inventory\/devices\/(\d+)\/stream$/);
-    if (req.method === 'GET' && streamMatch) {
-      const deviceId = Number(streamMatch[1]);
-      const snapshot = inventory.service.buildInventory();
-      const device = snapshot.devices.find(item => item.id === deviceId);
-      if (!device) return send(res, 404, { error: 'That device does not exist.' });
-      const assigned = snapshot.assignments.some(item => item.active && item.deviceId === deviceId);
-      if (!assigned) return send(res, 409, { error: 'The device needs an active assignment before supervised control is available.' });
-      if (device.status !== 'online') return send(res, 409, { error: 'The device must be online to stream its screen.' });
-      const url = new URL(req.url, `http://${req.headers.host}`);
-      const asInt = (key, fallback) => {
-        const value = Number(url.searchParams.get(key));
-        return Number.isInteger(value) && value > 0 ? value : fallback;
-      };
-      try {
-        res.writeHead(200, {
-          'content-type': 'video/h264',
-          'cache-control': 'no-store, no-transform',
-          'x-accel-buffering': 'no',
-          connection: 'keep-alive'
-        });
-        deviceStream.attach(device.adbSerial, res, {
-          width: asInt('w', 720), height: asInt('h', 1600), bitRate: asInt('bitrate', 2000000)
-        });
-      } catch (error) {
-        if (!res.headersSent) return send(res, 503, { error: error.message });
-        try { res.end(); } catch {}
-      }
-      return undefined;
-    }
+    // Live video is a WebSocket upgrade (see the server 'upgrade' handler at
+    // the bottom of this file), not a GET route; the same assignment gate
+    // applies there.
     if (isInventoryPath(path)) {
       const payload = req.method === 'GET' ? {} : await safeJson(req);
       const result = await inventory.handle({ method: req.method, path, body: payload });
@@ -713,7 +681,7 @@ async function handleApi(req, res, path) {
     return send(res, 404, { error: 'Not found.' });
   } catch (error) { return send(res, 400, { error: error.message || 'Something went wrong.' }); }
 }
-createServer(async (req, res) => {
+const httpServer = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`); const path = decodeURIComponent(url.pathname);
   if (path.startsWith('/api/owner/')) {
     if (!ownerRoom) return send(res, 503, { error: 'Owner Room is not initialized.', detail: process.env.NODE_ENV === 'development' ? ownerRoomStartupError?.message : undefined });
@@ -741,4 +709,33 @@ createServer(async (req, res) => {
   const file = join(publicDir, requested);
   if (!file.startsWith(publicDir) || !existsSync(file)) { res.writeHead(404); return res.end('Not found'); }
   try { const content = await readFile(file); res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }); res.end(content); } catch { res.writeHead(500); res.end('Unable to load this page.'); }
-}).listen(port, '127.0.0.1', () => console.log(`Omni Device Hub is ready at http://127.0.0.1:${port}`));
+});
+
+// Live device video arrives as a WebSocket upgrade to /api/inventory/devices/<id>/stream-ws.
+// The auth gateway already validates Basic credentials on upgrade requests and pipes
+// the raw socket through, and Cloudflare tunnels carry WebSockets unchanged, so the
+// same assignment + online gates that protected the old GET stream protect this one.
+httpServer.on('upgrade', (req, socket, head) => {
+  let url;
+  try { url = new URL(req.url, 'http://hub.local'); }
+  catch { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+  const match = url.pathname.match(/^\/api\/inventory\/devices\/(\d+)\/stream-ws$/);
+  if (!match) { socket.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
+  const deviceId = Number(match[1]);
+  const snapshot = inventory.service.buildInventory();
+  const device = snapshot.devices.find(item => item.id === deviceId);
+  if (!device) { socket.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
+  const assigned = snapshot.assignments.some(item => item.active && item.deviceId === deviceId);
+  if (!assigned) { socket.end('HTTP/1.1 409 Conflict\r\n\r\n'); return; }
+  if (device.status !== 'online') { socket.end('HTTP/1.1 409 Conflict\r\n\r\n'); return; }
+  const maxSize = url.searchParams.has('w') ? Number(url.searchParams.get('w')) : 720;
+  const bitrate = url.searchParams.has('bitrate') ? Number(url.searchParams.get('bitrate')) : 2000000;
+  if (!Number.isInteger(maxSize) || maxSize < 64 || maxSize > 4096
+      || !Number.isInteger(bitrate) || bitrate < 64000 || bitrate > 32000000) {
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return;
+  }
+  if (head && head.length) socket.unshift(head);
+  deviceStream.attach(req, socket, { serial: device.adbSerial, maxSize, bitrate });
+});
+
+httpServer.listen(port, '127.0.0.1', () => console.log(`Omni Device Hub is ready at http://127.0.0.1:${port}`));
