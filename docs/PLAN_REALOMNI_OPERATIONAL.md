@@ -4,6 +4,15 @@
 
 ---
 
+## PROGRESS — 2026-09-24 (housekeeping + TikTok snapshot defect)
+
+- **Docs converged.** OPERATOR.md §1/§2/§20/§21 refreshed to the live ARM fleet; this plan committed into `docs/`; `origin/main` fast-forwarded to the mainline (`feat/tiktok-follower-discovery`), so main is no longer 24 commits behind. Both PC clones converged.
+- **Orphaned IG unit removed** from worker-2 (`omni-instagram-native.service` was restart-looping 50k+ times against a wiped `/tmp/arm-safety-final` path; the real IG worker runs on worker-1). `omni-phone-u4` host placed under the fail-closed `omni-phones` supervisor — device 29 relaunches cleanly and reports `OMNI_READY=1`.
+- **TikTok snapshot false-positive FIXED (live).** The worker read host bind-mounts (`ROOTS`) of the retired x86 devices, so it reported a healthy 224-conversation sync from five-day-old files of an *exited* container, and could never reach the remote ARM phones at all. Rewritten to pull the IM databases off the device over ADB (mirrors the Instagram `fetch_direct_db` pattern) with a `get-state` liveness gate. Deployed, hash-matched, 11 new worker tests (52 Python + 165 Node green). Live proof: device 25 → `device offline`; device 28 → "never materialized its message store"; both fail closed. See `docs/STALE_TIKTOK_SNAPSHOT_FIX_2026-09-24.md`.
+- **Operational gap surfaced (needs a decision, not code).** No live device carries a logged-in TikTok: the proven `catturd` session is on the offline x86 device 25 and device 28's TikTok is not logged in. Restoring the live TikTok vertical means transplanting a logged-in profile onto an ARM phone (device 29 is free capacity, no social apps) and binding an assignment. This touches a real logged-in account, so it is flagged for the owner rather than executed blind.
+
+---
+
 ## PROGRESS — 2026-09-22 (Phases 0–1 code work DONE and DEPLOYED)
 
 **Update (later 2026-09-22): Instagram gate re-pointed + third ARM worker online.**

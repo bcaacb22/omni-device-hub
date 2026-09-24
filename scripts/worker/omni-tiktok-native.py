@@ -5,21 +5,22 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import socketserver
 import sqlite3
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
 SOCKET = "/run/realomni/tiktok-native.sock"
-ROOTS = {
-    25: "/srv/redroid/device-2/data/com.zhiliaoapp.musically/databases",
-    27: "/srv/redroid/device-15-canary/data/com.zhiliaoapp.musically/databases",
-}
-# 28 is the ARM vessel on worker-2, reached over the loopback SSH tunnel. ADB is
-# the only transport the worker needs, so a remote phone is addressed exactly like
-# a local one.
+# TikTok's IM databases live in the app's private directory and are pulled off
+# the live device over ADB (see fetch_im_databases). ADB is the only transport
+# the worker needs, so a remote phone reached through a loopback SSH tunnel is
+# addressed exactly like a local one: 25/27 are the retired x86 vessels on
+# worker-1, 28 is the ARM vessel on worker-2.
 SERIALS = {25: "127.0.0.1:5558", 27: "127.0.0.1:5561", 28: "127.0.0.1:5562"}
+REMOTE_DBS = "/data/data/com.zhiliaoapp.musically/databases"
 TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
 TIKTOK_ACTIVITY = "com.ss.android.ugc.aweme.splash.SplashActivity"
 
@@ -38,6 +39,17 @@ def run(args, timeout=30, binary=False):
 
 def adb(device_id, *args, timeout=30, binary=False):
     return run(["/usr/bin/adb", "-s", SERIALS[device_id], *map(str, args)], timeout=timeout, binary=binary)
+
+def require_device_online(device_id):
+    """Fail closed when the phone is not reachable over ADB.
+
+    A stopped container's data files survive on the host, so a snapshot
+    without a liveness check once reported a healthy 224-conversation sync
+    from five-day-old files of an exited vessel. Only ADB proves the device
+    behind the serial is live right now.
+    """
+    state = run(["/usr/bin/adb", "-s", SERIALS[device_id], "get-state"], timeout=20).strip()
+    require(state == "device", f"Device {device_id} is not online over ADB (state: {state or 'unreachable'}); refusing to read stale bind-mounted data.")
 
 def bounds(node):
     match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
@@ -153,14 +165,95 @@ def type_ascii(device_id, value):
     # metacharacters in the message (parentheses, quotes, $, &) must be quoted.
     adb(device_id, "shell", "input", "text", shlex.quote(value.replace(" ", "%s")), timeout=20)
 
-def locate_im_database(device_id):
-    root = ROOTS[device_id]
-    require(os.path.isdir(root), "TikTok database directory is unavailable.")
+def adb_uid(device_id):
+    """The uid adbd is currently running as, or None when it cannot be read."""
+    try:
+        output = adb(device_id, "shell", "id -u", timeout=20).strip()
+    except Exception:
+        return None
+    return int(output) if output.isdigit() else None
+
+def ensure_adb_root(device_id):
+    """TikTok's IM databases live in the app's private directory, which the
+    default shell uid cannot read, so the worker needs adbd running as root.
+
+    Root is per-adbd-instance: a phone container or VM restart returns adbd to
+    uid 2000 and every snapshot would then fail. Asking for root unconditionally
+    would restart adbd on every call and disrupt work in flight, so check the
+    uid first. `adb root` exits 0 even on images that refuse it, so the uid is
+    re-read afterwards rather than trusting the command's status.
+    """
+    if adb_uid(device_id) == 0:
+        return
+    try:
+        run(["/usr/bin/adb", "-s", SERIALS[device_id], "root"], timeout=30)
+    except Exception:
+        pass
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            run(["/usr/bin/adb", "-s", SERIALS[device_id], "wait-for-device"], timeout=10)
+        except Exception:
+            pass
+        if adb_uid(device_id) == 0:
+            return
+        time.sleep(1)
+    raise RuntimeError(
+        f"adbd on device {device_id} is not running as root; TikTok's IM "
+        "databases cannot be read. The image must be debuggable for `adb root` to apply."
+    )
+
+def fetch_im_databases(device_id, dest_dir):
+    """Pull TikTok's per-account IM databases and their contact databases
+    (+WAL sidecars) off the live device into dest_dir.
+
+    Mirrors the Instagram worker's fetch_direct_db. The worker used to read
+    host-side bind-mounts (ROOTS): a stopped container's files survived there,
+    so an exited vessel once reported a healthy 224-conversation sync from
+    five-day-old data, and remote ARM phones reached over SSH tunnels have no
+    bind-mount at all. Every read now comes from the phone over ADB, and any
+    unreachability raises instead of degrading to stale data.
+    """
+    require_device_online(device_id)
+    ensure_adb_root(device_id)
+    listing = adb(device_id, "shell", f"ls {REMOTE_DBS}", timeout=20).split()
+    wanted = [n for n in listing if re.fullmatch(r"\d+_im\.db", n) or re.fullmatch(r"db_im_contact-\d+", n)]
+    require(wanted, f"No TikTok IM database is present on device {device_id}; the loaded profile has never materialized its message store.")
+    staging = f"/data/local/tmp/omni-tt-{os.getpid()}"
+    try:
+        adb(device_id, "shell", f"rm -rf {staging}; mkdir -p {staging}", timeout=20)
+        for name in wanted:
+            for suffix in ("", "-wal", "-shm"):
+                remote = f"{staging}/{name}{suffix}"
+                local = os.path.join(dest_dir, f"{name}{suffix}")
+                try:
+                    adb(device_id, "shell", f"cp {REMOTE_DBS}/{name}{suffix} {remote} 2>/dev/null && chmod 644 {remote}", timeout=30)
+                    run(["/usr/bin/adb", "-s", SERIALS[device_id], "pull", remote, local], timeout=60)
+                except Exception as error:
+                    # WAL sidecars are best-effort, and only the selected
+                    # account's contact db is required (checked in snapshot);
+                    # a missing IM database itself is always fatal.
+                    if not suffix and re.fullmatch(r"\d+_im\.db", name):
+                        raise RuntimeError(f"TikTok {name} could not be pulled from device {device_id}: {error}") from error
+        pulled = any(os.path.isfile(os.path.join(dest_dir, n)) for n in wanted if re.fullmatch(r"\d+_im\.db", n))
+        require(pulled, f"TikTok IM databases did not arrive from device {device_id}.")
+    finally:
+        try:
+            adb(device_id, "shell", f"rm -rf {staging}", timeout=20)
+        except Exception:
+            pass
+
+def locate_im_database(dest_dir):
+    """Pick the account database with the most conversations from a freshly
+    pulled copy (see fetch_im_databases). With one account per device that is
+    unambiguous; keying this to explicit account identity is a known open
+    defect (docs/REALOMNI_MODEL.md §8) and must be fixed before a device ever
+    carries a second account."""
     candidates = []
-    for name in os.listdir(root):
+    for name in sorted(os.listdir(dest_dir)):
         match = re.fullmatch(r"(\d+)_im\.db", name)
         if not match: continue
-        path = os.path.join(root, name)
+        path = os.path.join(dest_dir, name)
         try:
             db = ro(path)
             count = db.execute("select count(*) from conversation_list").fetchone()[0]
@@ -185,57 +278,66 @@ def text_body(kind, content):
     return content if content and content not in ("{}", "placeholder") else None
 
 def snapshot(device_id):
-    root = ROOTS[device_id]
-    self_id, im_path = locate_im_database(device_id)
-    contact_path = os.path.join(root, f"db_im_contact-{self_id}")
-    require(os.path.isfile(contact_path), "The TikTok peer identity database is unavailable.")
-    im = ro(im_path)
-    contacts = ro(contact_path)
-    contact = contacts.execute("select UID, UNIQUE_ID, NICK_NAME, AVATAR_THUMB from IM_USER_BASE_INFO").fetchall()
-    people = {int(row[0]): {"externalId": str(row[0]), "username": row[1], "displayName": row[2], "avatarUrl": row[3]} for row in contact}
-    conversations = []
-    rows = im.execute("""
-      select l.conversation_id, l.unread_count, l.updated_time, l.last_msg_uuid,
-             m.type, m.sender, m.created_time, m.content
-        from conversation_list l left join msg m on m.msg_uuid = l.last_msg_uuid
-       order by l.updated_time desc limit 1000
-    """).fetchall()
-    for row in rows:
-        conv_id = row[0]
-        peer_rows = im.execute("select user_id from participant where conversation_id=? and user_id<>?", (conv_id, self_id)).fetchall()
-        peer_id = int(peer_rows[0][0]) if peer_rows else None
-        peer = people.get(peer_id, {"externalId": str(peer_id) if peer_id else None, "username": None, "displayName": None, "avatarUrl": None})
-        conversations.append({
-            "externalId": conv_id, "peer": peer, "unreadCount": max(0, int(row[1] or 0)),
-            "updatedTime": int(row[2] or 0), "lastMessageExternalId": row[3],
-            "lastMessageBody": text_body(int(row[4] or 0), row[7]),
-            "lastMessageDirection": "outbound" if int(row[5] or 0) == self_id else "inbound",
-            "lastMessageTime": int(row[6] or row[2] or 0),
-        })
-    messages = []
-    for row in im.execute("""
-      select msg_uuid, conversation_id, type, sender, created_time, content, status, read_status, deleted
-        from msg order by created_time asc limit 10000
-    """):
-        if int(row[8] or 0): continue
-        kind = int(row[2] or 0)
-        messages.append({
-            "externalId": row[0], "conversationExternalId": row[1], "type": kind,
-            "direction": "outbound" if int(row[3] or 0) == self_id else "inbound",
-            "sentTime": int(row[4] or 0), "body": text_body(kind, row[5]),
-            "statusCode": int(row[6] or 0), "readStatus": int(row[7] or 0),
-            "media": kind not in (7,),
-        })
-    im.close(); contacts.close()
-    return {"deviceId": device_id, "selfExternalId": str(self_id), "conversations": conversations, "messages": messages}
+    dest_dir = tempfile.mkdtemp(prefix="omni-tt-")
+    try:
+        fetch_im_databases(device_id, dest_dir)
+        self_id, im_path = locate_im_database(dest_dir)
+        contact_path = os.path.join(dest_dir, f"db_im_contact-{self_id}")
+        require(os.path.isfile(contact_path), "The TikTok peer identity database is unavailable.")
+        im = ro(im_path)
+        contacts = ro(contact_path)
+        contact = contacts.execute("select UID, UNIQUE_ID, NICK_NAME, AVATAR_THUMB from IM_USER_BASE_INFO").fetchall()
+        people = {int(row[0]): {"externalId": str(row[0]), "username": row[1], "displayName": row[2], "avatarUrl": row[3]} for row in contact}
+        conversations = []
+        rows = im.execute("""
+          select l.conversation_id, l.unread_count, l.updated_time, l.last_msg_uuid,
+                 m.type, m.sender, m.created_time, m.content
+            from conversation_list l left join msg m on m.msg_uuid = l.last_msg_uuid
+           order by l.updated_time desc limit 1000
+        """).fetchall()
+        for row in rows:
+            conv_id = row[0]
+            peer_rows = im.execute("select user_id from participant where conversation_id=? and user_id<>?", (conv_id, self_id)).fetchall()
+            peer_id = int(peer_rows[0][0]) if peer_rows else None
+            peer = people.get(peer_id, {"externalId": str(peer_id) if peer_id else None, "username": None, "displayName": None, "avatarUrl": None})
+            conversations.append({
+                "externalId": conv_id, "peer": peer, "unreadCount": max(0, int(row[1] or 0)),
+                "updatedTime": int(row[2] or 0), "lastMessageExternalId": row[3],
+                "lastMessageBody": text_body(int(row[4] or 0), row[7]),
+                "lastMessageDirection": "outbound" if int(row[5] or 0) == self_id else "inbound",
+                "lastMessageTime": int(row[6] or row[2] or 0),
+            })
+        messages = []
+        for row in im.execute("""
+          select msg_uuid, conversation_id, type, sender, created_time, content, status, read_status, deleted
+            from msg order by created_time asc limit 10000
+        """):
+            if int(row[8] or 0): continue
+            kind = int(row[2] or 0)
+            messages.append({
+                "externalId": row[0], "conversationExternalId": row[1], "type": kind,
+                "direction": "outbound" if int(row[3] or 0) == self_id else "inbound",
+                "sentTime": int(row[4] or 0), "body": text_body(kind, row[5]),
+                "statusCode": int(row[6] or 0), "readStatus": int(row[7] or 0),
+                "media": kind not in (7,),
+            })
+        im.close(); contacts.close()
+        return {"deviceId": device_id, "selfExternalId": str(self_id), "conversations": conversations, "messages": messages}
+    finally:
+        shutil.rmtree(dest_dir, ignore_errors=True)
 
 def matching_outbound(device_id, conversation_id, body, earliest_ms):
-    self_id, path = locate_im_database(device_id)
-    db = ro(path)
-    rows = db.execute("""select msg_uuid,created_time,content,status,read_status from msg
-      where conversation_id=? and sender=? and created_time>=? and deleted=0 order by created_time desc limit 50""",
-      (conversation_id, self_id, earliest_ms)).fetchall()
-    db.close()
+    dest_dir = tempfile.mkdtemp(prefix="omni-tt-")
+    try:
+        fetch_im_databases(device_id, dest_dir)
+        self_id, path = locate_im_database(dest_dir)
+        db = ro(path)
+        rows = db.execute("""select msg_uuid,created_time,content,status,read_status from msg
+          where conversation_id=? and sender=? and created_time>=? and deleted=0 order by created_time desc limit 50""",
+          (conversation_id, self_id, earliest_ms)).fetchall()
+        db.close()
+    finally:
+        shutil.rmtree(dest_dir, ignore_errors=True)
     for row in rows:
         if text_body(7, row[2]) == body:
             return {"externalId": row[0], "sentTime": int(row[1]), "statusCode": int(row[3] or 0), "readStatus": int(row[4] or 0)}
@@ -559,7 +661,7 @@ class Handler(socketserver.StreamRequestHandler):
             raw = self.rfile.readline(32769)
             require(raw and len(raw) <= 32768, "Invalid request size.")
             data = json.loads(raw.decode("utf-8"))
-            require(data["deviceId"] in ROOTS, "Device is not an approved TikTok execution slot.")
+            require(data["deviceId"] in SERIALS, "Device is not an approved TikTok execution slot.")
             if data.get("action") == "snapshot":
                 require(set(data) == {"action", "deviceId"}, "Unexpected native TikTok snapshot fields.")
                 response = {"ok": True, "snapshot": snapshot(data["deviceId"])}
@@ -579,10 +681,13 @@ class Handler(socketserver.StreamRequestHandler):
             response = {"ok": False, "error": str(error)}
         self.wfile.write((json.dumps(response, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8"))
 
-class Server(socketserver.UnixStreamServer):
-    allow_reuse_address = True
-
+# UnixStreamServer does not exist on Windows; defining it at module level made
+# the worker un-importable for tests on the operator PC. The class is only
+# constructed here, so main() stays Linux-only like the socket it serves.
 def main():
+    class Server(socketserver.UnixStreamServer):
+        allow_reuse_address = True
+
     directory = os.path.dirname(SOCKET)
     os.makedirs(directory, mode=0o750, exist_ok=True)
     gid = grp.getgrnam("omni-hub").gr_gid
