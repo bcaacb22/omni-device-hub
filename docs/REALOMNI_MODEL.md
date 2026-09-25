@@ -1,6 +1,6 @@
 # RealOmni Operating Model — reference
 
-Settled 2026-09-05 with Michael. This is the authoritative model: entities, the saturation rule, platform policy, and measured capacity. Where something is undecided it says so explicitly rather than guessing.
+Settled 2026-09-05 with the owner. This is the authoritative model: entities, the saturation rule, platform policy, and measured capacity. Where something is undecided it says so explicitly rather than guessing.
 
 ---
 

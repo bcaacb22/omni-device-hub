@@ -52,7 +52,8 @@ def prefs(uid=SELF, *, overrides=None, omit=()):
     return ET.tostring(root, encoding='unicode')
 
 
-def make_im_databases(dest_dir, self_id=SELF, conversations=2, body='hello'):
+def make_im_databases(dest_dir, self_id=SELF, conversations=2, body='hello', dangling_pointer=False,
+                      c2_content=None):
     """Create complete account stores, including genuinely empty message stores."""
     with sqlite3.connect(os.path.join(dest_dir, f'{self_id}_im.db')) as im:
         im.executescript("""
@@ -66,10 +67,12 @@ def make_im_databases(dest_dir, self_id=SELF, conversations=2, body='hello'):
             conv, message = f'c{i}', f'm{i}'
             sender = int(self_id) if i == 1 else 999
             text = body if i == 1 else 'hi back'
-            im.execute('insert into conversation_list values (?,1,?,?)', (conv, NOW * 1000, message))
+            im.execute('insert into conversation_list values (?,1,?,?)',
+                       (conv, NOW * 1000, '' if dangling_pointer else message))
             im.executemany('insert into participant values (?,?)', [(conv, int(self_id)), (conv, 999)])
+            content = c2_content if (i == 2 and c2_content is not None) else json.dumps({'text': text})
             im.execute('insert into msg values (?,?,7,?,?,?,2,0,0)',
-                       (message, conv, sender, NOW * 1000, json.dumps({'text': text})))
+                       (message, conv, sender, NOW * 1000, content))
     with sqlite3.connect(os.path.join(dest_dir, f'db_im_contact-{self_id}')) as contact:
         contact.execute('create table IM_USER_BASE_INFO (UID int, UNIQUE_ID text, NICK_NAME text, AVATAR_THUMB text)')
         contact.execute("insert into IM_USER_BASE_INFO values (999,'peeruser','Peer User','u')")
@@ -198,6 +201,26 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(result['selfExternalId'], SELF)
         self.assertEqual(result['conversations'], [])
         self.assertEqual(result['messages'], [])
+
+    def test_stale_conversation_pointer_still_reports_last_message(self):
+        # TikTok ships conversation_list rows whose last_msg_uuid is empty or
+        # dangling on real devices; the message rows must still drive previews.
+        with device() as local:
+            make_im_databases(local.directory, dangling_pointer=True)
+            result = tt.snapshot(DEVICE)
+        by_id = {c['externalId']: c for c in result['conversations']}
+        self.assertEqual(by_id['c1']['lastMessageBody'], 'hello')
+        self.assertEqual(by_id['c1']['lastMessageExternalId'], 'm1')
+        self.assertEqual(by_id['c2']['lastMessageBody'], 'hi back')
+        self.assertEqual(by_id['c2']['lastMessageDirection'], 'inbound')
+
+    def test_media_only_last_message_reports_a_media_marker(self):
+        with device() as local:
+            make_im_databases(local.directory, c2_content='{}')
+            result = tt.snapshot(DEVICE)
+        by_id = {c['externalId']: c for c in result['conversations']}
+        self.assertEqual(by_id['c2']['lastMessageBody'], '[media]')
+        self.assertEqual(by_id['c1']['lastMessageBody'], 'hello')
 
     def test_missing_foreground_store_never_falls_back_to_foreign(self):
         for missing in (f'{SELF}_im.db', f'db_im_contact-{SELF}'):

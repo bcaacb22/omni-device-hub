@@ -316,12 +316,27 @@ def snapshot(device_id):
             peer_rows = im.execute("select user_id from participant where conversation_id=? and user_id<>?", (conv_id, self_id)).fetchall()
             peer_id = int(peer_rows[0][0]) if peer_rows else None
             peer = people.get(peer_id, {"externalId": str(peer_id) if peer_id else None, "username": None, "displayName": None, "avatarUrl": None})
+            last_uuid, last_kind, last_sender, last_time, last_content = row[3], row[4], row[5], row[6], row[7]
+            if not last_uuid or last_content is None:
+                # TikTok leaves conversation_list.last_msg_uuid empty or dangling on
+                # many threads; the message rows are the only reliable last-message
+                # source, and an empty pointer must not blank the inbox preview.
+                fallback = im.execute("""select msg_uuid, type, sender, created_time, content from msg
+                    where conversation_id=? and deleted=0 order by created_time desc, rowid desc limit 1""",
+                    (conv_id,)).fetchone()
+                if fallback:
+                    last_uuid, last_kind, last_sender, last_time, last_content = fallback
+            body = text_body(int(last_kind or 0), last_content)
+            if body is None and last_uuid:
+                # A sticker, image or placeholder as the newest cached message has
+                # no text; say so instead of rendering an empty preview.
+                body = '[media]'
             conversations.append({
                 "externalId": conv_id, "peer": peer, "unreadCount": max(0, int(row[1] or 0)),
-                "updatedTime": int(row[2] or 0), "lastMessageExternalId": row[3],
-                "lastMessageBody": text_body(int(row[4] or 0), row[7]),
-                "lastMessageDirection": "outbound" if int(row[5] or 0) == self_id else "inbound",
-                "lastMessageTime": int(row[6] or row[2] or 0),
+                "updatedTime": int(row[2] or 0), "lastMessageExternalId": last_uuid,
+                "lastMessageBody": body,
+                "lastMessageDirection": "outbound" if int(last_sender or 0) == self_id else "inbound",
+                "lastMessageTime": int(last_time or row[2] or 0),
             })
         messages = []
         for row in im.execute("""

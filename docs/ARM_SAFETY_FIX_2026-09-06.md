@@ -5,7 +5,7 @@ worker reboot acceptance passed. The infrastructure gate is currently 1.
 
 ## Authorization and scope
 
-Michael authorized fixing the consolidated review findings and documenting all work.
+the owner authorized fixing the consolidated review findings and documenting all work.
 Review: `output/reviews/2026-09-06-arm-readiness/consolidated-review.md` in the parent
 workspace. Review verdict was REQUEST CHANGES with four P1 findings.
 

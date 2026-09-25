@@ -267,9 +267,11 @@ export function createC2ShadowService({
     return summary;
   }
 
-  function listConversations({ accountId = null } = {}) {
-    const where = accountId ? 'WHERE c.account_id = ?' : '';
-    const parameters = accountId ? [Number(accountId)] : [];
+  function listConversations({ accountId = null, accountIds = null } = {}) {
+    const ids = accountIds ? [...accountIds].map(Number) : null;
+    const where = accountId ? 'WHERE c.account_id = ?' : ids ? `WHERE c.account_id IN (${ids.map(() => '?').join(',')})` : '';
+    const parameters = accountId ? [Number(accountId)] : ids || [];
+    if (ids && !ids.length) return [];
     return db.prepare(`SELECT c.*, a.username, a.display_name AS account_display_name,
       f.id AS followup_id, f.mode AS followup_mode, f.due_at AS followup_due_at,
       f.template_id AS followup_template_id, f.note AS followup_note,

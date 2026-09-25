@@ -30,7 +30,7 @@
 
 **Update (later 2026-09-22): Instagram gate re-pointed + third ARM worker online.**
 
-- **The logged-in Instagram account is `raya.sage_j55`, NOT `jigmaster321`.** Proven from the phone: `direct.db` session `user_id = 40973713297` matches `ds_user_id` in `secrets/ig-raya.sage_j55.cred`. Assignment 40 now binds account 41 (`raya.sage_j55`) → device 28 → proxy 74, **launchState READY**, `login_verification_required` cleared. jigmaster321 released — Michael's owed password/2FA for it is no longer on the critical path for the gate. Its DM inbox is genuinely empty (threads=0, messages=0), so a real inbound DM is still needed before the approve→send→verify loop can run.
+- **The logged-in Instagram account is `raya.sage_j55`, NOT `jigmaster321`.** Proven from the phone: `direct.db` session `user_id = 40973713297` matches `ds_user_id` in `secrets/ig-raya.sage_j55.cred`. Assignment 40 now binds account 41 (`raya.sage_j55`) → device 28 → proxy 74, **launchState READY**, `login_verification_required` cleared. jigmaster321 released — the owner's owed password/2FA for it is no longer on the critical path for the gate. Its DM inbox is genuinely empty (threads=0, messages=0), so a real inbound DM is still needed before the approve→send→verify loop can run.
 - **Two real bugs found and fixed while doing this.** (1) The scrcpy live-view rewrite had left `screenCaptureBinding` with no writer, permanently disabling **Confirm Android session** in supervised login for both platforms — the session-verification step of the Section 29 gate was dead in production (`c4e888c`). (2) `snapshot_db` swallowed every ADB failure and returned an empty snapshot, so a *terminated VM* reported a successful sync with 0 conversations (`8540533`). Also fixed: `install-arm-safety.sh` aborted on any fresh host (`7497260`).
 - **adbd root is now self-maintaining.** `direct.db` sits in Instagram's private dir; uid 2000 gets Permission denied. The worker previously only worked because an operator had run `adb root` by hand, which does not survive a container/VM restart. `ensure_adb_root()` checks the live uid and re-roots only when needed; verified by deliberately unrooting device 28 and confirming the sync recovered by itself.
 - **Third ARM worker online:** VM `fuck` (us-east4-a, 10.150.0.2), 4 vCPU, Ubuntu 24.04 aarch64. Was **not** actually ready — it was in a kernel-panic crash loop (~every 315s, 13 pstore dumps), caused by a leftover `dockerify-android` compose stack running a privileged stock ReDroid without binderfs or `use_memfd=1`; Android init's reboot wrote to `/proc/sysrq-trigger` and, being privileged, panicked the host. Loop broken, VM provisioned: 375G local SSD mounted at `/mnt/scratch` with `/srv/redroid` bind-mounted onto it (root disk was 78% full and Docker's data-root was pointing at it unmounted), binder/binderfs/NAT applied, canonical safety scripts installed, YV12-patched image + enforcer transferred VM-to-VM from worker-2 (sha256-verified, so no rebuild needed).
@@ -43,7 +43,7 @@
 - **Regression found and fixed (`c4e888c`):** the scrcpy live-view rewrite had silently killed the Confirm-Android-Session gate in supervised login (no writer for `screenCaptureBinding` → button permanently disabled, both platforms). Live frames now record the observation; fails closed on stream loss. Six stale UI tests realigned to the plain-language nav rename (no security assertion weakened).
 - **Phase 1 code COMPLETE (`a13ad9b`) and DEPLOYED.** Instagram worker rewritten: real direct.db parsing (self-id from `session`, direction from message-JSON sender, unread badge, peer from `thread_info`), send verification polls direct.db and returns Instagram's own `server_item_id` under sentinel `native-instagram-direct-db` (hub adapter now requires exactly that — UI-only claims fail closed). `omni-instagram-native.service` created + installer wired; deploy guard fixed (`ad04929`). Production deploy verified: all services active, IG + TikTok endpoints `configured:true, sending:true`, UI 200.
 - **Live end-to-end probe:** `POST /api/platforms/instagram/native/sync` succeeded through the whole chain (hub → socket → worker → adb → device 28 → parse → ingest) — 0 conversations, correctly: the phone's Instagram has a session but an empty DM inbox, and assignment 39 (`jigmaster321`) is `login_verification_required` / launch BLOCKED.
-- **Phase 1 remaining = the acceptance run itself (operator-gated):** (1) supervised login verification for `jigmaster321` (human step — CAPTCHA/2FA are human-only by design; password/2FA still owed by Michael, or use another already-logged-in IG account), (2) a real DM in the inbox, (3) approve→execute→direct.db-verify loop + `REPLY_LOOP_ACCEPTANCE_INSTAGRAM_<date>.md`. Then Phase 2 (re-logins, proxies, Michael ask list) and Phase 3 per below.
+- **Phase 1 remaining = the acceptance run itself (operator-gated):** (1) supervised login verification for `jigmaster321` (human step — CAPTCHA/2FA are human-only by design; password/2FA still owed by the owner, or use another already-logged-in IG account), (2) a real DM in the inbox, (3) approve→execute→direct.db-verify loop + `REPLY_LOOP_ACCEPTANCE_INSTAGRAM_<date>.md`. Then Phase 2 (re-logins, proxies, the owner ask list) and Phase 3 per below.
 
 ---
 
@@ -71,7 +71,7 @@
 
 Neither clone is an ancestor of the other. A stray `pull`/`reset` on either side risks losing the YV12 fix or the IG snapshot work.
 
-**Blocked on Michael (per `inbox-from-sol/NOTES.md`):** 16 TikTok credential sets, `jigmaster321` IG password/2FA, full 77-proxy export (39 "Good" rows importable now), approved message-library copy (CSV is header-only).
+**Blocked on the owner (per `inbox-from-sol/NOTES.md`):** 16 TikTok credential sets, `jigmaster321` IG password/2FA, full 77-proxy export (39 "Good" rows importable now), approved message-library copy (CSV is header-only).
 **Local partial mitigation:** `tiktok-login/real-accounts.json` holds ~18 active accounts with password+TOTP+proxy (3 banned); 17 session blobs all dated 2026-07-11 → treat as expired.
 
 ---
@@ -105,19 +105,19 @@ Neither clone is an ancestor of the other. A stray `pull`/`reset` on either side
 
 ## Phase 2 — Data unblocking (parallel with Phase 1)
 
-**Without Michael:**
-- Supervised re-login of the ~18 active accounts in `tiktok-login/real-accounts.json` (creds+TOTP on hand; July sessions presumed dead). Skip the 3 banned. This converts "16 accounts missing" into "accounts re-logged from creds we hold" — **caveat:** confirm with Michael whether his 16 are the same identities before burning logins.
+**Without the owner:**
+- Supervised re-login of the ~18 active accounts in `tiktok-login/real-accounts.json` (creds+TOTP on hand; July sessions presumed dead). Skip the 3 banned. This converts "16 accounts missing" into "accounts re-logged from creds we hold" — **caveat:** confirm with the owner whether his 16 are the same identities before burning logins.
 - Validate the 39 importable proxies (`proxies-import.csv`) through the existing proxy-check path; mark Good/Dead; import via the existing UI so fleet state reflects reality.
-- Draft a message library by mining already-synced TikTok DM threads for the operator's real phrasing → load into C2-shadow templates, every row flagged `pending_approval`. This is a draft for Michael's review, not a substitute for approved copy.
+- Draft a message library by mining already-synced TikTok DM threads for the operator's real phrasing → load into C2-shadow templates, every row flagged `pending_approval`. This is a draft for the owner's review, not a substitute for approved copy.
 
-**Ask list for Michael (send as one message):**
+**Ask list for the owner (send as one message):**
 1. Are the 16 TikTok accounts the same identities as the 18 in `real-accounts.json`? If yes → just authorization to re-login; if no → user/pass/2FA for the new ones.
 2. `jigmaster321` IG password + 2FA seed. (Blocks *production* IG account, NOT necessarily the IG acceptance gate if another IG account is already logged in on the device.)
 3. Full 77-proxy export in `proxies-import.csv` format (we have 39).
 4. Approved message-library copy (40–60 rows: opener, reply_interested, reply_objection, follow_up_1/2, close, caption) to replace the pending_approval drafts.
 5. Is his account list reconciled against the 3 known bans?
 
-**Blocked markers:** Michael's items gate *scale and final copy*, not the Section 29 functional gates — those test workflow, not volume.
+**Blocked markers:** the owner's items gate *scale and final copy*, not the Section 29 functional gates — those test workflow, not volume.
 
 ## Phase 3 — Remaining gates, prioritized
 
@@ -151,4 +151,4 @@ Neither clone is an ancestor of the other. A stray `pull`/`reset` on either side
 - Phase 3 item 1: profile-restore evidence doc (save → restart → restore → verified).
 
 ## Suggested session cadence
-S1: Phase 0.1–0.4 (converge, push, mirror) · S2: Phase 0.5–0.7 (test fix, rebase, rules) · S3: Phase 1.1–1.2 (snapshot_db + verification + tests) · S4: Phase 1.3–1.5 (unit, acceptance run, doc) · S5 (parallel): Phase 2 (re-logins, proxies, draft library, Michael ask list) · S6+: Phase 3.
+S1: Phase 0.1–0.4 (converge, push, mirror) · S2: Phase 0.5–0.7 (test fix, rebase, rules) · S3: Phase 1.1–1.2 (snapshot_db + verification + tests) · S4: Phase 1.3–1.5 (unit, acceptance run, doc) · S5 (parallel): Phase 2 (re-logins, proxies, draft library, the owner ask list) · S6+: Phase 3.

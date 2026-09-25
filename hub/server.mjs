@@ -440,9 +440,15 @@ async function handleApi(req, res, path) {
     if (req.method === 'GET' && path === '/api/platforms/instagram/conversations') return send(res, 200, {
       conversations: c2Shadow.listConversations().filter(item => item.metadata?.source === 'native-redroid' && item.platform === 'instagram')
     });
-    if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') return send(res, 200, {
-      conversations: c2Shadow.listConversations().filter(item => item.metadata?.source === 'native-redroid')
-    });
+    if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') {
+      // The inbox is an operator work queue for the live fleet: conversations of
+      // accounts without an active assignment (retired devices, released
+      // bindings) are history, not work, and must not crowd the queue.
+      const activeAccountIds = new Set(inventory.service.buildInventory().assignments
+        .filter(item => item.active && item.accountPlatform === 'tiktok').map(item => item.accountId));
+      return send(res, 200, { conversations: c2Shadow.listConversations({ accountIds: activeAccountIds })
+        .filter(item => item.metadata?.source === 'native-redroid') });
+    }
     if (req.method === 'GET' && path === '/api/platforms/tiktok/stages') return send(res, 200, { stages: c2Shadow.listStages() });
     if (req.method === 'GET' && path === '/api/platforms/tiktok/message-templates') return send(res, 200, { templates: c2Shadow.listMessageTemplates() });
     if (req.method === 'GET' && path === '/api/discovery/summary') return send(res, 200, scraping.summary());

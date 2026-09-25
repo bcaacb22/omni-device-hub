@@ -72,6 +72,26 @@ describe('C2 TikTok read-only shadow adapter', () => {
     } finally { h.db.close(); }
   });
 
+  test('conversation list scopes to active accounts and an empty scope lists nothing', async () => {
+    const h = harness();
+    try {
+      await h.service.syncConversations({ actor: 'tim' });
+      const retired = Number(h.db.prepare(`INSERT INTO platform_accounts
+        (platform, username, username_normalized, status, metadata, created_at, updated_at)
+        VALUES ('tiktok', 'retired', 'retired', 'disconnected', '{}', ?, ?)`).run(stamp, stamp).lastInsertRowid);
+      h.db.prepare(`INSERT INTO platform_conversations
+        (id, platform, account_id, external_id, peer_external_id, peer_username, peer_display_name,
+         peer_avatar_url, status, archived, unread_count, last_message_text, last_message_at,
+         last_message_direction, metadata, created_at, updated_at)
+        VALUES ('conversation-ghost', 'tiktok', ?, 'ghost-1', null, 'ghost', null, null, 'read', 0, 0,
+                'old', ?, null, '{"source":"native-redroid"}', ?, ?)`).run(retired, stamp, stamp, stamp);
+      assert.equal(h.service.listConversations().length, 2);
+      assert.deepEqual(h.service.listConversations({ accountIds: [h.accountId] }).map(item => item.externalId),
+        ['c2-thread-1']);
+      assert.deepEqual(h.service.listConversations({ accountIds: [] }), []);
+    } finally { h.db.close(); }
+  });
+
   test('synchronizes one thread idempotently and keeps platform identity', async () => {
     const h = harness();
     try {
