@@ -169,5 +169,8 @@ $scrcpyRunning = @(Get-CimInstance Win32_Process -Filter "Name = 'scrcpy.exe'" |
     $_.CommandLine -and $_.CommandLine -like "*$scrcpyTarget*"
 })
 if ($scrcpyRunning.Count -eq 0) {
-    & scrcpy -s $scrcpyTarget --max-size=1024 --video-bit-rate=2M
+    # --no-mouse-hover: hover-injected pointers crash Android 15 InputDispatcher
+    # (system_server SIGABRT 'addPointers - overlap', scrcpy#5477), killing every
+    # capture on the phone. Clicks/drags still inject; only hover is disabled.
+    & scrcpy -s $scrcpyTarget --max-size=1024 --video-bit-rate=2M --no-mouse-hover
 }
