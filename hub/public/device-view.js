@@ -168,7 +168,13 @@
           drain();
         });
         const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const url = `${scheme}//${location.host}/api/inventory/devices/${encodeURIComponent(this.deviceId)}/stream-ws?w=${encodeURIComponent(width)}&bitrate=${encodeURIComponent(bitrate)}`;
+        let url = `${scheme}//${location.host}/api/inventory/devices/${encodeURIComponent(this.deviceId)}/stream-ws?w=${encodeURIComponent(width)}&bitrate=${encodeURIComponent(bitrate)}`;
+        // Clerk session tokens cannot ride on WebSocket headers; the gateway
+        // accepts a `token` query parameter on upgrades.
+        if (typeof window.omniClerkToken === 'function') {
+          const token = await window.omniClerkToken();
+          if (token) url += `&token=${encodeURIComponent(token)}`;
+        }
         const socket = new WebSocket(url);
         session.socket = this.socket = socket;
         socket.binaryType = 'arraybuffer';

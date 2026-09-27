@@ -702,6 +702,15 @@ const httpServer = createServer(async (req, res) => {
     if (!ownerRoom) return send(res, 503, { error: 'Owner Room is not initialized.', detail: process.env.NODE_ENV === 'development' ? ownerRoomStartupError?.message : undefined });
     return ownerRoom.handle(req, res, path);
   }
+  if (path === '/api/auth-config') {
+    // Public by design: the publishable key and Frontend API URL are safe to
+    // expose (Clerk documents them as client-side values). When Clerk is not
+    // configured the hub keeps its legacy gateway Basic-auth behavior and the
+    // frontend stays inert.
+    const publishableKey = process.env.OMNI_CLERK_PUBLISHABLE_KEY || '';
+    const frontendApi = process.env.OMNI_CLERK_FRONTEND_API || '';
+    return send(res, 200, { ok: true, clerk: publishableKey && frontendApi ? { publishableKey, frontendApi } : null });
+  }
   if (path.startsWith('/api/')) return handleApi(req, res, path);
   if (path === '/owner' || path.startsWith('/owner/')) {
     const requested = path === '/owner' || path === '/owner/' ? 'index.html' : path.slice('/owner/'.length);

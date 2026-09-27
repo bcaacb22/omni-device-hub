@@ -11,6 +11,10 @@ SupplementaryGroups=docker
 WorkingDirectory=/opt/omni-device-hub/hub
 Environment=HOME=/var/lib/omni-hub
 Environment=PORT=3036
+# Clerk publishable key + Frontend API URL are public client-side values (safe
+# to commit; documented by Clerk as non-secret). Unset = legacy Basic-auth only.
+Environment=OMNI_CLERK_PUBLISHABLE_KEY=pk_live_Y2xlcmsuZGVhZGJyZWFkLnNwYWNlJA
+Environment=OMNI_CLERK_FRONTEND_API=https://clerk.deadbread.space
 Environment=OMNI_HUB_DIR=/opt/omni-device-hub/hub
 Environment=OMNI_DB_PATH=/var/lib/omni-hub/omni-inventory.db
 Environment=OMNI_SECRET_KEY_PATH=/var/lib/omni-hub/inventory-secret.key

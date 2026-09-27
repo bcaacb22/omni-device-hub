@@ -222,6 +222,13 @@ if [ -f "$SOURCE_DIR/omni-hub-gateway.mjs" ] && sudo test -d /opt/omni-device-hu
   sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-hub-gateway.mjs" /opt/omni-device-hub/gateway/omni-hub-gateway.mjs
   echo "GATEWAY_CODE=updated"
 fi
+# The gateway unit carries the Clerk environment (JWKS URL, issuer). Install it
+# whenever the payload ships one so unit + code always move together.
+if [ -f "$SOURCE_DIR/omni-hub-gateway.service" ]; then
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-hub-gateway.service" /etc/systemd/system/omni-hub-gateway.service \
+    || fail "install_gateway_unit"
+  echo "GATEWAY_UNIT=updated"
+fi
 
 sudo systemctl daemon-reload || fail "daemon_reload"
 if sudo test -f /etc/systemd/system/omni-profile-worker.service; then
