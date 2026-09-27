@@ -69,13 +69,14 @@ function deny(response) {
   response.end('Authentication required.\n');
 }
 
-function proxyHeaders(incoming) {
+function proxyHeaders(incoming, actor) {
   const headers = { ...incoming.headers };
   delete headers.authorization;
   delete headers['proxy-authorization'];
   headers.host = `${originHost}:${originPort}`;
   headers['x-forwarded-host'] = incoming.headers.host || '';
   headers['x-forwarded-proto'] = incoming.headers['cf-visitor'] ? 'https' : 'http';
+  if (actor) headers['x-omni-actor'] = actor;
   return headers;
 }
 
@@ -94,7 +95,7 @@ const server = createServer((incoming, response) => {
     port: originPort,
     method: incoming.method,
     path: incoming.url,
-    headers: proxyHeaders(incoming),
+    headers: proxyHeaders(incoming, auth.username),
   }, upstreamResponse => {
     const headers = { ...upstreamResponse.headers };
     headers['x-content-type-options'] = 'nosniff';

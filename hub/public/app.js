@@ -6,7 +6,7 @@ const toast = text => { const node = $('#toast'); node.textContent = text || 'Do
 const output = text => { $('#output').textContent = text || 'Done.'; toast(text); };
 function selected() { return $('#agnesDeviceSelect')?.value || $('#deviceSelect').value; }
 
-const viewLabels = { overview: 'Dashboard', inbox: 'Messages', discovery: 'Leads', content: 'Content', devices: 'Phones', assignments: 'Assignments', login: 'Device Control', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', integrations: 'AI' };
+const viewLabels = { overview: 'Dashboard', inbox: 'Messages', discovery: 'Leads', content: 'Content', devices: 'Phones', assignments: 'Assignments', login: 'Device Control', accounts: 'Accounts', proxies: 'Proxies', activity: 'Activity', reporting: 'Reporting', integrations: 'AI' };
 function showView(name, updateHash = true) {
   const safeName = viewLabels[name] ? name : 'overview';
   document.querySelectorAll('[data-view-panel]').forEach(panel => {

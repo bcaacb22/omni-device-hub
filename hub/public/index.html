@@ -8,7 +8,94 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;700;900&family=Outfit:wght@300;400;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/styles.css?v=2"><link rel="stylesheet" href="/theme.css?v=2">
 </head>
 <body>
-  <div class="appShell">
+  <div class="sectionBar" id="sectionBar" role="navigation" aria-label="Sections">
+    <button class="sectionTab active" data-section="welcome" aria-current="page">Welcome</button>
+    <button class="sectionTab" data-section="operations">Operations</button>
+    <button class="sectionTab" data-section="maintenance">Maintenance</button>
+    <button class="sectionTab" data-section="admin">Administration</button>
+  </div>
+
+  <!-- WELCOME: system health at a glance -->
+  <div class="sectionView welcomeView" data-section-panel="welcome">
+    <div class="welcomeInner">
+      <div class="welcomeHead">
+        <h1>Welcome back</h1>
+        <p class="welcomeSub">Here's how the fleet is doing right now.</p>
+        <span id="welcomeGeneratedAt" class="metadata"></span>
+      </div>
+      <div id="welcomeHealth" class="welcomeHealth loadingState">Checking system health…</div>
+      <div class="welcomeCards">
+        <button class="welcomeCard" data-section-jump="operations">
+          <span class="welcomeCardIcon">▶</span>
+          <strong>Operations</strong>
+          <span>Pick an account and go to work. Live screen, inbox, content.</span>
+        </button>
+        <button class="welcomeCard" data-section-jump="maintenance">
+          <span class="welcomeCardIcon">⚙</span>
+          <strong>Maintenance</strong>
+          <span>Devices, accounts, proxies, assignments, activity, reporting.</span>
+        </button>
+        <button class="welcomeCard" data-section-jump="admin">
+          <span class="welcomeCardIcon">🔒</span>
+          <strong>Administration</strong>
+          <span>Users, roles, audit, settings.</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OPERATIONS: account-first driver view -->
+  <div class="sectionView operationsView" data-section-panel="operations" hidden>
+    <div class="opsLayout">
+      <aside class="opsRail">
+        <div class="opsRailHead"><strong>Accounts</strong><span id="opsAccountCount" class="metadata"></span></div>
+        <div id="opsAccountList" class="opsAccountList loadingState">Loading accounts…</div>
+      </aside>
+      <main class="opsMain">
+        <div id="opsEmpty" class="opsEmpty">
+          <strong>Select an account to start working</strong>
+          <span>The right device, proxy, and credentials resolve automatically.</span>
+        </div>
+        <div id="opsWorkspace" class="opsWorkspace" hidden>
+          <div class="opsContextBar" id="opsContextBar"></div>
+          <div class="opsScreenArea">
+            <div class="deviceViewportWrap opsViewportWrap">
+              <div id="opsViewport" class="deviceViewport" aria-label="Live Android device screen">
+                <canvas id="opsScreenCanvas" style="width:100%;height:100%;display:block;object-fit:contain;background:#000"></canvas>
+                <span id="opsScreenEmpty" class="deviceScreenEmpty"><strong>Connecting…</strong><small>Live screen will appear here.</small></span>
+              </div>
+            </div>
+            <div class="consoleToolbar opsToolbar" aria-label="Device controls">
+              <span id="opsLiveDot" class="dot off"></span><span id="opsLiveStatus">Connecting…</span>
+              <span class="toolbarDivider" aria-hidden="true"></span>
+              <button id="opsBack">Back</button><button id="opsHome">Home</button><button id="opsWake">Wake</button>
+            </div>
+            <div class="textEntry opsTextEntry"><label>Send text<input id="opsTextInput" autocomplete="off" spellcheck="false" placeholder="Type text, then send"></label><button id="opsSendText">Send</button></div>
+          </div>
+          <div class="opsSidePanels">
+            <article class="surface opsInboxPanel">
+              <div class="sectionHead"><h2>Inbox</h2><span id="opsInboxCount" class="metadata"></span></div>
+              <div id="opsInboxList" class="opsInboxList loadingState">Loading…</div>
+            </article>
+            <article class="surface opsContentPanel">
+              <div class="sectionHead"><h2>Content</h2><button id="opsOpenContent" class="ghost">Open library</button></div>
+              <div id="opsContentList" class="opsContentList"><span class="metadata">Approved content appears here.</span></div>
+            </article>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ADMINISTRATION: skeleton -->
+  <div class="sectionView adminView" data-section-panel="admin" hidden>
+    <div class="adminInner">
+      <div class="pageHead"><div><p class="eyebrow">ADMINISTRATION</p><h1>Administration</h1><p class="sub">User roles, audit trail, and system settings.</p></div></div>
+      <article class="surface"><div class="sectionHead"><h2>Users & roles</h2></div><div class="emptyState">User management will be powered by Clerk authentication. Roles and permissions will appear here once Clerk is connected.</div></article>
+      <article class="surface" style="margin-top:14px"><div class="sectionHead"><h2>Audit trail</h2></div><div id="adminAuditFeed" class="activityList">Loading…</div></article>
+    </div>
+  </div>
+  <div class="appShell" hidden>
     <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
       <div class="brand"><span class="brandMark" aria-hidden="true">R</span><div><strong>RealOmni</strong><span>Operations console</span></div></div>
       <nav class="navList">
@@ -21,6 +108,7 @@
         <button class="navItem" data-view="accounts"><span>Accounts</span></button>
         <button class="navItem" data-view="proxies"><span>Proxies</span></button>
         <button class="navItem" data-view="activity"><span>Activity</span></button>
+        <button class="navItem" data-view="reporting"><span>Reporting</span></button>
         <button class="navItem" data-view="integrations"><span>AI</span></button>
         <a class="navItem commandLabLink" href="/owner/" title="Admin — requires separate credentials" aria-label="Open Admin — separate credentials required"><span>Admin</span></a>
       </nav>
@@ -266,6 +354,11 @@
           <details class="rawFeedback"><summary>Technical operation output</summary><pre id="inventoryOutput" aria-live="polite">Inventory is loading…</pre></details>
         </section>
 
+        <section class="appView" data-view-panel="reporting" aria-labelledby="reportingHeading" hidden>
+          <div class="pageHead"><div><p class="eyebrow">OPERATIONAL REPORTING</p><h1 id="reportingHeading">Reporting</h1><p class="sub">Fleet health, workload, and audit dimensions from Omni's own database.</p></div><div class="pageActions"><span id="reportingGeneratedAt" class="metadata"></span><button id="refreshReporting" class="ghost">Refresh</button></div></div>
+          <div id="reportingGrid" class="reportingGrid loadingState">Loading report…</div>
+        </section>
+
         <section class="appView" data-view-panel="integrations" aria-labelledby="integrationsHeading" hidden>
           <div class="pageHead"><div><p class="eyebrow">EXTENSIONS</p><h1 id="integrationsHeading">Assistant & integrations</h1><p class="sub">Optional support tools, intentionally separate from core ReDroid operations.</p></div></div>
           <div class="integrationGrid single">
@@ -329,7 +422,7 @@
   <dialog id="followupDialog" class="followupDialog"><form id="followupForm"><div class="sectionHead"><div><p class="eyebrow">FOLLOW-UP</p><h2>Schedule next action</h2></div><button id="closeFollowup" type="button" class="ghost" aria-label="Close follow-up dialog">×</button></div><p class="hint">Nothing sends automatically. Omni will place this conversation in the due queue and stop the follow-up if a reply is observed.</p><label>Due date and time<input id="followupDueAt" type="datetime-local" required></label><label>Mode<select id="followupMode"><option value="reminder">Reminder only</option><option value="ai_draft">Prepare AI draft for approval</option><option value="approved_template">Approved template for review</option></select></label><label id="followupTemplateField" hidden>Message template<select id="followupTemplate"></select></label><label>Operator note<textarea id="followupNote" maxlength="2000" placeholder="What should happen next?"></textarea></label><label class="inline check"><input id="followupStopOnReply" type="checkbox" checked><span><strong>Cancel when the recipient replies</strong><small>Prevents stale follow-ups after a new inbound message.</small></span></label><p id="followupDialogFeedback" class="workflowFeedback" role="status"></p><div class="followupActions"><button id="cancelExistingFollowup" type="button" class="danger" hidden>Cancel follow-up</button><span></span><button id="saveFollowup" type="submit" class="primary">Schedule</button></div></form></dialog>
   <dialog id="importDialog" class="importer"><div class="sectionHead"><div><p class="eyebrow">PREVIEW-FIRST IMPORT</p><h2 id="importTitle">Import</h2></div><button id="closeImport" class="ghost" aria-label="Close import">×</button></div><aside class="templatePrompt" aria-labelledby="importTemplateTitle"><span class="fileTypeBadge" aria-hidden="true">.XLSX</span><div class="templatePromptCopy"><strong id="importTemplateTitle">Start with the import template</strong><span id="importTemplateDescription">Use the prepared columns so every row validates cleanly.</span></div><a id="importTemplateDownload" class="buttonLink ghost" href="/templates/RealOmni_Account_Import_Template.xlsx" download>Download template</a></aside><p class="hint" id="importHint">Choose an Excel or CSV file, or paste rows. Nothing is saved until review.</p><p class="secureImportNote" id="secureImportNote"><strong>Secrets stay private.</strong> Passwords and 2FA seeds are write-only, encrypted on import, and never returned in preview.</p><div class="importOptions"><label class="inline">Excel or CSV file<input type="file" id="importFile" accept=".xlsx,.csv,.tsv,.txt"></label><label class="inline" id="protocolField">Default protocol<select id="importProtocol"><option value="http">http</option><option value="https">https</option><option value="socks5">socks5</option><option value="socks4">socks4</option></select></label><label class="inline" id="platformField" hidden>Platform<select id="importPlatform"><option value="">From the file</option><option value="instagram">instagram</option><option value="facebook">facebook</option><option value="tiktok">tiktok</option><option value="snapchat">snapchat</option><option value="telegram">telegram</option><option value="discord">discord</option></select></label></div><textarea id="importText" spellcheck="false" aria-label="Paste import rows as an alternative to choosing a file" placeholder="host:port:user:pass&#10;protocol://user:pass@host:port&#10;host:port"></textarea><p class="importFallbackHint">Prefer the template for full fields. Pasted CSV, TSV, and line-based formats remain supported.</p><div class="row"><button id="previewImport" class="ghost">Preview</button><button id="commitImport" class="primary" disabled>Import</button></div><div id="importResult" class="plan empty">Preview results will appear here.</div></dialog>
   <dialog id="commandsDialog" class="commands"><button id="closeCommands" class="ghost close">Close</button><p class="eyebrow">CONTROL POLICY</p><h2>Server-enforced device controls</h2><p>Generic ADB launch commands are blocked. Social applications can start only through the assignment-bound server gate after fresh VPN, lockdown, proxy-health, and Android-egress evidence passes.</p><div class="policyList"><span>✓ Routine device actions remain available</span><span>✓ Launch-capable generic commands are denied</span><span>✓ Destructive actions require confirmation</span></div></dialog>
-  <script src="/device-view.js?v=3"></script><script src="/app.js?v=3"></script><script src="/inventory.js?v=3"></script><script src="/inbox.js?v=3"></script><script src="/discovery.js?v=3"></script><script src="/content-library.js?v=3"></script>
+  <script src="/sections.js?v=1"></script><script src="/command-palette.js?v=1"></script><script src="/reporting.js?v=1"></script><script src="/device-view.js?v=3"></script><script src="/app.js?v=3"></script><script src="/inventory.js?v=3"></script><script src="/inbox.js?v=3"></script><script src="/discovery.js?v=3"></script><script src="/content-library.js?v=3"></script>
   <script type="module" src="/work.js?v=2"></script>
 </body>
 </html>

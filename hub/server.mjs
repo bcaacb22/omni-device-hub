@@ -20,6 +20,7 @@ import { createContentLibrary } from './platform/content-library.mjs';
 import { createScrapingService } from './platform/scraping.mjs';
 import { createDiscoveryRunner } from './platform/discovery-runner.mjs';
 import { createTikTokDiscoveryAdapter } from './platform/tiktok-discovery.mjs';
+import { createReportingService } from './platform/reporting.mjs';
 
 const port = Number(process.env.PORT || 3036);
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -46,6 +47,13 @@ const GENERIC_ADB_LAUNCH_PATTERNS = [
   /\bapp_process\b/i,
   /\breboot\b/i
 ];
+// The authenticated gateway forwards the operator's identity as x-omni-actor.
+// Every audit record must name the actual person or service responsible (§27),
+// not a generic label. When the header is absent (direct loopback access, tests)
+// the fallback remains 'operator' so nothing breaks.
+function actorFromRequest(req) {
+  return String(req.headers['x-omni-actor'] || '').trim().slice(0, 120);
+}
 function assertGenericAdbCommandIsNotLaunchCapable(args) {
   if (!Array.isArray(args) || !args.length) throw new Error('Choose an ADB command first.');
   const command = args.map(value => String(value).trim()).filter(Boolean).join(' ');
@@ -437,6 +445,7 @@ async function handleApi(req, res, path) {
     if (req.method === 'GET' && path === '/api/overview') return send(res, 200, await overview());
     if (req.method === 'GET' && path === '/api/platforms/tiktok/native/status') return send(res, 200, nativeTikTok.status());
     if (req.method === 'GET' && path === '/api/platforms/instagram/native/status') return send(res, 200, nativeInstagram.status());
+    if (req.method === 'GET' && path === '/api/reporting/summary') return send(res, 200, reporting.summary());
     if (req.method === 'GET' && path === '/api/platforms/instagram/conversations') return send(res, 200, {
       conversations: c2Shadow.listConversations().filter(item => item.metadata?.source === 'native-redroid' && item.platform === 'instagram')
     });
@@ -497,7 +506,7 @@ async function handleApi(req, res, path) {
         title: req.headers['x-omni-title'], kind: req.headers['x-omni-kind'], platform: req.headers['x-omni-platform'],
         tags, approvalState: req.headers['x-omni-approval'], sourceNote: req.headers['x-omni-source-note'],
         originalName: req.headers['x-omni-file-name'], mimeType: req.headers['content-type'], scope: req.headers['x-omni-scope']
-      }, { actor: req.headers['x-omni-actor'] || 'operator', contentLength: req.headers['content-length'] });
+      }, { actor: actorFromRequest(req), contentLength: req.headers['content-length'] });
       return send(res, 201, { ok: true, item });
     }
     const platformMessagesMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/messages$/);
@@ -528,23 +537,23 @@ async function handleApi(req, res, path) {
     // applies there.
     if (isInventoryPath(path)) {
       const payload = req.method === 'GET' ? {} : await safeJson(req);
-      const result = await inventory.handle({ method: req.method, path, body: payload });
+      const result = await inventory.handle({ method: req.method, path, body: payload, actor: actorFromRequest(req) });
       return send(res, result.status, result.body);
     }
     const body = await safeJson(req);
     if (req.method === 'POST' && path === '/api/discovery/jobs') {
-      return send(res, 201, { ok: true, job: discoveryRunner.createJob(body, { actor: body.actor || 'operator' }) });
+      return send(res, 201, { ok: true, job: discoveryRunner.createJob(body, { actor: actorFromRequest(req) || body.actor }) });
     }
     const discoveryJobStateMatch = path.match(/^\/api\/discovery\/jobs\/([^/]+)\/state$/);
     if (req.method === 'PUT' && discoveryJobStateMatch) {
       if (!['queued', 'paused', 'cancelled'].includes(String(body.status || '').toLowerCase())) {
         throw new Error('Operators may queue, pause, or cancel jobs here. Start and retry use the guarded run action.');
       }
-      return send(res, 200, { ok: true, job: scraping.transition(discoveryJobStateMatch[1], body.status, body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, job: scraping.transition(discoveryJobStateMatch[1], body.status, body, { actor: actorFromRequest(req) || body.actor }) });
     }
     const discoveryJobRunMatch = path.match(/^\/api\/discovery\/jobs\/([^/]+)\/run$/);
     if (req.method === 'POST' && discoveryJobRunMatch) {
-      return send(res, 200, { ok: true, ...await discoveryRunner.run(discoveryJobRunMatch[1], { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, ...await discoveryRunner.run(discoveryJobRunMatch[1], { actor: actorFromRequest(req) || body.actor }) });
     }
     const discoveryJobResultsMatch = path.match(/^\/api\/discovery\/jobs\/([^/]+)\/results$/);
     if (req.method === 'POST' && discoveryJobResultsMatch) {
@@ -554,97 +563,97 @@ async function handleApi(req, res, path) {
     }
     const discoveryLeadMatch = path.match(/^\/api\/discovery\/results\/([^/]+)\/leads$/);
     if (req.method === 'POST' && discoveryLeadMatch) {
-      return send(res, 201, { ok: true, result: scraping.convertToLead(discoveryLeadMatch[1], body, { actor: body.actor || 'operator' }) });
+      return send(res, 201, { ok: true, result: scraping.convertToLead(discoveryLeadMatch[1], body, { actor: actorFromRequest(req) || body.actor }) });
     }
     if (req.method === 'POST' && path === '/api/content-library/items') {
-      return send(res, 201, { ok: true, item: contentLibrary.createText(body, { actor: body.actor || 'operator' }) });
+      return send(res, 201, { ok: true, item: contentLibrary.createText(body, { actor: actorFromRequest(req) || body.actor }) });
     }
     const contentItemMatch = path.match(/^\/api\/content-library\/items\/([^/]+)$/);
     if (req.method === 'PUT' && contentItemMatch) {
-      return send(res, 200, { ok: true, item: contentLibrary.update(contentItemMatch[1], body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, item: contentLibrary.update(contentItemMatch[1], body, { actor: actorFromRequest(req) || body.actor }) });
     }
     if (req.method === 'DELETE' && contentItemMatch) {
-      return send(res, 200, { ok: true, item: contentLibrary.deactivate(contentItemMatch[1], { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, item: contentLibrary.deactivate(contentItemMatch[1], { actor: actorFromRequest(req) || body.actor }) });
     }
     const contentUseMatch = path.match(/^\/api\/content-library\/items\/([^/]+)\/use$/);
     if (req.method === 'POST' && contentUseMatch) {
       return send(res, 200, { ok: true, item: contentLibrary.recordUse(contentUseMatch[1], {
-        actor: body.actor || 'operator', conversationId: body.conversationId || null,
+        actor: actorFromRequest(req) || body.actor, conversationId: body.conversationId || null,
         accountId: body.accountId || null, purpose: body.purpose || 'draft_insert'
       }) });
     }
     if (req.method === 'POST' && path === '/api/platforms/tiktok/native/sync') {
-      return send(res, 200, { ok: true, summary: await nativeTikTok.syncActive({ actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, summary: await nativeTikTok.syncActive({ actor: actorFromRequest(req) || body.actor }) });
     }
     if (req.method === 'POST' && path === '/api/platforms/instagram/native/sync') {
-      return send(res, 200, { ok: true, summary: await nativeInstagram.syncActive({ actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, summary: await nativeInstagram.syncActive({ actor: actorFromRequest(req) || body.actor }) });
     }
     const igConversationSyncMatch = path.match(/^\/api\/platforms\/instagram\/conversations\/([^/]+)\/sync$/);
     if (req.method === 'POST' && igConversationSyncMatch) {
-      return send(res, 200, { ok: true, summary: await nativeInstagram.syncConversation(igConversationSyncMatch[1], { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, summary: await nativeInstagram.syncConversation(igConversationSyncMatch[1], { actor: actorFromRequest(req) || body.actor }) });
     }
     const igReplyQueueMatch = path.match(/^\/api\/platforms\/instagram\/conversations\/([^/]+)\/replies$/);
     if (req.method === 'POST' && igReplyQueueMatch) {
-      return send(res, 200, { ok: true, action: c2Shadow.queueReply(igReplyQueueMatch[1], body.body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, action: c2Shadow.queueReply(igReplyQueueMatch[1], body.body, { actor: actorFromRequest(req) || body.actor }) });
     }
     const igReplyExecuteMatch = path.match(/^\/api\/platforms\/instagram\/reply-actions\/([^/]+)\/approve-and-execute$/);
     if (req.method === 'POST' && igReplyExecuteMatch) {
       const result = await nativeInstagram.approveAndExecuteReply(igReplyExecuteMatch[1], {
-        actor: body.actor || 'operator', approved: body.approved === true
+        actor: actorFromRequest(req) || body.actor, approved: body.approved === true
       });
       return send(res, 200, { ok: true, action: c2Shadow.getReplyAction(igReplyExecuteMatch[1]), result });
     }
     if (req.method === 'POST' && path === '/api/platforms/tiktok/message-templates') {
-      return send(res, 201, { ok: true, template: c2Shadow.createMessageTemplate(body, { actor: body.actor || 'operator' }) });
+      return send(res, 201, { ok: true, template: c2Shadow.createMessageTemplate(body, { actor: actorFromRequest(req) || body.actor }) });
     }
     const messageTemplateMatch = path.match(/^\/api\/platforms\/tiktok\/message-templates\/([^/]+)$/);
     if (req.method === 'PUT' && messageTemplateMatch) {
-      return send(res, 200, { ok: true, template: c2Shadow.updateMessageTemplate(messageTemplateMatch[1], body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, template: c2Shadow.updateMessageTemplate(messageTemplateMatch[1], body, { actor: actorFromRequest(req) || body.actor }) });
     }
     if (req.method === 'DELETE' && messageTemplateMatch) {
-      return send(res, 200, { ok: true, template: c2Shadow.deactivateMessageTemplate(messageTemplateMatch[1], { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, template: c2Shadow.deactivateMessageTemplate(messageTemplateMatch[1], { actor: actorFromRequest(req) || body.actor }) });
     }
     const messageTemplateUseMatch = path.match(/^\/api\/platforms\/tiktok\/message-templates\/([^/]+)\/use$/);
     if (req.method === 'POST' && messageTemplateUseMatch) {
-      return send(res, 200, { ok: true, template: c2Shadow.recordMessageTemplateUse(messageTemplateUseMatch[1], { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, template: c2Shadow.recordMessageTemplateUse(messageTemplateUseMatch[1], { actor: actorFromRequest(req) || body.actor }) });
     }
     const c2MessageSyncMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/sync$/);
     if (req.method === 'POST' && c2MessageSyncMatch) {
-      return send(res, 200, { ok: true, summary: await nativeTikTok.syncConversation(c2MessageSyncMatch[1], { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, summary: await nativeTikTok.syncConversation(c2MessageSyncMatch[1], { actor: actorFromRequest(req) || body.actor }) });
     }
     const c2ReplyQueueMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/replies$/);
     if (req.method === 'POST' && c2ReplyQueueMatch) {
-      return send(res, 200, { ok: true, action: c2Shadow.queueReply(c2ReplyQueueMatch[1], body.body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, action: c2Shadow.queueReply(c2ReplyQueueMatch[1], body.body, { actor: actorFromRequest(req) || body.actor }) });
     }
     if (req.method === 'PUT' && platformWorkflowMatch) {
-      return send(res, 200, { ok: true, workflow: c2Shadow.updateInternalWorkflow(platformWorkflowMatch[1], body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, workflow: c2Shadow.updateInternalWorkflow(platformWorkflowMatch[1], body, { actor: actorFromRequest(req) || body.actor }) });
     }
     if (req.method === 'PUT' && platformFollowupMatch) {
-      return send(res, 200, { ok: true, followup: c2Shadow.scheduleFollowup(platformFollowupMatch[1], body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, followup: c2Shadow.scheduleFollowup(platformFollowupMatch[1], body, { actor: actorFromRequest(req) || body.actor }) });
     }
     if (req.method === 'DELETE' && platformFollowupMatch) {
-      return send(res, 200, { ok: true, followup: c2Shadow.cancelFollowup(platformFollowupMatch[1], { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, followup: c2Shadow.cancelFollowup(platformFollowupMatch[1], { actor: actorFromRequest(req) || body.actor }) });
     }
     const c2StageMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/stage$/);
     if (req.method === 'PUT' && c2StageMatch) {
-      return send(res, 200, { ok: true, workflow: await c2Shadow.setStage(c2StageMatch[1], body.stageExternalId, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, workflow: await c2Shadow.setStage(c2StageMatch[1], body.stageExternalId, { actor: actorFromRequest(req) || body.actor }) });
     }
     const c2LabelsMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/labels$/);
     if (req.method === 'PUT' && c2LabelsMatch) {
-      return send(res, 200, { ok: true, workflow: await c2Shadow.setLabels(c2LabelsMatch[1], body.labels, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, workflow: await c2Shadow.setLabels(c2LabelsMatch[1], body.labels, { actor: actorFromRequest(req) || body.actor }) });
     }
     const c2NotesMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/notes$/);
     if (req.method === 'POST' && c2NotesMatch) {
-      return send(res, 200, { ok: true, workflow: await c2Shadow.addNote(c2NotesMatch[1], body.body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, workflow: await c2Shadow.addNote(c2NotesMatch[1], body.body, { actor: actorFromRequest(req) || body.actor }) });
     }
     const c2StateMatch = path.match(/^\/api\/platforms\/tiktok\/conversations\/([^/]+)\/state$/);
     if (req.method === 'PUT' && c2StateMatch) {
-      return send(res, 200, { ok: true, workflow: await c2Shadow.setConversationState(c2StateMatch[1], body, { actor: body.actor || 'operator' }) });
+      return send(res, 200, { ok: true, workflow: await c2Shadow.setConversationState(c2StateMatch[1], body, { actor: actorFromRequest(req) || body.actor }) });
     }
     const c2ReplyExecuteMatch = path.match(/^\/api\/platforms\/tiktok\/reply-actions\/([^/]+)\/approve-and-execute$/);
     if (req.method === 'POST' && c2ReplyExecuteMatch) {
       const result = await nativeTikTok.approveAndExecuteReply(c2ReplyExecuteMatch[1], {
-        actor: body.actor || 'operator', approved: body.approved === true
+        actor: actorFromRequest(req) || body.actor, approved: body.approved === true
       });
       return send(res, 200, { ok: true, action: c2Shadow.getReplyAction(c2ReplyExecuteMatch[1]), result });
     }
@@ -682,7 +691,7 @@ async function handleApi(req, res, path) {
       return send(res, 200, await adbControl.openDevice(serial));
     }
     if (req.method === 'POST' && path === '/api/adb/action') {
-      return send(res, 200, await runDeviceAction(body.serial, body.action, 'operator'));
+      return send(res, 200, await runDeviceAction(body.serial, body.action, actorFromRequest(req) || 'operator'));
     }
     return send(res, 404, { error: 'Not found.' });
   } catch (error) { return send(res, 400, { error: error.message || 'Something went wrong.' }); }
