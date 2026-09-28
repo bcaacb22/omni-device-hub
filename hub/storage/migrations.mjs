@@ -608,6 +608,122 @@ export const migrations = [
       );
       CREATE INDEX idx_automation_runs_recent ON automation_runs(automation_id, started_at DESC);
     `
+  },
+  {
+    // ADR 001: the Hermes-endpoint agent replaces Agnes as the AI spine.
+    // New tables mirror the agnes_* shape so conversation state, pending
+    // approval cards, and results persist across restarts in hub SQLite (the
+    // Agnes weak point was the key in hub memory only — the endpoint config is
+    // re-read at boot instead). Existing Agnes history is carried forward, not
+    // dropped: the old tables remain intact as the archive.
+    name: '012_agent_runtime',
+    sql: `
+      CREATE TABLE agent_conversations (
+        id              TEXT PRIMARY KEY,
+        selected_serial TEXT,
+        title           TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      );
+
+      CREATE TABLE agent_messages (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id TEXT NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        role            TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content         TEXT NOT NULL,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_agent_messages_conversation
+        ON agent_messages(conversation_id, id);
+
+      CREATE TABLE agent_actions (
+        id              TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES agent_conversations(id) ON DELETE CASCADE,
+        tool_name       TEXT NOT NULL,
+        args_json       TEXT NOT NULL,
+        label           TEXT NOT NULL,
+        effect          TEXT NOT NULL,
+        status          TEXT NOT NULL DEFAULT 'pending'
+                          CHECK (status IN ('pending', 'completed', 'failed', 'cancelled')),
+        result_json     TEXT,
+        expires_at      TEXT NOT NULL,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      );
+      CREATE INDEX idx_agent_actions_conversation
+        ON agent_actions(conversation_id, created_at DESC);
+    `,
+    after(db) {
+      // Carry Agnes conversation history into the agent tables (idempotent:
+      // INSERT OR IGNORE keeps a re-run harmless). Nothing is destroyed.
+      db.exec(`
+        INSERT OR IGNORE INTO agent_conversations (id, selected_serial, title, created_at, updated_at)
+          SELECT id, selected_serial, title, created_at, updated_at FROM agnes_conversations;
+        INSERT OR IGNORE INTO agent_messages (conversation_id, role, content, created_at)
+          SELECT m.conversation_id, m.role, m.content, m.created_at
+            FROM agnes_messages m
+           WHERE NOT EXISTS (
+             SELECT 1 FROM agent_messages a
+              WHERE a.conversation_id = m.conversation_id AND a.role = m.role
+                AND a.created_at = m.created_at AND a.content = m.content
+           );
+        INSERT OR IGNORE INTO agent_actions (id, conversation_id, tool_name, args_json, label, effect, status, result_json, expires_at, created_at, updated_at)
+          SELECT id, conversation_id, tool_name, args_json, label, effect, status, result_json, expires_at, created_at, updated_at FROM agnes_actions;
+      `);
+    }
+  },
+  {
+    // Authority envelope + audit trail for the agent (ADR 001 §5, absorption §11;
+    // governance task t_a35552c5). agent_approvals: expiring approval cards
+    // gating every agent mutation. agent_audit: EVERY agent action — executed,
+    // failed, blocked, denied, expired — with actor, account, platform, device,
+    // proxy, result, and evidence. Results are actual contract returns only;
+    // blocked rows carry no result by design (results are never invented).
+    name: '013_agent_authority',
+    sql: `
+      CREATE TABLE agent_approvals (
+        id           TEXT PRIMARY KEY,
+        actor        TEXT NOT NULL,
+        method       TEXT NOT NULL,
+        path         TEXT NOT NULL,
+        args_json    TEXT NOT NULL DEFAULT '{}',
+        label        TEXT NOT NULL,
+        effect       TEXT NOT NULL,
+        status       TEXT NOT NULL DEFAULT 'pending'
+                       CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'consumed')),
+        requested_by TEXT NOT NULL,
+        decided_by   TEXT,
+        decided_at   TEXT,
+        used_at      TEXT,
+        expires_at   TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+      );
+      CREATE INDEX idx_agent_approvals_status ON agent_approvals(status, created_at DESC);
+
+      CREATE TABLE agent_audit (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor         TEXT NOT NULL,
+        approval_id   TEXT,
+        method        TEXT NOT NULL,
+        path          TEXT NOT NULL,
+        route_class   TEXT NOT NULL CHECK (route_class IN ('AUTO', 'GATED', 'UNKNOWN')),
+        decision      TEXT NOT NULL CHECK (decision IN ('executed', 'failed', 'blocked', 'denied', 'expired')),
+        status        INTEGER,
+        account_id    INTEGER,
+        platform      TEXT,
+        device_id     INTEGER,
+        proxy_id      INTEGER,
+        result_json   TEXT,
+        evidence_json TEXT NOT NULL DEFAULT '{}',
+        error         TEXT,
+        created_at    TEXT NOT NULL
+      );
+      CREATE INDEX idx_agent_audit_actor ON agent_audit(actor, id DESC);
+      CREATE INDEX idx_agent_audit_decision ON agent_audit(decision, id DESC);
+      CREATE INDEX idx_agent_audit_created ON agent_audit(created_at DESC);
+      CREATE INDEX idx_agent_audit_approval ON agent_audit(approval_id);
+    `
   }
 ];
 

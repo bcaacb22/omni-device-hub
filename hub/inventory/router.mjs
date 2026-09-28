@@ -31,7 +31,8 @@ const ROUTES = [
 
 export function createInventoryRouter({
   db, liveDevices, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp,
-  captureDeviceScreen, controlDeviceInput, loadAccountProfile, checker, clock, actor = 'operator'
+  captureDeviceScreen, controlDeviceInput, loadAccountProfile, checker, clock, actor = 'operator',
+  governance = null
 }) {
   const repository = createRepository(db);
   const service = createInventoryService({
@@ -53,7 +54,7 @@ export function createInventoryRouter({
     return Number.isInteger(id) && id > 0 ? id : null;
   };
 
-  async function handle({ method, path, body = {}, actor: requestActor }) {
+  async function dispatch({ method, path, body = {}, actor: requestActor }) {
     const who = requestActor || actor;
 
     if (method === 'GET' && path === '/api/inventory') {
@@ -253,7 +254,43 @@ export function createInventoryRouter({
     return { status: 404, body: { error: 'That inventory endpoint does not exist.' } };
   }
 
-  return { handle, service, repository };
+  // Authority envelope (ADR 001 §5): when governance is wired, EVERY call is
+  // classified server-side. Agent actors on GATED routes need an approved,
+  // unexpired, single-use approval card; without one the call never reaches
+  // dispatch and is recorded as blocked. Every agent call — executed, failed,
+  // blocked, denied — lands in agent_audit with the actual contract result and
+  // evidence. Results are never invented: only real returns are recorded.
+  async function handle(request) {
+    if (!governance) return dispatch(request);
+    const { method, path, body = {} } = request;
+    const who = request.actor || actor;
+    const gate = governance.checkAccess({
+      actor: who, method, path, body,
+      approvalId: request.approvalId || body.approvalId || null
+    });
+    if (!gate.allowed) {
+      const message = gate.reason === 'unknown_route'
+        ? 'That capability does not exist in the action contract.'
+        : gate.decision === 'denied'
+          ? 'The operator denied that action.'
+          : gate.decision === 'expired'
+            ? 'The approval for that action expired.'
+            : 'That action requires an approved action card and none was presented.';
+      // checkAccess already recorded the blocked/denied/expired attempt.
+      return { status: gate.decision === 'denied' ? 403 : 428, body: { error: message, blocked: true, reason: gate.reason } };
+    }
+    const { approvalId: _approvalId, ...bodyForDispatch } = body || {};
+    const result = await dispatch({ ...request, body: bodyForDispatch, actor: who });
+    // recordExecution is a no-op for non-agent actors, so the operator path is
+    // untouched; every agent execution/failure is captured with its real result.
+    governance.recordExecution({
+      actor: who, method, path, body, approvalId: gate.approvalId || null,
+      routeClass: gate.routeClass, status: result.status, responseBody: result.body
+    });
+    return result;
+  }
+
+  return { handle, dispatch, service, repository };
 }
 
 export const isInventoryPath = path => path === '/api/inventory' || path.startsWith('/api/inventory/');

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join, extname } from 'node:path';
 import { isIP } from 'node:net';
 import { createConnection } from 'node:net';
@@ -12,7 +12,9 @@ import { createAdbControl } from './adb-control.mjs';
 import { createDeviceStream } from './device-stream.mjs';
 import { OPERATIONAL_PROVIDER } from './redroid-policy.mjs';
 import { createOwnerRoom } from './owner/service.mjs';
-import { createAgnesService } from './agnes/service.mjs';
+import { createOmniAgentService, AUTO_TOOLS, APPROVAL_TOOLS } from './agent/service.mjs';
+import { loadAgentEndpointConfig, createEndpointCompleter, endpointSelfCheck } from './agent/config.mjs';
+import { createGovernance, isAgentActor } from './governance/authority.mjs';
 import { createC2ShadowService } from './platform/c2-shadow.mjs';
 import { createNativeTikTokService } from './platform/native-tiktok.mjs';
 import { createNativeInstagramService } from './platform/native-instagram.mjs';
@@ -31,12 +33,11 @@ const deviceStream = createDeviceStream({ adbPath: process.env.ADB_PATH || 'adb'
 const profileWorkerSocket = process.env.OMNI_PROFILE_WORKER_SOCKET || '/run/realomni/profile-worker.sock';
 const tiktokNativeSocket = process.env.OMNI_TIKTOK_NATIVE_SOCKET || '/run/realomni/tiktok-native.sock';
 const instagramNativeSocket = process.env.OMNI_INSTAGRAM_NATIVE_SOCKET || '/run/realomni/instagram-native.sock';
-const agnesKeyPath = process.env.AGNES_API_KEY_PATH || '';
-let agnesKey = process.env.AGNES_API_KEY || '';
-delete process.env.AGNES_API_KEY;
-if (!agnesKey && agnesKeyPath && existsSync(agnesKeyPath)) {
-  try { agnesKey = readFileSync(agnesKeyPath, 'utf8').trim(); } catch { agnesKey = ''; }
-}
+// ADR 001 §3: the agent endpoint (base_url/model/key) is resolved at boot from
+// Thomas's Hermes config.yaml — never hardcoded, never committed, never
+// accepted through an HTTP endpoint. The key is re-read from config/env on
+// every start, so restarts need no manual entry (the Agnes failure mode).
+const agentEndpointConfig = loadAgentEndpointConfig();
 
 const ALLOWED_DEVICE_ACTIONS = new Set(['wake', 'sleep', 'home', 'back', 'reboot']);
 const GENERIC_ADB_LAUNCH_PATTERNS = [
@@ -70,13 +71,9 @@ const safeJson = async req => {
   for await (const chunk of req) { chunks.push(chunk); size += chunk.length; if (size > 8 * 1024 * 1024) throw new Error('Request is too large.'); }
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
 };
-async function call(url, options = {}) {
-  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(45000) });
-  const body = await response.text();
-  let data; try { data = JSON.parse(body); } catch { data = { output: body }; }
-  if (!response.ok) throw new Error(data?.error?.message || data?.error || data?.message || `Request failed (${response.status}).`);
-  return data;
-}
+// NOTE: the generic outbound `call()` helper was removed with the Agnes vendor
+// path. Per ADR 001 the only LLM egress is the configured Hermes endpoint (see
+// hub/agent/config.mjs) and the only action egress is inventory.handle.
 
 function registeredRedroidSerials() {
   try {
@@ -322,6 +319,10 @@ async function loadWorkerAccountProfile({ profile, device, proxy }) {
   });
 }
 
+// Authority envelope + audit trail (ADR 001 §5): created before the router so
+// every inventory.handle call is gate-checked and audited dispatcher-side.
+const governance = createGovernance({ db: inventoryDb });
+
 const inventory = createInventoryRouter({
   db: inventoryDb,
   liveDevices,
@@ -330,7 +331,8 @@ const inventory = createInventoryRouter({
   launchDeviceApp,
   captureDeviceScreen: serial => adbControl.screenshot(serial),
   controlDeviceInput: (serial, input) => adbControl.input(serial, input),
-  loadAccountProfile: loadWorkerAccountProfile
+  loadAccountProfile: loadWorkerAccountProfile,
+  governance
 });
 const c2Shadow = createC2ShadowService({ db: inventoryDb });
 const scraping = createScrapingService({ db: inventoryDb });
@@ -425,20 +427,30 @@ async function runDeviceAction(serial, action, actor = 'operator') {
   return adbControl.action(normalizedSerial, normalizedAction);
 }
 
-const agnes = createAgnesService({
+const agentEndpointCompleter = agentEndpointConfig.configured
+  ? createEndpointCompleter(agentEndpointConfig)
+  : async () => { throw new Error('The agent endpoint is not configured.'); };
+const omniAgent = createOmniAgentService({
   db: inventoryDb,
   inventory,
   runDeviceAction,
-  complete: async messages => {
-    if (!agnesKey) throw new Error('Connect Agnes first.');
-    const result = await call('https://apihub.agnes-ai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${agnesKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'agnes-2.0-flash', temperature: 0.15, messages })
-    });
-    return result?.choices?.[0]?.message?.content || '';
+  complete: agentEndpointCompleter,
+  // Inbox triage + drafts speak the platform workflow contract: reads through
+  // the registered conversation store, drafts as pending approval receipts that
+  // only the operator's approve-and-execute can turn into sends.
+  messaging: {
+    listConversations: () => c2Shadow.listConversations(),
+    listMessages: conversationId => c2Shadow.listMessages(conversationId),
+    queueReply: (conversationId, body, options) => c2Shadow.queueReply(conversationId, body, options)
   }
 });
+// Startup endpoint self-check (ADR §3.4): one minimal call. Failure is a
+// reported degraded state, never a crash and never silent.
+endpointSelfCheck(agentEndpointCompleter).then(result => {
+  agentEndpointConfig.selfCheckState = result.ok ? 'ready' : 'degraded';
+  if (result.ok) console.log('Omni agent endpoint self-check passed.');
+  else console.warn(`Omni agent: degraded (endpoint unreachable: ${result.error})`);
+}).catch(() => { agentEndpointConfig.selfCheckState = 'degraded'; });
 
 async function handleApi(req, res, path) {
   try {
@@ -533,11 +545,37 @@ async function handleApi(req, res, path) {
     if (req.method === 'GET' && platformReplyActionMatch) {
       return send(res, 200, { action: c2Shadow.getReplyAction(platformReplyActionMatch[1]) });
     }
-    if (req.method === 'GET' && path === '/api/agnes/status') return send(res, 200, {
-      connected: Boolean(agnesKey), conversational: true,
-      automaticTools: ['fleet_status', 'device_status', 'sync_fleet', 'inspect_safety', 'check_proxy'],
-      approvalTools: ['device_action', 'launch_app', 'create_assignment', 'release_assignment']
+    // Agent status (ADR 001): reports the endpoint's configured/degraded state.
+    // The legacy /api/agnes/status path is kept as an inert placeholder wired to
+    // the new runtime so existing UI code keeps working; /api/agent/status is
+    // the canonical route.
+    const agentStatusPayload = () => ({
+      connected: Boolean(agentEndpointConfig.configured && agentEndpointConfig.selfCheckState !== 'degraded'),
+      ...agentEndpointConfig.describe(),
+      conversational: true,
+      actor: 'omni-agent',
+      automaticTools: [...AUTO_TOOLS],
+      approvalTools: [...APPROVAL_TOOLS]
     });
+    if (req.method === 'GET' && (path === '/api/agent/status' || path === '/api/agnes/status')) return send(res, 200, agentStatusPayload());
+    // ---- governance surface (ADR 001 §5): operator approval cards + audit ----
+    // Reads are operator-facing; the agent cannot decide its own cards and
+    // cannot write to the audit trail — the dispatcher is the only writer.
+    if (req.method === 'GET' && path === '/api/governance/audit') {
+      return send(res, 200, { ok: true, audit: governance.listAuditRows(500) });
+    }
+    if (req.method === 'GET' && path === '/api/governance/approvals') {
+      return send(res, 200, { ok: true, approvals: governance.listApprovalCards(100) });
+    }
+    const approvalDecideMatch = path.match(/^\/api\/governance\/approvals\/([^/]+)\/(approve|deny)$/);
+    if (req.method === 'POST' && approvalDecideMatch) {
+      const decidedBy = actorFromRequest(req) || 'operator';
+      if (isAgentActor(decidedBy)) return send(res, 403, { error: 'The agent cannot decide its own approval cards.' });
+      const approval = approvalDecideMatch[2] === 'approve'
+        ? governance.approve(approvalDecideMatch[1], decidedBy)
+        : governance.deny(approvalDecideMatch[1], decidedBy);
+      return send(res, 200, { ok: true, approval });
+    }
     // Live video is a WebSocket upgrade (see the server 'upgrade' handler at
     // the bottom of this file), not a GET route; the same assignment gate
     // applies there.
@@ -663,30 +701,27 @@ async function handleApi(req, res, path) {
       });
       return send(res, 200, { ok: true, action: c2Shadow.getReplyAction(c2ReplyExecuteMatch[1]), result });
     }
-    if (req.method === 'POST' && path === '/api/agnes/connect') {
-      const key = String(body.key || '').trim();
-      if (!key.startsWith('sk-')) throw new Error('That Agnes key does not look complete.');
-      agnesKey = key;
-      if (agnesKeyPath) {
-        writeFileSync(agnesKeyPath, `${key}\n`, { encoding: 'utf8', mode: 0o600 });
-        chmodSync(agnesKeyPath, 0o600);
-      }
-      return send(res, 200, { connected: true, persistsAcrossRestarts: Boolean(agnesKeyPath) });
-    }
-    if (req.method === 'POST' && (path === '/api/agnes/chat' || path === '/api/agnes/ask')) {
-      if (!agnesKey) return send(res, 400, { error: 'Connect Agnes first.' });
-      const result = await agnes.chat({
+    // The Agnes key-intake endpoint (/api/agnes/connect) is DELETED per ADR 001
+    // §3.3 — the key comes from config/env at boot only, never over HTTP.
+    // Chat routes: /api/agent/* is canonical; the legacy /api/agnes/* paths are
+    // inert placeholders wired to this same runtime so the existing UI keeps
+    // working until the rebrand (t_f9e5011e) lands.
+    const isAgentChat = path === '/api/agent/chat' || path === '/api/agent/ask'
+      || path === '/api/agnes/chat' || path === '/api/agnes/ask';
+    if (req.method === 'POST' && isAgentChat) {
+      if (!agentEndpointConfig.configured) return send(res, 503, { error: 'The agent endpoint is not configured on this host.' });
+      const result = await omniAgent.chat({
         conversationId: body.conversationId,
         message: body.message ?? body.question,
         serial: body.serial
       });
-      if (path === '/api/agnes/ask') return send(res, 200, { ...result, answer: result.reply, steps: [] });
+      if (path.endsWith('/ask')) return send(res, 200, { ...result, answer: result.reply, steps: [] });
       return send(res, 200, result);
     }
-    const agnesConversationMatch = path.match(/^\/api\/agnes\/conversations\/([^/]+)$/);
-    if (req.method === 'GET' && agnesConversationMatch) return send(res, 200, agnes.getConversation(agnesConversationMatch[1]));
-    const agnesActionMatch = path.match(/^\/api\/agnes\/actions\/([^/]+)\/execute$/);
-    if (req.method === 'POST' && agnesActionMatch) return send(res, 200, await agnes.executeAction(agnesActionMatch[1]));
+    const agentConversationMatch = path.match(/^\/api\/(?:agent|agnes)\/conversations\/([^/]+)$/);
+    if (req.method === 'GET' && agentConversationMatch) return send(res, 200, omniAgent.getConversation(agentConversationMatch[1]));
+    const agentActionMatch = path.match(/^\/api\/(?:agent|agnes)\/actions\/([^/]+)\/execute$/);
+    if (req.method === 'POST' && agentActionMatch) return send(res, 200, await omniAgent.executeAction(agentActionMatch[1]));
     if (req.method === 'POST' && path === '/api/adb/run') {
       assertGenericAdbCommandIsNotLaunchCapable(body.args);
       return send(res, 200, await adbControl.command(body.serial, body.args, { timeout: body.timeout || 45000 }));
