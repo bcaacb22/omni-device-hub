@@ -731,7 +731,15 @@ const httpServer = createServer(async (req, res) => {
   }
   const requested = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
   const file = join(publicDir, requested);
-  if (!file.startsWith(publicDir) || !existsSync(file)) { res.writeHead(404); return res.end('Not found'); }
+  if (!file.startsWith(publicDir) || !existsSync(file)) {
+    // SPA fallback: unknown extension-less paths (e.g. /sign-up left over from
+    // an earlier build) serve the console shell, where the Clerk gate lives.
+    if (!/\.[a-z0-9]+$/i.test(path)) {
+      try { const content = await readFile(join(publicDir, 'index.html')); res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(content); }
+      catch { /* fall through to 404 */ }
+    }
+    res.writeHead(404); return res.end('Not found');
+  }
   try { const content = await readFile(file); res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' }); res.end(content); } catch { res.writeHead(500); res.end('Unable to load this page.'); }
 });
 
