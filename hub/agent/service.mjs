@@ -82,28 +82,64 @@ function parseXmlToolCalls(raw) {
   return { calls, rest };
 }
 
+// The model sometimes prefixes or suffixes the required JSON envelope with
+// prose. Scan for a balanced JSON object whose parse yields a usable envelope
+// ({reply?...} with optional toolCalls) instead of demanding the whole
+// message be strict JSON.
+function extractJsonEnvelope(raw) {
+  let from = 0;
+  for (;;) {
+    const start = raw.indexOf('{', from);
+    if (start === -1) return null;
+    let depth = 0, inString = false, escaped = false;
+    for (let i = start; i < raw.length; i += 1) {
+      const ch = raw[i];
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\') { escaped = true; continue; }
+      if (ch === '"') { inString = !inString; continue; }
+      if (inString) continue;
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            const parsed = JSON.parse(raw.slice(start, i + 1));
+            if (parsed && typeof parsed === 'object' && ('reply' in parsed || 'answer' in parsed || Array.isArray(parsed.toolCalls))) {
+              return parsed;
+            }
+          } catch { /* keep scanning */ }
+          break;
+        }
+      }
+    }
+    from = start + 1;
+  }
+}
+
 export function parseAssistant(content) {
   const raw = clean(content);
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   const candidate = fenced ? fenced[1] : raw;
-  try {
-    const parsed = JSON.parse(candidate);
+  const envelope = (() => {
+    try { const parsed = JSON.parse(candidate); return parsed && typeof parsed === 'object' ? parsed : null; }
+    catch { return extractJsonEnvelope(raw); }
+  })();
+  if (envelope) {
     return {
-      reply: clean(parsed.reply || parsed.answer),
-      toolCalls: Array.isArray(parsed.toolCalls)
-        ? parsed.toolCalls.slice(0, 4).map(call => ({
+      reply: clean(envelope.reply || envelope.answer),
+      toolCalls: Array.isArray(envelope.toolCalls)
+        ? envelope.toolCalls.slice(0, 4).map(call => ({
             name: clean(call?.name),
             arguments: call?.arguments && typeof call.arguments === 'object' ? call.arguments : {}
           }))
         : []
     };
-  } catch {
-    const xml = parseXmlToolCalls(raw);
-    if (xml.calls.length) {
-      return { reply: clean(xml.rest), toolCalls: xml.calls.slice(0, 4) };
-    }
-    return { reply: raw || 'I could not form a usable response.', toolCalls: [] };
   }
+  const xml = parseXmlToolCalls(raw);
+  if (xml.calls.length) {
+    return { reply: clean(xml.rest), toolCalls: xml.calls.slice(0, 4) };
+  }
+  return { reply: raw || 'I could not form a usable response.', toolCalls: [] };
 }
 function publicAction(row) {
   return {

@@ -69,6 +69,19 @@ describe('Omni agent runtime (Hermes endpoint)', () => {
     assert.deepEqual(junk.toolCalls, []);
   });
 
+  test('a JSON envelope wrapped in prose is still parsed into tool calls', () => {
+    // Regression from live acceptance: the model prefixed the required
+    // envelope with prose, strict JSON.parse failed, and the whole text
+    // (including the pending tool calls) was echoed as the reply.
+    const noisy = 'Let me check.\n\n' + JSON.stringify({
+      reply: 'Running the checks.',
+      toolCalls: [{ name: 'check_proxy', arguments: { proxyId: 37 } }]
+    });
+    const parsed = parseAssistant(noisy);
+    assert.deepEqual(parsed.toolCalls, [{ name: 'check_proxy', arguments: { proxyId: 37 } }]);
+    assert.equal(parsed.reply, 'Running the checks.');
+  });
+
   test('every contract call carries the omni-agent actor', async () => {
     const h = harness([
       { reply: 'I will inspect it.', toolCalls: [{ name: 'inspect_safety', arguments: {} }] },
