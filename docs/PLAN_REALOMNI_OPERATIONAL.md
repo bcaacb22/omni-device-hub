@@ -53,7 +53,7 @@
 - ARM Android 15 production phone `omni-phone-a11` (worker-2): TikTok 42.4.3 logged in, YV12 renderer crash patched (`docs/ARM15_TIKTOK_DIAGNOSIS_2026-09-14.md`), proxy egress 82.23.103.150 verified, fail-closed lifecycle.
 - Native DM sync + approval-gated reply loop reading TikTok's IM SQLite directly (`docs/REPLY_LOOP_ACCEPTANCE_2026-09-05.md`).
 - Follower discovery bounded + accepted (`docs/DISCOVERY_ACCEPTANCE_2026-09-04.md`).
-- Hub (Node ESM, 127.0.0.1:3036, Cloudflare at realomni.deadbread.space): full operator SPA, Owner Room with separate auth, inventory + launch safety gate, supervised login, C2-shadow workflow module, content library, Agnes assistant.
+- Hub (Node ESM, 127.0.0.1:3036, Cloudflare at realomni.deadbread.space): full operator SPA, Owner Room with separate auth, inventory + launch safety gate, supervised login, C2-shadow workflow module, content library, operations-agent assistant desk (placeholder for the Hermes-endpoint agent runtime, ADR 001).
 - Tests: 162/163 green. The one failure is a stale assertion (`inbox-ui.test.mjs:33` vs the intentional `?v=2` cache-bust from `abc92c6`).
 - GCP-side cloudflared tunnel means public reachability does NOT depend on the PC.
 
@@ -128,7 +128,7 @@ Neither clone is an ancestor of the other. A stray `pull`/`reset` on either side
 **Assess before building:**
 3. **Posting / comments / campaigns** — the largest remaining chunk (discovery is done). One scope spike session: do these ride the same native-DB adapter pattern or need app-automation paths (posting via ReDroid automation is materially harder than DM reading)? Output a scope doc; implement only after the IG gate passes — proving the adapter pattern twice beats half-building a third workflow.
 4. **Incubator lifecycle** — distinct subsystem, vague gate language; defer pending clarification.
-5. **AI Workspace provider-neutrality** — audit `hub/agnes/service.mjs` for provider hardwiring; introduce a provider interface if needed. Medium priority; not a 15-point-gate blocker.
+5. **AI Workspace provider-neutrality** — superseded by ADR 001 (`docs/ADR_001_AI_BACKBONE_HERMES_ENDPOINT_AGENT.md`): the Agnes vendor integration is retired and `hub/agnes/service.mjs` is replaced in place by the Hermes-endpoint agent runtime; no provider interface needed.
 
 **Defer (valuable, not gate-blocking):** reporting suite; import-template UI; DuoPlus extraction completion + NUC/LDPlayer/PC retirement (bundle as the "dependency retirement" workstream — note public hub access already doesn't depend on the PC thanks to GCP-side cloudflared; `Create-OmniTunnel.ps1` + the 5-min SSH task are dev conveniences for local device viewing, candidate for retirement once hub-side scrcpy live view is proven); hotkeys/command palette.
 

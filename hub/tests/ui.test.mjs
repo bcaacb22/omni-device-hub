@@ -68,12 +68,27 @@ describe('inventory UI wiring', () => {
 
   test('the existing device controls are untouched', () => {
     for (const id of ['devices', 'fleetBoard', 'deviceSelect', 'question', 'plan', 'output',
-      'refresh', 'connectAgnes', 'askAgnes', 'openAllCommands', 'keyDialog', 'commandsDialog', 'panelHistorical']) {
+      'refresh', 'askAgnes', 'openAllCommands', 'commandsDialog', 'panelHistorical']) {
       assert.ok(idsInHtml.has(id), `existing control #${id} disappeared from index.html`);
     }
     for (const action of ['wake', 'sleep', 'home', 'back', 'reboot']) {
       assert.ok(html.includes(`data-action="${action}"`), `quick action ${action} disappeared`);
     }
+  });
+
+  test('the assistant surface is a neutral agent placeholder, never Agnes', () => {
+    // Agnes is retired as the AI (ADR 001). The desk remains as the wiring point
+    // for the Hermes-endpoint agent runtime; no user-visible copy may present
+    // Agnes as the executing AI, and the vendor key-intake dialog must stay gone.
+    assert.equal(/\bAgnes\b/.test(html), false, 'index.html still presents Agnes to the operator');
+    assert.equal(/'Agnes'|"Agnes"|\bAgnes\b/.test(appJs.replace(/agnesConversationId/g, '')), false,
+      'app.js still presents Agnes to the operator');
+    assert.equal(idsInHtml.has('keyDialog'), false, 'the Agnes key-intake dialog must not return');
+    assert.equal(idsInHtml.has('connectAgnes'), false, 'the Agnes connect button must not return');
+    assert.equal(idsInHtml.has('agnesKey'), false, 'the Agnes key input must not return');
+    assert.ok(idsInHtml.has('askAgnes') && idsInHtml.has('agnesTranscript'),
+      'the agent desk wiring points must survive as placeholders');
+    assert.match(html, /Operations Agent/);
   });
 
   test('the UI never renders a password', () => {

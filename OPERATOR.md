@@ -211,7 +211,7 @@ An earlier deployment incident discarded a set of WAL-resident audit events from
 
 ### Assistant & integrations
 
-Agnes is optional and separate from core operations. Its key stays only in the running Hub's memory and is lost when the Hub restarts. Suggested actions still require explicit operator execution.
+The Assistant desk is the wiring point for the Omni operations agent (Hermes-endpoint runtime, per ADR 001). The former Agnes integration is retired: no vendor key can be entered from the UI, and the agent runtime connection is managed server-side. Suggested actions still require explicit operator approval.
 
 ## 6. Daily operating checklist
 

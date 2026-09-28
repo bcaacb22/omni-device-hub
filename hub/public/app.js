@@ -64,17 +64,17 @@ const formatAgnesTime = value => {
 function renderAgnesMessages(messages = [], receipt = null) {
   const transcript = $('#agnesTranscript');
   if (!messages.length) {
-    transcript.innerHTML = '<div class="agnesWelcome" id="agnesWelcome"><p class="eyebrow">START HERE</p><h3>What should Agnes handle?</h3><p>Ask naturally. She will show what she checked, what she learned, and anything that still needs your approval.</p><div class="agnesStarters"><button type="button" data-agnes-prompt="What is online?">What is online?</button><button type="button" data-agnes-prompt="Inspect the selected phone">Inspect the selected phone</button><button type="button" data-agnes-prompt="Why is an assignment blocked?">Why is an assignment blocked?</button></div></div>';
+    transcript.innerHTML = '<div class="agnesWelcome" id="agnesWelcome"><p class="eyebrow">START HERE</p><h3>What should the agent handle?</h3><p>Ask naturally. It will show what it checked, what it learned, and anything that still needs your approval.</p><div class="agnesStarters"><button type="button" data-agnes-prompt="What is online?">What is online?</button><button type="button" data-agnes-prompt="Inspect the selected phone">Inspect the selected phone</button><button type="button" data-agnes-prompt="Why is an assignment blocked?">Why is an assignment blocked?</button></div></div>';
     wireAgnesStarters(); return;
   }
   transcript.innerHTML = messages.map(message => {
     const operator = message.role === 'user';
-    return `<article class="agnesMessage ${operator ? 'operator' : 'assistantReply'}"><header><strong>${operator ? 'You' : 'Agnes'}</strong>${message.created_at ? `<time>${escapeHtml(formatAgnesTime(message.created_at))}</time>` : ''}</header><p>${escapeHtml(message.content)}</p></article>`;
+    return `<article class="agnesMessage ${operator ? 'operator' : 'assistantReply'}"><header><strong>${operator ? 'You' : 'Agent'}</strong>${message.created_at ? `<time>${escapeHtml(formatAgnesTime(message.created_at))}</time>` : ''}</header><p>${escapeHtml(message.content)}</p></article>`;
   }).join('');
   if (receipt && (receipt.completed?.length || receipt.actions?.length)) {
     const completed = (receipt.completed || []).map(item => `<span class="agnesReceiptItem ${item.ok ? 'done' : 'failed'}"><b>${item.ok ? '✓' : '!'}</b>${escapeHtml(item.ok ? (AGNES_TOOL_LABELS[item.name] || 'Inspection completed') : (item.error || `${item.name} failed`))}</span>`).join('');
     const pending = receipt.actions?.length ? `<span class="agnesReceiptItem approval"><b>→</b>${receipt.actions.length} action${receipt.actions.length === 1 ? '' : 's'} ready for approval</span>` : '';
-    transcript.insertAdjacentHTML('beforeend', `<aside class="agnesTurnReceipt" aria-label="Agnes action receipt"><span class="agnesReceiptLabel">ACTION RECEIPT</span><div>${completed}${pending}</div></aside>`);
+    transcript.insertAdjacentHTML('beforeend', `<aside class="agnesTurnReceipt" aria-label="Agent action receipt"><span class="agnesReceiptLabel">ACTION RECEIPT</span><div>${completed}${pending}</div></aside>`);
   }
   requestAnimationFrame(() => { transcript.scrollTop = transcript.scrollHeight; });
 }
@@ -98,17 +98,14 @@ async function loadAgnesConversation() {
 async function agnesStatus() {
   try {
     const result = await api('/api/agnes/status', null, 'GET'); agnesConnected = Boolean(result.connected);
-    $('#agnesState').textContent = agnesConnected ? 'Connected' : 'Disconnected'; $('#agnesConnectionDot').classList.toggle('off', !agnesConnected);
-    $('#connectAgnes').textContent = agnesConnected ? 'Reconnect' : 'Connect'; $('#connectAgnes').disabled = false;
+    $('#agnesState').textContent = agnesConnected ? 'Connected' : 'Not connected'; $('#agnesConnectionDot').classList.toggle('off', !agnesConnected);
   } catch { agnesConnected = false; $('#agnesState').textContent = 'Unavailable'; $('#agnesConnectionDot').classList.add('off'); }
   setAgnesBusy(false);
 }
 $('#refresh').onclick = () => { load(); $('#refreshInventory').click(); };
-$('#connectAgnes').onclick = () => $('#keyDialog').showModal();
-$('#saveKey').onclick = async event => { event.preventDefault(); try { await api('/api/agnes/connect', { key: $('#agnesKey').value }); $('#agnesKey').value = ''; $('#keyDialog').close(); await agnesStatus(); toast('Agnes connected.'); } catch (error) { output(error.message); } };
 async function sendAgnesMessage(message = $('#question').value) {
   const text = String(message || '').trim(); if (!text || agnesBusy) return;
-  if (!agnesConnected) { $('#question').value = text; $('#keyDialog').showModal(); return; }
+  if (!agnesConnected) { toast('The agent runtime is not connected yet.'); return; }
   try {
     setAgnesBusy(true); $('#question').value = '';
     const result = await api('/api/agnes/chat', { conversationId: agnesConversationId || undefined, serial: selected(), message: text });
@@ -118,9 +115,9 @@ async function sendAgnesMessage(message = $('#question').value) {
   finally { setAgnesBusy(false); $('#question').focus(); }
 }
 async function executeAgnesAction(actionId, label) {
-  if (!confirm(`Approve and run this action?\n\n${label}\n\nAgnes will carry out this state-changing operation now.`)) return;
+  if (!confirm(`Approve and run this action?\n\n${label}\n\nThe agent will carry out this state-changing operation now.`)) return;
   const button = document.querySelector(`[data-approve-agnes="${CSS.escape(actionId)}"]`);
-  try { if (button) { button.disabled = true; button.textContent = 'Running…'; } const result = await api(`/api/agnes/actions/${encodeURIComponent(actionId)}/execute`, {}); toast(result.message || 'Agnes completed the action.'); await loadAgnesConversation(); await load(); $('#refreshInventory')?.click(); }
+  try { if (button) { button.disabled = true; button.textContent = 'Running…'; } const result = await api(`/api/agnes/actions/${encodeURIComponent(actionId)}/execute`, {}); toast(result.message || 'The agent completed the action.'); await loadAgnesConversation(); await load(); $('#refreshInventory')?.click(); }
   catch (error) { toast(error.message); await loadAgnesConversation(); }
 }
 function wireAgnesStarters() { document.querySelectorAll('[data-agnes-prompt]').forEach(button => button.onclick = () => sendAgnesMessage(button.dataset.agnesPrompt)); }
