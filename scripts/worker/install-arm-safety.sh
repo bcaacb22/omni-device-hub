@@ -51,7 +51,8 @@ if ((${#backups[@]})); then
   sha256sum -c "$BACKUP/SHA256SUMS" >/dev/null
 fi
 for name in omni-host-guard.py omni-readiness.py omni-ready.sh omni-phone-up.sh \
-            omni-phones-up.sh launch-identity-device.sh launch-egress-enforcer.sh; do
+            omni-phones-up.sh launch-identity-device.sh launch-egress-enforcer.sh \
+            omni-gate-ssh.sh; do
   install -m 0755 "$SOURCE/scripts/worker/$name" "/usr/local/bin/$name"
 done
 install -m 0644 "$SOURCE/scripts/worker/omni-host-guard.service" /etc/systemd/system/

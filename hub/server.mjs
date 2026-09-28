@@ -11,6 +11,7 @@ import { createInventoryRouter, isInventoryPath } from './inventory/router.mjs';
 import { createAdbControl } from './adb-control.mjs';
 import { createDeviceStream } from './device-stream.mjs';
 import { OPERATIONAL_PROVIDER } from './redroid-policy.mjs';
+import { createVesselReadiness } from './vessel-readiness.mjs';
 import { createOwnerRoom } from './owner/service.mjs';
 import { createOmniAgentService, AUTO_TOOLS, APPROVAL_TOOLS } from './agent/service.mjs';
 import { loadAgentEndpointConfig, createEndpointCompleter, endpointSelfCheck } from './agent/config.mjs';
@@ -323,6 +324,11 @@ async function loadWorkerAccountProfile({ profile, device, proxy }) {
 // every inventory.handle call is gate-checked and audited dispatcher-side.
 const governance = createGovernance({ db: inventoryDb });
 
+// ARM enforcement boundary: the vessel host's readiness switch (omni-ready.sh)
+// is an enforced launch input, not a standalone checker. Serials without a
+// configured target keep their existing ADB-only gates (x86 pilot path).
+const vesselReadiness = createVesselReadiness();
+
 const inventory = createInventoryRouter({
   db: inventoryDb,
   liveDevices,
@@ -332,6 +338,7 @@ const inventory = createInventoryRouter({
   captureDeviceScreen: serial => adbControl.screenshot(serial),
   controlDeviceInput: (serial, input) => adbControl.input(serial, input),
   loadAccountProfile: loadWorkerAccountProfile,
+  checkVesselReadiness: serial => vesselReadiness.check(serial),
   governance
 });
 const c2Shadow = createC2ShadowService({ db: inventoryDb });
@@ -345,6 +352,15 @@ async function requireReadyAssignment(assignmentId, actor, context = 'Platform e
     if (!check.ok) throw new Error(`${context} is blocked: ${check.error}`);
   }
   if (assignment.deviceId) {
+    // Same enforced readiness switch the launch gate uses — platform execution
+    // never gets a parallel, weaker path.
+    const device = inventory.service.repository.findDeviceById(assignment.deviceId);
+    if (device?.adb_serial) {
+      const vessel = await vesselReadiness.check(device.adb_serial);
+      if (vessel.applicable && !vessel.ready) {
+        throw new Error(`${context} is blocked: the vessel readiness switch is not GO (reason: ${vessel.reason}).`);
+      }
+    }
     const inspection = await inventory.service.inspectSafety(assignment.deviceId, { actor });
     if (!inspection.ok) throw new Error(`${context} is blocked: ${inspection.error}`);
   }

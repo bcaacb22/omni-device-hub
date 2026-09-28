@@ -97,7 +97,8 @@ export function createInventoryService({
   launchDeviceApp = null,
   captureDeviceScreen = null,
   controlDeviceInput = null,
-  loadAccountProfile = null
+  loadAccountProfile = null,
+  checkVesselReadiness = null
 }) {
   const nowIso = () => clock().toISOString();
   const recentScreenCaptures = new Map();
@@ -730,6 +731,24 @@ export function createInventoryService({
       if (!refreshed.ok || refreshed.check?.passed !== true) {
         const blocker = refreshed.check?.error || refreshed.error || 'The assigned proxy did not pass its health check.';
         return { ok: false, status: 409, error: 'The server-side launch gate is BLOCKED.', blockers: [blocker] };
+      }
+    }
+
+    // The vessel host's readiness switch (omni-ready.sh) is authoritative for
+    // everything ADB cannot see: the nft host guard, the enforcer container
+    // attachment, the in-phone gost policy chains, and the observed exit IP
+    // through the assigned proxy. It runs on the vessel host; a transport
+    // failure is a blocker, never a pass. Fail closed.
+    if (typeof checkVesselReadiness === 'function') {
+      const vessel = await checkVesselReadiness(device.adb_serial);
+      if (vessel.applicable && !vessel.ready) {
+        const blockers = [`The vessel readiness switch is not GO (reason: ${vessel.reason}).`];
+        repository.recordEvent({
+          actor, deviceId: device.id, accountId: context.assignment.account_id,
+          proxyId: context.assignment.proxy_id, eventType: 'app.launch', result: 'blocked',
+          detail: `${normalizedPackage} blocked: vessel readiness ${vessel.reason}`
+        });
+        return { ok: false, status: 409, error: 'The server-side launch gate is BLOCKED.', blockers };
       }
     }
 

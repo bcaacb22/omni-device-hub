@@ -51,6 +51,7 @@ function harness(options = {}) {
     captureDeviceScreen: options.captureDeviceScreen,
     controlDeviceInput: options.controlDeviceInput,
     loadAccountProfile: options.loadAccountProfile,
+    checkVesselReadiness: options.checkVesselReadiness,
     // Deterministic proxy checker. The real one opens sockets; tests never should.
     checker: options.checker || (async proxy => ({ ok: true, exitIp: '203.0.113.7', latencyMs: 12, seen: proxy })),
     clock: options.clock
@@ -815,6 +816,93 @@ describe('launch safety gate', () => {
     assert.equal(response.body.launchState, 'READY');
     assert.equal(proxyChecks, 1);
     assert.equal(inspections, 1);
+    assert.equal(launches, 1);
+  });
+
+  test('a failed vessel readiness switch REFUSES the gated launch before any ADB evidence is used', async () => {
+    let inspections = 0;
+    let launches = 0;
+    const safeObservation = {
+      bootId: '01234567-89ab-cdef-0123-456789abcdef', androidBootToken: '1234567890',
+      bootCompleted: true, superProxyInstalled: true,
+      alwaysOnVpnPackage: 'com.scheler.superproxy', lockdownEnabled: true,
+      vpnTransportVisible: true, egressProbeSource: 'android-shell-http',
+      egressProbeTarget: 'api.ipify.org', egressProbeSucceeded: true,
+      observedExitIp: '203.0.113.7'
+    };
+    const { call, db, devices, proxies, accounts } = await seeded({
+      inspectDevicePackage: async () => true,
+      inspectDeviceSafety: async () => { inspections++; return safeObservation; },
+      launchDeviceApp: async () => { launches++; return {}; },
+      checkVesselReadiness: async () => ({ applicable: true, ready: false, reason: 'assigned_exit_not_verified' })
+    });
+    db.prepare('UPDATE platform_accounts SET has_credentials = 1 WHERE id = ?').run(accounts[0].id);
+    await call('POST', '/api/inventory/assignments', { accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id });
+
+    const response = await call('POST', `/api/inventory/devices/${devices[0].id}/apps/com.instagram.android/launch`);
+    assert.equal(response.status, 409);
+    assert.match(response.body.blockers.join(' '), /vessel readiness switch is not GO/);
+    assert.match(response.body.blockers.join(' '), /assigned_exit_not_verified/);
+    assert.equal(inspections, 0);
+    assert.equal(launches, 0);
+
+    const inventory = (await call('GET', '/api/inventory')).body;
+    const event = inventory.events.filter(e => e.eventType === 'app.launch' && e.result === 'blocked').at(-1);
+    assert.match(event.detail, /vessel readiness assigned_exit_not_verified/);
+  });
+
+  test('a readiness transport failure blocks launch (fail-closed), and GO lets it through', async () => {
+    const safeObservation = {
+      bootId: '01234567-89ab-cdef-0123-456789abcdef', androidBootToken: '1234567890',
+      bootCompleted: true, superProxyInstalled: true,
+      alwaysOnVpnPackage: 'com.scheler.superproxy', lockdownEnabled: true,
+      vpnTransportVisible: true, egressProbeSource: 'android-shell-http',
+      egressProbeTarget: 'api.ipify.org', egressProbeSucceeded: true,
+      observedExitIp: '203.0.113.7'
+    };
+    let readiness = { applicable: true, ready: false, reason: 'readiness_transport_failed' };
+    let launches = 0;
+    const { call, db, devices, proxies, accounts } = await seeded({
+      inspectDevicePackage: async () => true,
+      inspectDeviceSafety: async () => safeObservation,
+      launchDeviceApp: async () => { launches++; return {}; },
+      checkVesselReadiness: async () => readiness
+    });
+    db.prepare('UPDATE platform_accounts SET has_credentials = 1 WHERE id = ?').run(accounts[0].id);
+    await call('POST', '/api/inventory/assignments', { accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id });
+
+    const blocked = await call('POST', `/api/inventory/devices/${devices[0].id}/apps/com.instagram.android/launch`);
+    assert.equal(blocked.status, 409);
+    assert.match(blocked.body.blockers.join(' '), /readiness_transport_failed/);
+    assert.equal(launches, 0);
+
+    readiness = { applicable: true, ready: true, reason: null };
+    const allowed = await call('POST', `/api/inventory/devices/${devices[0].id}/apps/com.instagram.android/launch`);
+    assert.equal(allowed.status, 200);
+    assert.equal(launches, 1);
+  });
+
+  test('a vessel without a configured readiness switch keeps the ADB-only gate', async () => {
+    const safeObservation = {
+      bootId: '01234567-89ab-cdef-0123-456789abcdef', androidBootToken: '1234567890',
+      bootCompleted: true, superProxyInstalled: true,
+      alwaysOnVpnPackage: 'com.scheler.superproxy', lockdownEnabled: true,
+      vpnTransportVisible: true, egressProbeSource: 'android-shell-http',
+      egressProbeTarget: 'api.ipify.org', egressProbeSucceeded: true,
+      observedExitIp: '203.0.113.7'
+    };
+    let launches = 0;
+    const { call, db, devices, proxies, accounts } = await seeded({
+      inspectDevicePackage: async () => true,
+      inspectDeviceSafety: async () => safeObservation,
+      launchDeviceApp: async () => { launches++; return {}; },
+      checkVesselReadiness: async () => ({ applicable: false, ready: false, reason: null })
+    });
+    db.prepare('UPDATE platform_accounts SET has_credentials = 1 WHERE id = ?').run(accounts[0].id);
+    await call('POST', '/api/inventory/assignments', { accountId: accounts[0].id, deviceId: devices[0].id, proxyId: proxies[0].id });
+
+    const response = await call('POST', `/api/inventory/devices/${devices[0].id}/apps/com.instagram.android/launch`);
+    assert.equal(response.status, 200);
     assert.equal(launches, 1);
   });
 });

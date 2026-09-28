@@ -31,13 +31,14 @@ const ROUTES = [
 
 export function createInventoryRouter({
   db, liveDevices, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp,
-  captureDeviceScreen, controlDeviceInput, loadAccountProfile, checker, clock, actor = 'operator',
+  captureDeviceScreen, controlDeviceInput, loadAccountProfile, checkVesselReadiness,
+  checker, clock, actor = 'operator',
   governance = null
 }) {
   const repository = createRepository(db);
   const service = createInventoryService({
     repository, checker, clock, inspectDeviceSafety, inspectDevicePackage, launchDeviceApp,
-    captureDeviceScreen, controlDeviceInput, loadAccountProfile
+    captureDeviceScreen, controlDeviceInput, loadAccountProfile, checkVesselReadiness
   });
 
   function fail(result) {
