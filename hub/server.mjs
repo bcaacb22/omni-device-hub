@@ -403,6 +403,7 @@ const contentLibrary = createContentLibrary({
   db: inventoryDb,
   rootDir: process.env.OMNI_CONTENT_DIR || join(process.env.OMNI_DB_PATH ? dirname(process.env.OMNI_DB_PATH) : join(here, 'data'), 'content-assets')
 });
+const reporting = createReportingService({ db: inventoryDb });
 
 async function runDeviceAction(serial, action, actor = 'operator') {
   const normalizedSerial = String(serial || '').trim();
@@ -484,6 +485,11 @@ async function handleApi(req, res, path) {
     if (req.method === 'GET' && path === '/api/content-library') {
       const query = new URL(req.url, `http://${req.headers.host}`).searchParams;
       return send(res, 200, contentLibrary.list({ query: query.get('q'), kind: query.get('kind'), platform: query.get('platform'), approvalState: query.get('approval') }));
+    }
+    // Alias used by the Welcome section (sections.js): accepts approvalState.
+    if (req.method === 'GET' && path === '/api/content-library/items') {
+      const query = new URL(req.url, `http://${req.headers.host}`).searchParams;
+      return send(res, 200, contentLibrary.list({ query: query.get('q'), kind: query.get('kind'), platform: query.get('platform'), approvalState: query.get('approvalState') || query.get('approval') }));
     }
     const contentFileMatch = path.match(/^\/api\/content-library\/assets\/([^/]+)\/content$/);
     if (req.method === 'GET' && contentFileMatch) {
