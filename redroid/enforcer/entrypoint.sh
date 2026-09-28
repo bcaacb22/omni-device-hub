@@ -44,10 +44,24 @@ setpriv --reuid="$EGRESS_UID" --regid="$EGRESS_UID" --clear-groups \
   gost -L "red://127.0.0.1:$LOCAL_PORT" -F "$FORWARD" &
 children+=("$!")
 echo ENFORCER_RULES_APPLIED
+# Android netd rewrites (framework restarts) transiently flush the chains and
+# the default route; a single failed repair in that window must not kill the
+# enforcer. The host guard remains authoritative (default deny) while in-phone
+# policy is drifted, so bounded retries are fail-closed. Persistent breakage
+# still exits and stays exited.
+repair_failures=0
 while sleep 2; do
   for pid in "${children[@]}"; do kill -0 "$pid" || exit 1; done
   # Rebuild COMPLETE chains if drifted, then verify. Never hide repair failure.
   if ! python3 /usr/local/bin/policy.py check >/dev/null; then
-    python3 /usr/local/bin/policy.py apply || exit 1
+    if python3 /usr/local/bin/policy.py apply >/dev/null; then
+      repair_failures=0
+    else
+      repair_failures=$((repair_failures + 1))
+      echo "ENFORCER_POLICY_RETRY=$repair_failures" >&2
+      if [[ "$repair_failures" -ge 150 ]]; then exit 1; fi
+    fi
+  else
+    repair_failures=0
   fi
 done

@@ -70,7 +70,12 @@ def apply():
     run('ip6tables', '-w', '5', '-P', 'OUTPUT', 'DROP')
     _, _, _, uid, table = settings()
     routes = run('ip', '-4', 'route', 'show', 'table', 'all').splitlines()
-    gateway = next(line.split()[2] for line in routes if line.startswith('default via '))
+    # Android flushes the default route briefly during netd restarts; report it
+    # as a policy error instead of leaking a bare StopIteration.
+    gateways = [line.split()[2] for line in routes if line.startswith('default via ')]
+    if not gateways:
+        raise ValueError('no default route to anchor the egress table')
+    gateway = gateways[0]
     ipaddress.IPv4Address(gateway)
     run('ip', '-4', 'route', 'replace', 'default', 'via', gateway, 'dev', 'eth0', 'table', str(table))
     rule = f'9000: from all uidrange {uid}-{uid} lookup {table}'
