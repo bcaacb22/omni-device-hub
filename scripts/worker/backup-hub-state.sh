@@ -21,6 +21,11 @@ sudo cp -p "$data_dir/inventory-secret.key" "$target/inventory-secret.key"
 if sudo test -f "$data_dir/agnes-api-key"; then
   sudo cp -p "$data_dir/agnes-api-key" "$target/agnes-api-key"
 fi
+# ADR 001: the agent endpoint config replaced the Agnes key file; back up both
+# so nothing is lost during the transition.
+if sudo test -f "$data_dir/hermes-agent-config.yaml"; then
+  sudo cp -p "$data_dir/hermes-agent-config.yaml" "$target/hermes-agent-config.yaml"
+fi
 if sudo test -d "$owner_dir"; then
   sudo tar -C "$(dirname "$owner_dir")" -czf "$target/owner-room.tar.gz" "$(basename "$owner_dir")"
 fi
@@ -40,6 +45,7 @@ echo "BACKUP_PATH=$target"
 echo "DATABASE_INCLUDED=true"
 echo "INVENTORY_KEY_INCLUDED=true"
 echo "AGNES_KEY_INCLUDED=$(sudo test -f "$target/agnes-api-key" && echo true || echo false)"
+echo "HERMES_AGENT_CONFIG_INCLUDED=$(sudo test -f "$target/hermes-agent-config.yaml" && echo true || echo false)"
 echo "OWNER_ROOM_INCLUDED=$(sudo test -f "$target/owner-room.tar.gz" && echo true || echo false)"
 echo "CLOUDFLARE_TUNNEL_INCLUDED=$(sudo test -f "$target/cloudflared-realomni.tar.gz" && echo true || echo false)"
 echo "CONTENT_ASSETS_INCLUDED=$(sudo test -f "$target/content-assets.tar.gz" && echo true || echo false)"

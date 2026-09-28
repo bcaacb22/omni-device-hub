@@ -156,9 +156,12 @@ fi
 sudo chown -R "$HUB_USER:$HUB_USER" "$HUB_DATA_DIR"
 sudo chmod 0750 "$HUB_DATA_DIR"
 sudo chmod 0600 "$HUB_DATA_DIR/inventory-secret.key"
-if sudo test -f "$HUB_DATA_DIR/agnes-api-key"; then
-  sudo chown "$HUB_USER:$HUB_USER" "$HUB_DATA_DIR/agnes-api-key"
-  sudo chmod 0600 "$HUB_DATA_DIR/agnes-api-key"
+# ADR 001: the agent endpoint config (base_url/model/key_env) lives here on the
+# worker; the API key comes from an env var injected via systemd drop-in.
+# Permissions are tightened the same way the old agnes-api-key file was.
+if sudo test -f "$HUB_DATA_DIR/hermes-agent-config.yaml"; then
+  sudo chown "$HUB_USER:$HUB_USER" "$HUB_DATA_DIR/hermes-agent-config.yaml"
+  sudo chmod 0600 "$HUB_DATA_DIR/hermes-agent-config.yaml"
 fi
 
 # Owner Room has its own credential boundary and database. The bootstrap hash is

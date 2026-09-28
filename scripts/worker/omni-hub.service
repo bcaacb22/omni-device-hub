@@ -19,7 +19,12 @@ Environment=OMNI_HUB_DIR=/opt/omni-device-hub/hub
 Environment=OMNI_DB_PATH=/var/lib/omni-hub/omni-inventory.db
 Environment=OMNI_SECRET_KEY_PATH=/var/lib/omni-hub/inventory-secret.key
 Environment=OMNI_CONTENT_DIR=/var/lib/omni-hub/content-assets
-Environment=AGNES_API_KEY_PATH=/var/lib/omni-hub/agnes-api-key
+# ADR 001: the agent endpoint is read at boot from a Hermes config.yaml placed
+# on the worker at this path (OMNI_HERMES_CONFIG overrides the default search).
+# The API key itself is NOT in this file and NOT in the repo: config.yaml's
+# model.key_env names an env var that must be injected on the worker (systemd
+# drop-in or EnvironmentFile, chmod 0600) — never committed, never over HTTP.
+Environment=OMNI_HERMES_CONFIG=/var/lib/omni-hub/hermes-agent-config.yaml
 Environment=OMNI_OWNER_DB=/var/lib/omni-owner-room/owner-room.db
 Environment=OMNI_OWNER_BOOTSTRAP_FILE=/var/lib/omni-owner-room/bootstrap.json
 Environment=OMNI_OWNER_SESSION_MINUTES=30
