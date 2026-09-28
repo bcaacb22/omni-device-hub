@@ -53,6 +53,22 @@ describe('Omni agent runtime (Hermes endpoint)', () => {
     assert.deepEqual(parseAssistant('Plain answer'), { reply: 'Plain answer', toolCalls: [] });
   });
 
+  test('XML-drifted tool calls are parsed as real calls, not echoed as a reply', () => {
+    // Regression: a model that emitted tool-call XML blocks plus fabricated
+    // result prose used to have the whole text passed through as the reply.
+    // parseAssistant must recover the calls so the gate classes run them and
+    // the real results rewrite the reply.
+    const OPEN = '<' + 'tool_call' + '>';
+    const CLOSE = '<' + '/tool_call' + '>';
+    const drifted = 'Here are the calls: ' + OPEN + JSON.stringify({ name: 'check_proxy', arguments: { proxyId: 7 } }) + CLOSE + ' They all passed with 100ms latency.';
+    const parsed = parseAssistant(drifted);
+    assert.deepEqual(parsed.toolCalls, [{ name: 'check_proxy', arguments: { proxyId: 7 } }]);
+    assert.ok(!parsed.reply.includes(OPEN), 'tool-call block must be stripped from the reply');
+    // An unparseable block is dropped, never executed.
+    const junk = parseAssistant(OPEN + 'not json' + CLOSE + ' done.');
+    assert.deepEqual(junk.toolCalls, []);
+  });
+
   test('every contract call carries the omni-agent actor', async () => {
     const h = harness([
       { reply: 'I will inspect it.', toolCalls: [{ name: 'inspect_safety', arguments: {} }] },

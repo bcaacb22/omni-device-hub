@@ -45,6 +45,43 @@ const parseJson = (value, fallback = {}) => {
   try { return JSON.parse(value); } catch { return fallback; }
 };
 
+// Some models drift from the required JSON envelope and emit tool calls as
+// <tool_call>{json}</tool_call> blocks (often followed by prose that describes
+// results as if the calls had already run — results that never existed).
+// Failing to parse that shape used to pass the whole raw text through as the
+// reply, so fabricated outcomes could reach the operator. Recovery here: parse
+// the XML blocks into real toolCalls (the gate classes still decide what runs)
+// and strip them from the reply. The surviving prose is a claim, not evidence;
+// the tool round that follows produces the actual results, and the next
+// completion rewrites the reply from them.
+// Marker tags are assembled from parts so this source file itself never
+// contains a literal tool-call block that a transcript parser could misread.
+const XML_OPEN = '<' + 'tool_call' + '>';
+const XML_CLOSE = '<' + '/tool_call' + '>';
+
+function parseXmlToolCalls(raw) {
+  const calls = [];
+  let rest = raw;
+  while (true) {
+    const start = rest.indexOf(XML_OPEN);
+    if (start === -1) break;
+    const end = rest.indexOf(XML_CLOSE, start);
+    if (end === -1) { rest = rest.slice(0, start); break; }
+    const body = rest.slice(start + XML_OPEN.length, end);
+    try {
+      const parsed = JSON.parse(body);
+      if (parsed && typeof parsed === 'object' && clean(parsed.name)) {
+        calls.push({
+          name: clean(parsed.name),
+          arguments: parsed.arguments && typeof parsed.arguments === 'object' ? parsed.arguments : {}
+        });
+      }
+    } catch { /* an unparseable block is dropped, never executed */ }
+    rest = rest.slice(0, start) + rest.slice(end + XML_CLOSE.length);
+  }
+  return { calls, rest };
+}
+
 export function parseAssistant(content) {
   const raw = clean(content);
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
@@ -61,10 +98,13 @@ export function parseAssistant(content) {
         : []
     };
   } catch {
+    const xml = parseXmlToolCalls(raw);
+    if (xml.calls.length) {
+      return { reply: clean(xml.rest), toolCalls: xml.calls.slice(0, 4) };
+    }
     return { reply: raw || 'I could not form a usable response.', toolCalls: [] };
   }
 }
-
 function publicAction(row) {
   return {
     id: row.id,
