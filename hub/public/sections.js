@@ -234,6 +234,7 @@
   }
 
   async function loadOpsContent() {
+    const el = $('#opsContentList');
     try {
       const result = await fetch('/api/content-library/items?approvalState=approved').then(r => r.json());
       const items = (result.items || []).slice(0, 5);
