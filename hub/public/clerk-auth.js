@@ -26,6 +26,15 @@
     catch { return false; }
   };
 
+  // Until the session exists, hold API calls instead of letting them 401.
+  let readyWaiters = [];
+  window.omniClerkReady = () => new Promise(resolve => {
+    if (state.ready) return resolve(true);
+    readyWaiters.push(resolve);
+    setTimeout(() => resolve(false), 60000); // cap: fall through, show errors
+  });
+  const markReady = () => { state.ready = true; readyWaiters.forEach(r => r(true)); readyWaiters = []; };
+
   // Wrap fetch once so every existing api()/fetch() call site carries the
   // session token without edits. On 401 refresh the token once and retry —
   // Clerk session JWTs are short-lived by design.
@@ -36,6 +45,7 @@
     const method = (init.method || (input && input.method) || 'GET').toUpperCase();
     if (!sameOrigin(url) || url.includes(API_CONFIG)) return nativeFetch(input, init);
     if (method === 'GET' && !url.includes('/api/')) return nativeFetch(input, init);
+    await window.omniClerkReady();
     const token = await window.omniClerkToken();
     if (!token) return nativeFetch(input, init);
     const headers = new Headers(init.headers || (typeof input !== 'string' ? input.headers : undefined) || {});
@@ -70,9 +80,9 @@
       const fallback = document.getElementById('clerkBasicFallback');
       if (fallback) fallback.onclick = event => {
         event.preventDefault();
-        // Trigger the Basic-auth prompt by requesting a gated API path with
-        // explicitly empty credentials; Chrome shows the native dialog.
-        nativeFetch('/api/overview').then(() => location.reload());
+        // The gateway no longer sends WWW-Authenticate (no native Basic
+        // dialog). The Owner Room has its own login form at /owner/.
+        location.href = '/owner/';
       };
     }
     overlay.hidden = false;
@@ -149,7 +159,7 @@
     if (window.Clerk.session) {
       hideOverlay();
       renderUserChip();
-      state.ready = true;
+      markReady();
       window.dispatchEvent(new CustomEvent('realomni:clerk-ready'));
     } else {
       mountSignIn();
@@ -160,7 +170,7 @@
           hideOverlay();
           renderUserChip();
           if (!state.ready) {
-            state.ready = true;
+            markReady();
             window.dispatchEvent(new CustomEvent('realomni:clerk-ready'));
             setTimeout(() => location.reload(), 50);
           }

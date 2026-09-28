@@ -191,7 +191,9 @@ async function authenticate(incoming) {
 
 function deny(response) {
   response.writeHead(401, {
-    'WWW-Authenticate': 'Basic realm="RealOmni", charset="UTF-8"',
+    // No WWW-Authenticate: that header makes browsers show the native
+    // Basic-auth dialog on any 401. Clerk handles sign-in in-page; the shared
+    // operator login (Admin/owner paths) uses its own forms.
     'Cache-Control': 'no-store',
     'Content-Type': 'text/plain; charset=utf-8',
     'X-Content-Type-Options': 'nosniff',
@@ -259,7 +261,7 @@ server.on('upgrade', async (incoming, socket, head) => {
     const token = queryParam(incoming.url, 'token');
     const result = (await clerkActor(token)) || await authenticate(incoming);
     if (!result) {
-      socket.end('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="RealOmni"\r\nConnection: close\r\n\r\n');
+      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       return;
     }
     actor = result.actor;
