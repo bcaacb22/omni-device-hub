@@ -21,11 +21,13 @@ hub_status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0
 }
 [ "$hub_status" = 200 ] || { echo "FAILED=hub_http_$hub_status"; exit 1; }
 
-gateway_status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:3037/ || true)
+# The gateway serves the static UI shell unauthenticated (Clerk signs in
+# in-page) and 401s unauthenticated API calls. Probe the API contract.
+gateway_status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:3037/api/overview || true)
 [ "$gateway_status" = 401 ] || {
   systemctl restart omni-hub-gateway.service
   sleep 2
-  gateway_status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:3037/ || true)
+  gateway_status=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:3037/api/overview || true)
 }
 [ "$gateway_status" = 401 ] || { echo "FAILED=gateway_http_$gateway_status"; exit 1; }
 
