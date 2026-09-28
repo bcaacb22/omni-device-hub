@@ -643,9 +643,12 @@ The live fleet is ARM Android 15 Pixel 6 vessels. A new phone is provisioned on 
 2. Add a root-only config `/etc/realomni/phones.d/omni-phone-<name>.env` with `NAME`, `SERIAL`, and the `PROXY_*` fields. The supervisor (`omni-phones.service`) launches exactly the phones listed there via `launch-identity-device.sh` (Pixel 6 identity, `use_memfd=1`, binderfs) + `launch-egress-enforcer.sh`, then polls `omni-ready.sh` until `OMNI_READY=1`. A host with no `phones.d` config exits and stays stopped (`Restart=no`) — this is why device 29 needed its config written before it came under supervision.
 3. Bring the phone's ADB to the Hub over a loopback SSH tunnel from the ARM host to worker-1 (e.g. `omni-adb-tunnel-u4`), then append its serial to `OMNI_ADB_ENDPOINTS` in `/etc/systemd/system/omni-hub.service.d/20-arm-phone.conf` and restart the Hub. The Hub silently ignores serials not listed there.
 4. Add the per-device ADB bridge unit if the phone uses the docker-exec bridge pattern (`omni-phone-<name>-adb-bridge.service`).
-5. Verify egress matches the assigned proxy and `OMNI_READY=1`, then create the assignment through the UI (§9). GCP CPU quota is currently exhausted at 12 vCPU — a new ARM host needs quota freed or raised first.
+5. Register the phone in the Hub's enforced readiness gate: add `<adb-serial>|omni-gate@<worker-ip>|omni-phone-<name>` to `OMNI_VESSEL_READINESS` in `/etc/systemd/system/omni-hub.service.d/40-vessel-readiness.conf` (on the ARM host: `omni-gate-ssh.sh` installed, hub-gate pubkey in `/home/omni-gate/.ssh/authorized_keys` with `command=...,restrict`, sudoers pinned to `omni-ready.sh`). Without this entry the vessel keeps the weaker ADB-only gate — configure it for every ARM phone. See `docs/ARM_ENFORCEMENT_BOUNDARY_2026-09-28.md`.
+6. Verify egress matches the assigned proxy and `OMNI_READY=1`, then create the assignment through the UI (§9). GCP CPU quota is currently exhausted at 12 vCPU — a new ARM host needs quota freed or raised first.
 
-Relevant ARM scripts: `scripts/worker/install-arm-safety.sh`, `omni-phones-up.sh`, `omni-phone-up.sh`, `launch-identity-device.sh`, `launch-egress-enforcer.sh`, `omni-ready.sh`, `omni-host-guard.py`, and `scripts/worker/provision-arm-worker.sh`.
+Relevant ARM scripts: `scripts/worker/install-arm-safety.sh`, `omni-phones-up.sh`, `omni-phone-up.sh`, `launch-identity-device.sh`, `launch-egress-enforcer.sh`, `omni-ready.sh`, `omni-gate-ssh.sh`, `omni-host-guard.py`, and `scripts/worker/provision-arm-worker.sh`.
+
+The readiness switch is ENFORCED, not advisory: `launchApp` and every platform-execution path (`requireReadyAssignment`) call it on the vessel host and refuse with the switch's reason when it reports 0; transport failures are no-go. The supervisor treats a flushed/absent policy as re-apply-and-reverify (enforcer repair loop, then one full re-up after ~5 min of sustained failure) instead of tearing the fleet down — the 2026-09-24 outage mode.
 
 ## 18. Full rollback
 
@@ -823,6 +826,7 @@ Status refreshed 2026-09-24 against the live ARM fleet. Items completed since th
 - API/UI transitions for `verification-required` and `android-session-confirmed` states implemented (`/api/inventory/accounts/{id}/session/...` routes).
 - Native Instagram DM vertical built end-to-end: `direct.db` parsing, DB-level send verification (sentinel `native-instagram-direct-db`), `omni-instagram-native` worker + unit on the Hub host (`a13ad9b`, `7497260`).
 - Android 15 ARM screen-capture compositor crash fixed by binary patch (`docs/ARM15_TIKTOK_DIAGNOSIS_2026-09-14.md`); the patched `omni-redroid:15-pixel6` image survives repeated real screencaps on ARM.
+- **ARM enforcement boundary finished (2026-09-28).** The vessel readiness switch (`omni-ready.sh`) is now an enforced gate in the operational path: `launchApp` and every platform-execution path refuse launch when the switch reports 0, reached over a restricted forced-command SSH gate (no shell, no ports). Supervisor re-applies+re-verifies policy on drift instead of dying. ALLOWED/BLOCKED/RESTART proven live on worker-2 with real output in `docs/ARM_ENFORCEMENT_BOUNDARY_2026-09-28.md`.
 
 ### Still open
 

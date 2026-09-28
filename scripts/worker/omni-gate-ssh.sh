@@ -23,8 +23,9 @@ if [[ ! "$PHONE" =~ ^omni-phone-[a-z0-9_-]{1,48}$ ]]; then
 fi
 
 # Whitelist from the root-owned phone configuration: the gate can only ask
-# about vessels this host is configured to run.
-if [[ ! -r /etc/realomni/phones.d/$PHONE.env ]]; then
+# about vessels this host is configured to run. phones.d is root-only, so the
+# readability test itself goes through the pinned sudo grant.
+if ! sudo -n test -r /etc/realomni/phones.d/$PHONE.env; then
   echo 'GATE_REFUSED=unconfigured_phone' >&2
   exit 126
 fi
