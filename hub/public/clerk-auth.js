@@ -15,10 +15,23 @@
 
   // Token accessor used by the fetch wrapper and device-view.js. Returns a
   // short-lived Clerk session JWT or '' when Clerk is not active.
+  // getToken() is authoritative but can hang in a degraded clerk-js state;
+  // the __session cookie holds the same JWT (non-httpOnly by Clerk design,
+  // SameSite=Lax), so fall back to it after 5s instead of spinning forever.
   window.omniClerkToken = async () => {
-    if (!state.clerk || !window.Clerk || !window.Clerk.session) return '';
-    try { return await window.Clerk.session.getToken() || ''; }
-    catch { return ''; }
+    if (!state.clerk) return '';
+    const cookieToken = () => {
+      const m = document.cookie.match(/(?:^|;\s*)__session=([^;]+)/);
+      return m ? decodeURIComponent(m[1]) : '';
+    };
+    if (!window.Clerk || !window.Clerk.session) return cookieToken();
+    try {
+      return await Promise.race([
+        window.Clerk.session.getToken(),
+        new Promise(resolve => setTimeout(() => resolve(cookieToken()), 5000)),
+      ]) || cookieToken();
+    }
+    catch { return cookieToken(); }
   };
 
   const sameOrigin = url => {

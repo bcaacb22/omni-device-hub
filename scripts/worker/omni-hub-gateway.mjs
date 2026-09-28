@@ -176,14 +176,27 @@ async function clerkActor(token) {
   return actor ? { actor, claims: { sub: subject, email, sid: payload.sid || null } } : null;
 }
 
-// Credential check for one request. Order: Clerk Bearer -> Basic.
+// Credential check for one request. Order: Clerk Bearer -> Clerk __session
+// cookie (the browser sends it automatically; same JWT, so a degraded
+// clerk-js getToken() never breaks authenticated calls) -> Basic.
 // Returns { actor } or null.
+function cookieValue(header, name) {
+  if (typeof header !== 'string') return null;
+  const match = header.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 async function authenticate(incoming) {
   const header = incoming.headers.authorization;
   if (typeof header === 'string' && header.startsWith('Bearer ')) {
     const result = await clerkActor(header.slice(7).trim());
     if (result) return result;
     return null; // a Bearer that fails verification is never downgraded to Basic
+  }
+  const sessionCookie = cookieValue(incoming.headers.cookie, '__session');
+  if (sessionCookie) {
+    const result = await clerkActor(sessionCookie);
+    if (result) return result;
   }
   if (basicAuthorized(header)) return { actor: auth.username, claims: null };
   return null;
