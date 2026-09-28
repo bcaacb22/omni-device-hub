@@ -66,7 +66,11 @@
     const response = await nativeFetch(input, { ...init, headers });
     if (response.status === 401 && window.Clerk && window.Clerk.session) {
       try {
-        const fresh = await window.Clerk.session.getToken({ skipCache: true });
+        // Bounded refresh: a degraded clerk-js getToken() must never wedge a fetch.
+        const fresh = await Promise.race([
+          window.Clerk.session.getToken({ skipCache: true }),
+          new Promise(resolve => setTimeout(() => resolve(null), 8000)),
+        ]);
         if (fresh) {
           headers.set('Authorization', `Bearer ${fresh}`);
           return nativeFetch(input, { ...init, headers });
