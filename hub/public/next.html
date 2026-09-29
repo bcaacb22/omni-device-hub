@@ -736,9 +736,16 @@
         </div>`;
       }).join('') || '<div class="empty">No profiles registered.</div>'}
     </div>`;
+    // The vessel to chamber into is the ONLINE redroid — not merely "not retired".
+    // Retired/offline rows (dead x86 canaries, duoplus stubs) sort ahead of it in the
+    // device list, so a loose filter silently targets a machine that cannot run a vessel.
+    // Prefer the device a profile is already loaded on; else the only online vessel.
+    const liveDeviceId = (profiles.find(p => p.status === 'loaded') || {}).loadedDeviceId;
+    const vessels = devices.filter(d => d.provider === 'redroid' && d.status === 'online');
+    const vessel = vessels.find(d => String(d.id) === String(liveDeviceId)) || vessels[0];
     $('#m-profiles').querySelectorAll('[data-load]').forEach(b => b.onclick = async () => {
-      const dev = devices.find(d => d.status !== 'retired');
-      if (!dev) return say('No device to load into.', true);
+      const dev = vessel;
+      if (!dev) return say('No online vessel to connect into.', true);
       b.disabled = true; const was = b.textContent; b.textContent = 'Connecting…';
       say(`Chambering ${b.dataset.lbl}… app is restarting, this takes about a minute.`);
       try {
@@ -763,7 +770,7 @@
       }).join('') || '<div class="empty">No active assignments.</div>'}
       <div style="padding:14px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <select id="asgAcct" style="background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:8px;font-family:inherit;font-size:13px">${accounts.map(a => `<option value="${a.id}">${esc(a.platform)} · ${esc(a.username || a.id)}</option>`).join('')}</select>
-        <select id="asgDev" style="background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:8px;font-family:inherit;font-size:13px">${devices.filter(d => d.status !== 'retired').map(d => `<option value="${d.id}">${esc(d.displayName || d.adbSerial || d.id)}</option>`).join('')}</select>
+        <select id="asgDev" style="background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:8px;font-family:inherit;font-size:13px">${devices.filter(d => d.provider === 'redroid' && d.status === 'online').map(d => `<option value="${d.id}">${esc(d.displayName || d.adbSerial || d.id)}</option>`).join('')}</select>
         <select id="asgProxy" style="background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:8px;font-family:inherit;font-size:13px"><option value="">(no proxy)</option>${proxies.map(p => `<option value="${p.id}">${esc(p.label || p.display || p.id)}</option>`).join('')}</select>
         <button class="b1" id="asgCreate">Assign</button>
       </div>
