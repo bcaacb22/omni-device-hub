@@ -66,6 +66,44 @@ Built. TikTok inbox (C2 shadow), reply (needs production proof), agent (reads +
 gated tools) = Partial. Posting/campaigns adapters, warm-up, Instagram adapter =
 Not finished. FB/Snap = Deferred.
 
+## Information architecture (normative — GUI spec, locked 2026-09-28)
+The console is one space with a fixed shape. Nothing ships that contradicts it.
+
+```
+SIGN-IN — Google/Clerk + control roster (users, roles, permissions)
+DASHBOARD — system truth, information only. The rectification lane:
+            every self-heal attempt, whichever class, one ledger.
+            User-bound items arrive pre-diagnosed with their full workup.
+LENS SELECTION
+  OPERATIONS — Unibox (all platforms, all accounts, one view) ·
+               AI Waiter (tier 2/3 of the menu) · User Operations
+               (choose platform → choose account → login → live interactive screen)
+  ADMIN — Users · Roles · Audit · Settings · MECHANICAL MAINTENANCE
+          (privileged intervention; where 3rd-class escalations land)
+  OWNER — Thomas only. Personal assets within program scope, own-device ADB,
+          SOS/handoff fail-back, office hooks. Stays liveable because it doubles
+          as his office; a fail-back that rots is not a fail-back.
+RAIL (nouns) — Inbox · Content · Devices · Accounts · Proxies · Assignments ·
+               Activity · Reporting. The rail IS the day-to-day maintenance surface.
+```
+
+### Three maintenances, three homes (never conflate)
+1. **Day-to-day maintenance** — adding/deleting proxies, importing accounts,
+   assigning bindings, rotating credentials, proxy health. Routine privileges,
+   real responsibilities. Lives on the RAIL, outside daily operations. Not admin.
+2. **Mechanical maintenance** — restarts, policy overrides, recovery runbooks,
+   egress repair. Permission-gated, under ADMIN. Reached only when loops AND
+   the agent failed; arrives with the significant workup pre-attached.
+3. **Daily user operations** — working the accounts (Unibox, waiter, live screen).
+   The OPERATIONS lens. Neither of the above.
+
+### Rectification ladder (all captured in one lane)
+1st class: LOOP OPS — the system self-rectifies through its own control loops.
+2nd class: AI CALL — what loops can't close, the agent takes (AUTO acts, GATED queues).
+3rd class: USER — what the agent can't resolve escalates to a human, pre-diagnosed,
+           landing in Mechanical Maintenance with the loop+AI history behind it.
+Classes 1–2 are invisible; they report to the Dashboard lane. Only 3 surfaces.
+
 ## The AI spine (ADR 001)
 Agnes is retired. The Operations Agent runs hub-side against Thomas's Hermes
 chat-completions endpoint, speaks the same platform-neutral action contract as
