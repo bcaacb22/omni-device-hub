@@ -12,6 +12,8 @@ import { createAdbControl } from './adb-control.mjs';
 import { createDeviceStream } from './device-stream.mjs';
 import { OPERATIONAL_PROVIDER } from './redroid-policy.mjs';
 import { createVesselReadiness } from './vessel-readiness.mjs';
+import { buildProfileWorkerPayload } from './profile-dispatch.mjs';
+import { openSecret } from './storage/secrets.mjs';
 import { createOwnerRoom } from './owner/service.mjs';
 import { createOmniAgentService, AUTO_TOOLS, APPROVAL_TOOLS } from './agent/service.mjs';
 import { loadAgentEndpointConfig, createEndpointCompleter, endpointSelfCheck } from './agent/config.mjs';
@@ -299,25 +301,30 @@ function callTikTokNativeWorker(payload, { timeoutMs = 120000 } = {}) {
 }
 
 async function loadWorkerAccountProfile({ profile, device, proxy }) {
-  if (![25, 27].includes(Number(device.id))) {
-    throw new Error('Profile switching is currently restricted to ReDroid execution slots 25 and 27.');
+  // Discharge model is decided by vessel identity, not by a device-id allowlist:
+  // a serial present in the vessel-readiness map is an ARM host-enforcer vessel
+  // and discharges through switch-duoplus-profile-arm.sh; the legacy x86 canary
+  // slots keep their in-Android Super Proxy path. See hub/profile-dispatch.mjs.
+  const serial = String(device.adbSerial || device.adb_serial || '').trim();
+  const vesselEntry = vesselReadiness.map.get(serial) || null;
+  let proxySecret = '';
+  if (vesselEntry) {
+    // The enforcer needs the upstream credentials; open them at the moment of
+    // use, exactly like checkProxy does. They travel over the root-owned 0660
+    // worker socket and into the switch script via environment, never argv.
+    const cipher = inventory.service.repository.findProxySecret(proxy.id);
+    try {
+      proxySecret = cipher ? (openSecret(cipher) || '') : '';
+    } catch {
+      throw new Error('The stored password for the assigned proxy could not be opened. Re-import it.');
+    }
   }
-  const tiktokVersionCode = Number(profile.metadata?.tiktokVersionCode);
-  if (!Number.isInteger(tiktokVersionCode) || tiktokVersionCode <= 0) {
-    throw new Error(`${profile.sourceLabel} is missing its verified TikTok package version.`);
+  const { schema, payload } = buildProfileWorkerPayload({ profile, device, proxy, vesselEntry, proxySecret });
+  try {
+    return await callProfileWorker({ schema, ...payload });
+  } finally {
+    proxySecret = '';
   }
-  if (!isIP(proxy.verifiedExitIp || '')) throw new Error('The preferred proxy has no verified exit IP.');
-  return callProfileWorker({
-    profile: profile.sourceLabel,
-    extractDir: profile.extractDir,
-    proxyId: proxy.id,
-    proxyHost: proxy.host,
-    proxyPort: proxy.port,
-    proxyProtocol: proxy.protocol === 'socks5' ? 'socks5' : 'http',
-    expectedExitIp: proxy.verifiedExitIp,
-    tiktokVersionCode,
-    deviceId: device.id
-  });
 }
 
 // Authority envelope + audit trail (ADR 001 §5): created before the router so

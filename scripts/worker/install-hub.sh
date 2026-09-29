@@ -201,6 +201,13 @@ if [ -f "$SOURCE_DIR/omni-profile-worker.py" ]; then
     || fail "install_profile_switch"
   sudo install -o root -g root -m 0755 "$SOURCE_DIR/load-duoplus-profile-canary.sh" /usr/local/bin/load-duoplus-profile-canary.sh \
     || fail "install_profile_loader"
+  if [ -f "$SOURCE_DIR/switch-duoplus-profile-arm.sh" ]; then
+    # ARM host-enforcer discharge path. Only meaningful on hosts that define
+    # vessels in /etc/realomni/phones.d, but installing it everywhere keeps the
+    # worker's dual-schema contract satisfied on every hub host.
+    sudo install -o root -g root -m 0755 "$SOURCE_DIR/switch-duoplus-profile-arm.sh" /usr/local/bin/switch-duoplus-profile-arm.sh \
+      || fail "install_profile_switch_arm"
+  fi
   sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-profile-worker.service" /etc/systemd/system/omni-profile-worker.service \
     || fail "install_profile_worker_unit"
 fi
