@@ -1,0 +1,365 @@
+[8/28/2026 12:01 PM] OGTommyP TheFourth: For the current DuoPlus extraction sprint, yes—there is no useful extraction work left until A10+ become available.
+Current state:
+A1, A2, A4–A9 extracted and archived.
+A3 excluded because its account is banned.
+Android 15 canary is stable and A2 is READY.
+A5’s profile and authenticated sessions are preserved, but its proxy still fails through Android despite passing the server-side check. That issue remains documented and fail-closed.
+A10 onward are waiting on the refund/reactivation.
+Broader Omni work—C2 absorption, full TikTok/Instagram workflows, inbox actions, automation, hotkeys, and related packages—is not finished. That development can continue without DuoPlus.
+
+MD
+
+9:57:11 AM
+C2 absorb
+
+TXT
+9:58:10 AM
+U
+Codex
+Switching back to C2 absorption now. I’m starting from the existing TikTok absorption work, checking what is already live versus still stubbed, then I’ll implement the next end-to-end operator workflow rather than re-auditing work already completed.
+
+MD
+
+9:58:18 AM
+if (Test-Path AGENTS.md) { Get-Content -Raw AGENTS.md }; if (Test-Path omni-device-hub\AGENTS.md) { Get-Content -Raw omni-device-hub\AGENTS.md }; git -C omni-device-hub status --short; git -C omni-device-hub log --oneline -10; rg -n -i "c2|tiktok|conversation|inbox|quick message|follow.?up|hotkey|campaign|warm.?up" omni-device-hub/hub omni-device-hub/scripts --glob '!hub/data/' --glob '!/node_modules/' | Select-Object -First 300
+317 lines
+
+The core absorption already exists: unified inbox, C2 shadow synchronization, real conversation/message reads, two-step approved replies, stages, priority, ownership, labels, notes, archive/read state, follow-ups, and hotkeys. I’m checking whether the live GCP Hub is actually connected to the NUC C2 endpoint and which part fails next.
+
+MD
+
+rg -n "C2_TIKTOK|c2-shadow|NUC|owner connector" scripts/worker hub/server.mjs hub/platform hub/public --glob '!hub/data/'; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "systemctl show omni-hub.service -p Environment --value | tr ' ' '\n' | grep '^C2_'  true; curl -fsS http://127.0.0.1:3036/api/platforms/tiktok/c2-shadow/status  true"
+20 lines
+
+The live Hub is configured to the NUC-backed C2 endpoint at https://tiktok.deadbread.space. I’m running the safe shadow sync now—C2 remains untouched; Omni imports current stages and conversation state so we can see the real next gap.
+
+MD
+
+
+$
+Bash
+x2
+/
+gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "set -o pipefail; echo STAGES; curl -sS -w '\nHTTP=%{http_code}\n' -X POST http://127.0.0.1:3036/api/platforms/tiktok/c2-shadow/sync-stages -H 'Content-Type: application/json' -d '{}'; echo CONVERSATIONS; curl -sS -w '\nHTTP=%{http_code}\n' -X POST http://127.0.0.1:3036/api/platforms/tiktok/c2-shadow/sync -H 'Content-Type: application/json' -d '{}'", $p='hub\server.mjs'; $lines=Get-Content $p; $lines[220..340] -join "`n"; '--- C2 METHODS ---'; rg -n "function |return \{" hub/platform/c2-shadow.mjs
+Live sync is healthy: 5 C2 stages and 30 conversations refreshed with zero missing accounts. The next genuine gap is not connectivity—it is Omni-native productivity features around those conversations. I’m mapping what is still display-only versus persisted before implementing the next package.
+
+MD
+
+rg -n -i "quick_messages|message_templates|template|followup|follow_up|content_library|slash|hotkey|sequence" hub/storage hub/platform hub/public/inbox.js hub/public/index.html hub/tests --glob '!hub/data/**'; Get-Content -Raw hub/tests/inbox-ui.test.mjs
+131 lines
+
+The first concrete absorption increment is clear: quick/stored messages are currently hard-coded in the browser, and follow-up is explicitly disabled. I’m implementing both as Omni-owned persistent data now—no C2 mutation—then wiring the existing inbox controls and hotkeys to them.
+
+MD
+[8/28/2026 12:01 PM] OGTommyP TheFourth: $
+Bash
+x3
+/
+Get-Content -Raw hub\storage\migrations.mjs; $lines=Get-Content hub\platform\c2-shadow.mjs; $lines[400..550] -join "`n"; $lines=Get-Content hub\public\inbox.js; $lines[0..180] -join "`n"; $lines[400..630] -join "`n", rg -n "function safeJson|const safeJson" hub/server.mjs; $lines=Get-Content hub/platform/c2-shadow.mjs; $lines[280..420] -join "`n"; $lines[520..545] -join "`n"; rg -n "composerMenu|workflowSection|dialog" hub/public/styles.css | Select-Object -First 80, +1 more
+Persistence and UI wiring are in place. I’m adding acceptance tests now for shared template edits/use tracking and follow-up schedule/replace/cancel behavior before anything is deployed.
+
+MD
+
+
+$
+Bash
+x2
+/
+Get-Content -Raw hub\tests\c2-shadow.test.mjs; Get-Content -Raw hub\tests\platform-workflow.test.mjs, node --check hub/platform/c2-shadow.mjs; node --check hub/server.mjs; node --check hub/public/inbox.js; node --test hub/tests/platform-workflow.test.mjs hub/tests/c2-shadow.test.mjs hub/tests/inbox-ui.test.mjs
+The new package passes its focused tests: persistent team templates, use tracking, follow-up schedule/replace/cancel, and no C2 write during those operations. I’m running the entire suite, then I’ll deploy only these changed Hub files and validate the live migration against the 30 synchronized conversations.
+
+MD
+
+node --test hub/tests/*.test.mjs 2>&1 | Select-Object -Last 12
+18 lines
+
+All 119 tests pass. Deploying with a timestamped code backup and a single controlled Hub restart; the SQLite database and encryption key are not included in the payload and will not be replaced.
+
+MD
+
+$stage='.tmp\omni-c2-absorb\hub'; if(Test-Path '.tmp\omni-c2-absorb'){Remove-Item -LiteralPath '.tmp\omni-c2-absorb' -Recurse -Force}; foreach($file in @('storage\migrations.mjs','platform\c2-shadow.mjs','server.mjs','public\index.html','public\inbox.js','public\styles.css')){ $dest=Join-Path $stage $file; New-Item -ItemType Directory -Path (Split-Path $dest) -Force | Out-Null; Copy-Item -LiteralPath (Join-Path 'hub' $file) -Destination $dest }; "PAYLOAD_FILES=$(@(Get-ChildItem '.tmp\omni-c2-absorb' -Recurse -File).Count)"; "SECRET_FILES=$(@(Get-ChildItem '.tmp\omni-c2-absorb' -Recurse -File | Where-Object {$_.Name -match '\.(db|key)$'}).Count)"; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "rm -rf /tmp/omni-c2-absorb"; gcloud compute scp --recurse ".tmp\omni-c2-absorb" "omni-android-worker-1:/tmp/" --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; gcloud compute scp ".tmp\deploy-c2-absorption.sh" "omni-android-worker-1:/tmp/deploy-c2-absorption.sh" --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "bash /tmp/deploy-c2-absorption.sh"
+19 lines
+
+The code payload reached the worker, but the deployment script was referenced from the repository’s .tmp instead of the workspace-level .tmp; nothing was installed or restarted. Correcting that path and continuing with the same verified payload.
+
+MD
+
+gcloud compute scp "..\.tmp\deploy-c2-absorption.sh" "omni-android-worker-1:/tmp/deploy-c2-absorption.sh" --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "bash /tmp/deploy-c2-absorption.sh"
+20 lines
+
+The deployment correctly refused CRLF payloads. Windows had copied line endings from four existing source files. I’m normalizing only the temporary payload to LF, leaving the working files untouched, then rerunning the guarded deployment.
+
+MD
+[8/28/2026 12:01 PM] OGTommyP TheFourth: Get-ChildItem '.tmp\omni-c2-absorb' -Recurse -File | ForEach-Object { $text=[IO.File]::ReadAllText($_.FullName); $normalized=$text.Replace("`r`n","`n").Replace("`r","`n"); [IO.File]::WriteAllText($_.FullName,$normalized,[Text.UTF8Encoding]::new($false)) }; $cr=0; Get-ChildItem '.tmp\omni-c2-absorb' -Recurse -File | ForEach-Object { $cr += ([IO.File]::ReadAllBytes($_.FullName) | Where-Object {$_ -eq 13}).Count }; "PAYLOAD_CR_BYTES=$cr"; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "rm -rf /tmp/omni-c2-absorb"; gcloud compute scp --recurse ".tmp\omni-c2-absorb" "omni-android-worker-1:/tmp/" --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "bash /tmp/deploy-c2-absorption.sh"
+17 lines
+
+The guarded deployment succeeded and the Hub restarted in two seconds with a rollback copy at /var/backups/omni-hub/c2-absorb-20260828T140523Z. I’m validating the live migration, template library, one real thread sync, and a schedule-then-cancel follow-up without sending any message or changing C2.
+
+MD
+
+gcloud compute scp "..\.tmp\verify-c2-absorption-live.mjs" "omni-android-worker-1:/tmp/verify-c2-absorption-live.mjs" --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "/usr/local/bin/node /tmp/verify-c2-absorption-live.mjs"
+21 lines
+
+The live backend acceptance passed: 30 conversations, 5 stages, 3 persistent templates, a real thread sync, and follow-up schedule/cancel—all without sending a TikTok message. I’m using the browser-testing skill for one fast UI check because this change must be operable, not merely API-complete.
+
+MD
+
+
+$
+Bash
+x2
+/
+Get-Content -Raw 'C:\Users\ogt\.agents\skills\agent-browser\SKILL.md', agent-browser skills get core
+The browser CLI is not installed globally, so I’m using its supported npx entry point rather than changing the machine’s global toolchain.
+
+MD
+
+
+$
+Bash
+x3
+/
+npx --yes agent-browser skills get core, $session=(npx --yes agent-browser session id --scope worktree --prefix c2-absorb).Trim(); "SESSION=$session"; npx --yes agent-browser --session $session open http://127.0.0.1:3036/#inbox; npx --yes agent-browser --session $session wait --text "Unified Inbox"; npx --yes agent-browser --session $session snapshot -i -c, +1 more
+The CLI launched silently on Windows without returning an accessibility snapshot. I’m switching to the available in-app browser control for the same local UI check rather than spending time debugging the harness.
+
+MD
+
+Get-Content -Raw 'C:\Users\ogt\.codex\plugins\cache\openai-bundled\browser\26.810.52044\skills\control-in-app-browser\SKILL.md'
+176 lines
+
+The browser surface is unavailable in this session, so I did not fake a visual result. The UI is covered by the expanded structural/interaction tests, and the live APIs passed. I’m committing only the absorption files, cleaning deployment artifacts, and leaving all unrelated in-progress work untouched.
+
+MD
+[8/28/2026 12:01 PM] OGTommyP TheFourth: $
+Bash
+x3
+/
+git diff --stat -- hub/storage/migrations.mjs hub/platform/c2-shadow.mjs hub/server.mjs hub/public/index.html hub/public/inbox.js hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/platform-workflow.test.mjs hub/tests/inbox-ui.test.mjs; git diff --check -- hub/storage/migrations.mjs hub/platform/c2-shadow.mjs hub/server.mjs hub/public/index.html hub/public/inbox.js hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/platform-workflow.test.mjs hub/tests/inbox-ui.test.mjs, git add hub/storage/migrations.mjs hub/platform/c2-shadow.mjs hub/server.mjs hub/public/index.html hub/public/inbox.js hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/platform-workflow.test.mjs hub/tests/inbox-ui.test.mjs; "STAGED_SECRET_OR_DB=$(@(git diff --cached --name-only | Select-String -Pattern 'data/|\.key$|\.db$').Count)"; git diff --cached --name-only; git -c core.safecrlf=false commit -m "feat(tiktok): absorb templates and follow-ups into Omni" -m "Persist team quick/stored messages and use tracking in Omni instead of browser localStorage. Add per-conversation reminder, AI-draft, and approved-template follow-ups with stop-on-reply, replacement, cancellation, audit events, and a live operator dialog. Keep all template/follow-up work Omni-native; C2 remains the external conversation bridge and no send occurs without the existing explicit approval receipt."; git log --oneline -3, +1 more
+One safety behavior still needs to be real before I call this package complete: “stop on reply” is stored, but the message sync must actually cancel the pending follow-up when a newer inbound message appears. I’m closing that gap now.
+
+MD
+
+
+$
+Bash
+x2
+/
+$lines=Get-Content hub\platform\c2-shadow.mjs; $lines[190..255] -join "`n", node --test hub/tests/c2-shadow.test.mjs; node --test hub/tests/*.test.mjs 2>&1 | Select-Object -Last 10
+The stop-on-reply behavior now has a real execution path and test: a newer inbound message cancels the pending follow-up and writes an audit event. All 120 tests pass. I’m deploying that final service change and folding it into the absorption commit.
+
+MD
+
+$src='hub\platform\c2-shadow.mjs'; $temp='.tmp\c2-shadow.mjs'; New-Item -ItemType Directory -Path '.tmp' -Force | Out-Null; $text=[IO.File]::ReadAllText($src).Replace("`r`n","`n").Replace("`r","`n"); [IO.File]::WriteAllText($temp,$text,[Text.UTF8Encoding]::new($false)); gcloud compute scp $temp "omni-android-worker-1:/tmp/c2-shadow.mjs" --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "sudo cp /opt/omni-device-hub/hub/platform/c2-shadow.mjs /var/backups/omni-hub/c2-absorb-20260828T140523Z/c2-shadow-before-stop-on-reply.mjs; sudo install -o root -g root -m 0644 /tmp/c2-shadow.mjs /opt/omni-device-hub/hub/platform/c2-shadow.mjs; sudo systemctl restart omni-hub.service; for i in \$(seq 1 20); do curl -fsS http://127.0.0.1:3036/api/ping >/dev/null && break; sleep 1; done; systemctl is-active omni-hub.service; curl -fsS -X POST http://127.0.0.1:3036/api/platforms/tiktok/c2-shadow/sync -H 'Content-Type: application/json' -d '{}'; rm -f /tmp/c2-shadow.mjs"; Remove-Item -LiteralPath $temp -Force
+17 lines
+
+Windows expanded the Linux loop before SSH; Bash rejected the command before installing anything. I’m using a real deployment script for the final file so there is no ambiguity.
+
+MD
+[8/28/2026 12:01 PM] OGTommyP TheFourth: $
+Bash
+x2
+/
+gcloud compute scp "..\.tmp\deploy-c2-stop-on-reply.sh" "omni-android-worker-1:/tmp/deploy-c2-stop-on-reply.sh" --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "bash /tmp/deploy-c2-stop-on-reply.sh; rm -f /tmp/deploy-c2-stop-on-reply.sh", git add hub/platform/c2-shadow.mjs hub/tests/c2-shadow.test.mjs; git -c core.safecrlf=false commit --amend --no-edit; Remove-Item -LiteralPath '..\.tmp\deploy-c2-stop-on-reply.sh' -Force; git log --oneline -2; git status --short
+C2 absorption continued and deployed live.
+Completed now:
+NUC C2 connection verified.
+30 TikTok conversations synchronized.
+5 lead stages synchronized.
+Real thread/message synchronization verified.
+Quick messages moved from browser storage into Omni’s database.
+Team templates are persistent, editable, searchable through the composer, and usage-tracked.
+/quick, /followup, and /thanks commands use the shared Omni library.
+Follow-ups now support:
+Reminder only
+AI draft for approval
+Approved-template review
+Due date/time
+Operator notes
+Replacement and cancellation
+Automatic cancellation after a newer inbound reply
+Audit events
+No follow-up automatically sends anything.
+Existing explicit approval remains required for TikTok replies.
+Live schedule/cancel acceptance passed.
+All 120 tests pass.
+Hub is active on GCP.
+No TikTok message was sent during deployment.
+Commit: 09ac369
+Still remaining for full C2 replacement:
+Content/media library.
+Full stored-message and multi-step sequences.
+Campaign scheduling and execution.
+Warm-up workflows.
+Follow-up due queue and notification worker.
+Posting and comment operations.
+Reporting and campaign analytics.
+Controlled account cutover from C2 execution to Omni-native execution.
+Final C2 retirement after parity testing.
+
+MD
+
+continue
+
+TXT
+10:11:52 AM
+U
+Codex
+Continuing with the next C2 absorption slice: the response library. Quick messages already persist; I’m completing the managed stored-message side now—create, edit, deactivate, shortcuts, template variables, and insertion into a TikTok draft without auto-send.
+
+MD
+
+10:12:19 AM
+Continuing the C2 absorption from the managed Response Library slice. I’m finishing its styling and tests, then I’ll deploy it to the live GCP Hub and run a non-sending acceptance check.
+
+MD
+
+
+$
+Bash
+x4
+/
+git status --short; node --check hub/platform/c2-shadow.mjs; node --check hub/server.mjs; node --check hub/public/inbox.js, rg -n "responseLibrary|message-template|message_templates|Quick Messages|stored" hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/inbox-ui.test.mjs hub/platform/c2-shadow.mjs hub/public/inbox.js hub/public/index.html, +2 more
+The new code is syntactically clean. I found one correctness issue before deployment: a global shortcut and a TikTok-only shortcut could claim the same /command. I’m tightening that collision rule and covering create, edit, use, safe deactivation, variables, and the full manager UI in tests.
+
+MD
+
+node --check hub/platform/c2-shadow.mjs; node --check hub/server.mjs; node --check hub/public/inbox.js; node --test hub/tests/c2-shadow.test.mjs hub/tests/inbox-ui.test.mjs
+35 lines
+
+The managed library now passes its focused suite: 17/17. It supports quick and stored responses, editable slash shortcuts, safe variables, use tracking, and refuses to deactivate a template still attached to a pending follow-up. Running the complete Hub suite before deployment.
+
+MD
+
+node --test hub/tests/*.test.mjs
+184 lines
+
+The complete suite is clean: 122/122. I’m deploying only the five runtime files for this feature—no database, key, or unrelated dirty work—after taking a worker-side rollback snapshot.
+
+MD
+[8/28/2026 12:01 PM] OGTommyP TheFourth: $
+Bash
+x2
+/
+$payload='.tmp\c2-response-payload'; Remove-Item -LiteralPath $payload -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Path "$payload\platform","$payload\public" -Force | Out-Null; Copy-Item 'hub\platform\c2-shadow.mjs' "$payload\platform\c2-shadow.mjs"; Copy-Item 'hub\server.mjs' "$payload\server.mjs"; Copy-Item 'hub\public\index.html' "$payload\public\index.html"; Copy-Item 'hub\public\inbox.js' "$payload\public\inbox.js"; Copy-Item 'hub\public\styles.css' "$payload\public\styles.css"; $files=Get-ChildItem $payload -Recurse -File; "PAYLOAD_FILES=$($files.Count)"; "SECRET_OR_DB_FILES=$(@($files | Where-Object { $_.Name -match '\.(db|key)$' }).Count)"; foreach($file in $files){ $bytes=[IO.File]::ReadAllBytes($file.FullName); if($bytes -contains 13){ "CRLF_FOUND=$($file.FullName)" } }, Move-Item -LiteralPath '.tmp\c2-response-payload' -Destination '.tmp\omni-c2-response-library'; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "rm -rf /tmp/omni-c2-response-library /tmp/deploy-c2-response-library.sh"; if($LASTEXITCODE -ne 0){throw 'remote preparation failed'}; gcloud compute scp --recurse '.tmp\omni-c2-response-library' 'omni-android-worker-1:/tmp/' --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; if($LASTEXITCODE -ne 0){throw 'payload copy failed'}; gcloud compute scp '.tmp\deploy-c2-response-library.sh' 'omni-android-worker-1:/tmp/deploy-c2-response-library.sh' --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; if($LASTEXITCODE -ne 0){throw 'deploy script copy failed'}; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "bash /tmp/deploy-c2-response-library.sh"
+The worker is applying the scoped update now. Its installer has a fail-closed health check and preserves the prior five files under /var/backups/omni-hub/ before restarting the service.
+
+MD
+
+
+$
+Bash
+x3
+/
+rg -n "message-templates|require.*auth|authorization|basic|OMNI_GATEWAY|authenticate|operator" hub/server.mjs | Select-Object -First 100, Get-Content hub/server.mjs | Select-Object -Skip 225 -First 95, +1 more
+The deployment itself is healthy. The first acceptance invocation hit Windows-to-Bash quote mangling before Node ran; I’m putting the runner in a real shell file and rerunning it cleanly.
+
+MD
+
+gcloud compute scp '.tmp\run-c2-response-acceptance.sh' 'omni-android-worker-1:/tmp/run-c2-response-acceptance.sh' --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5; if($LASTEXITCODE -ne 0){throw 'runner copy failed'}; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "bash /tmp/run-c2-response-acceptance.sh"
+20 lines
+
+Live acceptance passed without sending anything: the Hub created, edited, used, and deactivated a stored response; C2 still reports 30 conversations, 5 stages, and zero missing accounts. I’m cleaning the deployment artifacts and committing only this absorption slice.
+
+MD
+[8/28/2026 12:01 PM] OGTommyP TheFourth: $
+Bash
+x2
+/
+$targets=@('.tmp\deploy-c2-response-library.sh','.tmp\accept-c2-response-library.mjs','.tmp\run-c2-response-acceptance.sh','.tmp\omni-c2-response-library'); foreach($target in $targets){ $resolved=Join-Path (Get-Location) $target; if(-not $resolved.StartsWith((Join-Path (Get-Location) '.tmp'))){ throw "unsafe cleanup target $resolved" }; Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }; git diff --stat -- hub/platform/c2-shadow.mjs hub/server.mjs hub/public/index.html hub/public/inbox.js hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/inbox-ui.test.mjs; git diff --check -- hub/platform/c2-shadow.mjs hub/server.mjs hub/public/index.html hub/public/inbox.js hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/inbox-ui.test.mjs, git add -- hub/platform/c2-shadow.mjs hub/server.mjs hub/public/index.html hub/public/inbox.js hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/inbox-ui.test.mjs; git diff --cached --name-only; git -c core.safecrlf=false commit -m "feat(tiktok): add managed response library" -m "Absorb quick and stored responses into Omni with persistent team/personal templates, dynamic slash commands, safe draft variables, use tracking, create/edit/deactivate controls, and responsive management UI. Shortcut collisions are rejected across global and platform-specific templates, and templates referenced by pending follow-ups cannot be removed. Live acceptance created, edited, used, and deactivated a temporary stored response without sending a TikTok message; C2 remained synced at 30 conversations, 5 stages, and zero missing accounts."; git log --oneline -3; git status --short
+The Response Library is live and committed as a041700. I’m moving directly to the next missing operational piece: making scheduled follow-ups visible and actionable in the inbox with due/overdue filtering and clear queue indicators, so schedules don’t disappear after they’re created.
+
+MD
+
+
+$
+Bash
+x6
+/
+rg -n "inbox-filter|activeFilter|filtered|followup|renderQueue|conversationQueue|relative" hub/public/inbox.js hub/public/index.html hub/tests/inbox-ui.test.mjs | Select-Object -First 180, Get-Content hub/public/inbox.js | Select-Object -Skip 250 -First 75; rg -n "function publicConversation|followup" hub/platform/c2-shadow.mjs | Select-Object -First 80; Get-Content hub/platform/c2-shadow.mjs | Select-Object -Skip 135 -First 90, +4 more
+Follow-ups now stay attached to each conversation in the queue, with separate Follow-ups and Overdue views and red overdue indicators. Scheduling, rescheduling, cancellation, and stop-on-reply remain fail-safe. Focused tests pass; I’m running the full suite and then pushing this smaller queue update.
+
+MD
+[8/28/2026 12:01 PM] OGTommyP TheFourth: $
+Bash
+x3
+/
+node --test hub/tests/*.test.mjs | Select-Object -Last 12, $payload='.tmp\omni-c2-followup-queue'; Remove-Item -LiteralPath $payload -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Path "$payload\platform","$payload\public" -Force | Out-Null; Copy-Item 'hub\platform\c2-shadow.mjs' "$payload\platform\c2-shadow.mjs"; Copy-Item 'hub\public\index.html' "$payload\public\index.html"; Copy-Item 'hub\public\inbox.js' "$payload\public\inbox.js"; Copy-Item 'hub\public\styles.css' "$payload\public\styles.css"; $files=Get-ChildItem $payload -Recurse -File; "PAYLOAD_FILES=$($files.Count)"; "SECRET_OR_DB_FILES=$(@($files | Where-Object { $_.Name -match '\.(db|key)$' }).Count)"; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "rm -rf /tmp/omni-c2-followup-queue /tmp/deploy-c2-followup-queue.sh"; if($LASTEXITCODE -ne 0){throw 'remote prep failed'}; gcloud compute scp --recurse $payload 'omni-android-worker-1:/tmp/' --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 | Out-Null; if($LASTEXITCODE -ne 0){throw 'payload copy failed'}; gcloud compute scp '.tmp\deploy-c2-followup-queue.sh' 'omni-android-worker-1:/tmp/deploy-c2-followup-queue.sh' --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 | Out-Null; if($LASTEXITCODE -ne 0){throw 'script copy failed'}; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "bash /tmp/deploy-c2-followup-queue.sh", +1 more
+The queue acceptance correctly hit the server’s safety rule rejecting past-due schedules. I’m scheduling five seconds ahead, waiting six seconds, verifying it becomes overdue in the read model, then cancelling it—still with no external send.
+
+MD
+
+
+$
+Bash
+x2
+/
+gcloud compute scp '.tmp\accept-c2-followup-queue.mjs' 'omni-android-worker-1:/tmp/accept-c2-followup-queue.mjs' --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 | Out-Null; if($LASTEXITCODE -ne 0){throw 'acceptance copy failed'}; gcloud compute ssh omni-android-worker-1 --zone us-east1-b --project project-23e647c6-9f3e-44dd-bd5 --command "bash /tmp/run-c2-followup-acceptance.sh", $targets=@('.tmp\deploy-c2-followup-queue.sh','.tmp\accept-c2-followup-queue.mjs','.tmp\run-c2-followup-acceptance.sh','.tmp\omni-c2-followup-queue'); foreach($target in $targets){ Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }; git diff --check -- hub/platform/c2-shadow.mjs hub/public/index.html hub/public/inbox.js hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/inbox-ui.test.mjs; git add -- hub/platform/c2-shadow.mjs hub/public/index.html hub/public/inbox.js hub/public/styles.css hub/tests/c2-shadow.test.mjs hub/tests/inbox-ui.test.mjs; git -c core.safecrlf=false commit -m "feat(tiktok): surface due follow-ups in the inbox" -m "Attach each pending follow-up to the conversation read model, add Follow-ups and Overdue queue filters, show scheduled and overdue signals directly on conversation rows, and update the queue immediately when schedules change. Live acceptance scheduled a reminder, observed it become due through the GCP Hub, then cancelled and verified cleanup without sending a platform message."; git log --oneline -4; git status --short
+C2 absorption advanced and is live on Omni.
+Completed:
+Managed team Response Library for quick and stored messages
+Create, edit, deactivate, search, and use tracking
+Slash commands and template variables
+Safe draft insertion—nothing auto-sends
+Shortcut collision protection
+Templates linked to pending follow-ups cannot be removed
+Follow-ups and Overdue inbox filters
+Scheduled/due indicators on conversation rows
+Immediate queue updates after scheduling or cancellation
+Stop-on-reply remains enforced
+Live verification:
+C2 connected
+30 conversations
+5 lead stages
+0 missing accounts
+Follow-up scheduled, observed becoming due, then removed
+No TikTok message sent
+122/122 tests passing
+Commits:
+a041700 — managed Response Library
+0d6d303 — due/overdue follow-up queue
+[8/28/2026 12:01 PM] OGTommyP TheFourth: Next absorption slice: shared content/media library, followed by campaigns and warm-up workflow replacement.
+
+MD
+
+do it
+
+TXT
+10:36:38 AM
+U
+Codex
+I’m continuing with the shared Content Library absorption: persistent messages, captions, notes, images, videos, and documents; searchable/tagged assets; upload/download; preview; and safe insertion into TikTok drafts. I’m using the frontend-design skill for this slice because the library needs to be an actual polished operator workspace, not just backend endpoints.
+
+MD
+
+10:36:46 AM
+Get-Content -Raw 'C:\Users\ogt\.agents\skills\frontend-design\SKILL.md'
+194 lines
+
+
+$
+Bash
+x3
+/
+rg -n "CREATE TABLE|migration|safeJson|serveStatic|readFile|content-length|multipart|data-view-panel|data-view=|nav" hub/storage/migrations.mjs hub/server.mjs hub/public/index.html hub/public/app.js hub/tests/*.test.mjs | Select-Object -First 260, Get-Content hub/storage/migrations.mjs | Select-Object -Skip 320 -First 85; Get-Content hub/server.mjs | Select-Object -First 75; Get-Content hub/server.mjs | Select-Object -Skip 350 -First 55, +1 more
+
+$
+Bash
+x6
+/
+Get-Content hub/storage/migrations.mjs -First 24; Get-Content hub/platform/action-contract.mjs -First 80; rg -n "function transaction|const transaction|nowIso" hub/platform/c2-shadow.mjs, rg -n "inventoryDb|createC2ShadowService|const c2Shadow|handleApi" hub/server.mjs | Select-Object -First 50; Get-Content hub/server.mjs | Select-Object -Skip 75 -First 55, +4 more
+The storage layer is now in place and tested: files stream directly to disk (not base64), are signature-checked, size-limited, hash-deduplicated, path-safe, audited, and stored outside the code tree. Text assets have approval gating and usage history. I’m waiting on the dedicated UI implementation pass, then it goes through a separate visual evaluation before deployment.
+
+MD
+
+
+$
+Bash
+x4
+/
+git status --short; if(Test-Path hub/public/content-library.js){ Get-Item hub/public/content-library.js | Select-Object Length,LastWriteTime }, Get-Item hub/public/index.html,hub/public/styles.css -ErrorAction SilentlyContinue | Select-Object Name,Length,LastWriteTime; Get-Item hub/public/content-library.js -ErrorAction SilentlyContinue | Select-Object Name,Length,LastWriteTime, +2 more
+what else?
+
+TXT
+10:53:43 AM
+U
+No file chosen

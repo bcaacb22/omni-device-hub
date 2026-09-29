@@ -55,8 +55,14 @@ against live production state. Three statuses: [x] done & verified · [~] in pro
 - [x] Agent proven reachable from Telegram + ask-box (grounded, states its envelope)
 - [ ] Unibox flesh: conversation click-through hardening, filters (all/unread/needs-reply/
       priority), stages, notes, approve-and-send flow in-GUI (era-1 items, re-based)
-- [ ] Quick/stored messages library (era-1 "quick and stored messages" — still open)
-- [ ] Follow-ups: durable model, schedules, cancel-on-reply, overdue queue (era-1 open)
+- [x] Quick/stored messages: **managed response library live** (09ac369, a041700) —
+      team/personal persistent templates, slash shortcuts w/ collision refusal, safe
+      variables, use tracking, create/edit/deactivate; non-sending live acceptance passed
+- [x] Follow-ups: durable model, schedule/replace/cancel, stop-on-reply, due/overdue
+      queue with red indicators in inbox (0d6d303). Remaining: AI-draft mode,
+      business-hour rules, max attempts, controlled auto-send (gated decision)
+- [ ] Surface response library + follow-up queue in the NEW GUI (built into /console
+      inbox.js; port to next.html Unibox station)
 - [ ] Admin lens: Users/Roles/Audit/Settings + **Mechanical Maintenance** (3rd-class
       escalations land here pre-diagnosed with workup)
 - [ ] Owner lens build (see §0)
@@ -68,8 +74,11 @@ against live production state. Three statuses: [x] done & verified · [~] in pro
 - [x] **15 extraction bundles located & safe**: worker-1 `/srv/redroid/duoplus-extracts/`
       (A1,A2,A4–A9,A13–A17,A19–A21; ~1.3GB); catalog + checksums in archive-legacy
       `.tmp/duoplus-migration-catalog.json`; A2–A9 TikTok-authenticated per catalog,
-      A5 also IG (@meetspeedyy); A3/A10/A11/A12/A18 absent — confirm whether never
-      extracted or lost (era-1 sprint log claimed 18; verify against bundles on disk)
+      A5 also IG (@meetspeedyy). A3 EXCLUDED — account banned (per 8/28 sprint log,
+      not lost). A10–A21 awaited DuoPlus refund/reactivation; A13+ later extracted.
+      Open question: A10/A11/A12/A18 not on disk despite A10/A11 extraction activity
+      in the logs. Known issue: A5 proxy passes server-side check but fails through
+      Android — documented, fail-closed.
 - [ ] Pull bundles + catalog into durable C:\Omni storage (off the worker's /srv)
 - [ ] Register bundles as first-class Account Profiles (encrypted store, manifest, checksums)
 - [ ] UID/ownership/SELinux validation on restore
