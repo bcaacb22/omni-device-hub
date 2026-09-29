@@ -145,11 +145,13 @@
       <button class="stepbtn on" data-m="devices">Devices</button>
       <button class="stepbtn" data-m="proxies">Proxies</button>
       <button class="stepbtn" data-m="accounts">Accounts</button>
+      <button class="stepbtn" data-m="profiles">Profiles</button>
       <button class="stepbtn" data-m="assigns">Assignments</button>
     </div>
     <div id="m-devices"></div>
     <div id="m-proxies" style="display:none"></div>
     <div id="m-accounts" style="display:none"></div>
+    <div id="m-profiles" style="display:none"></div>
     <div id="m-assigns" style="display:none"></div>
     <div id="maintMsg" style="margin-top:12px;font-size:13px;color:var(--g)"></div>
   </section>
@@ -637,14 +639,14 @@
   document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
     maintTab = b.dataset.m;
     document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b));
-    ['devices','proxies','accounts','assigns'].forEach(k => { $('#m-' + k).style.display = k === maintTab ? 'block' : 'none'; });
+    ['devices','proxies','accounts','profiles','assigns'].forEach(k => { $('#m-' + k).style.display = k === maintTab ? 'block' : 'none'; });
     renderMaint();
   });
   function say(m, bad) { const el = $('#maintMsg'); el.textContent = m; el.style.color = bad ? 'var(--red)' : 'var(--g)'; setTimeout(() => { if (el.textContent === m) el.textContent = ''; }, 6000); }
   function esc(s) { return String(s ?? '').replace(/</g, '&lt;'); }
 
   function loadMaint(sub) {
-    if (sub) { maintTab = sub; document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x.dataset.m === sub)); ['devices','proxies','accounts','assigns'].forEach(k => { $('#m-' + k).style.display = k === maintTab ? 'block' : 'none'; }); }
+    if (sub) { maintTab = sub; document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x.dataset.m === sub)); ['devices','proxies','accounts','profiles','assigns'].forEach(k => { $('#m-' + k).style.display = k === maintTab ? 'block' : 'none'; }); }
     go('maint');
     renderMaint();
   }
@@ -652,7 +654,7 @@
   function renderMaint() {
     const inv = state.inventory;
     if (!inv) { $('#m-devices').innerHTML = '<div class="empty">Inventory not loaded.</div>'; return; }
-    const devices = inv.devices || [], proxies = inv.proxies || [], accounts = inv.accounts || [], assigns = activeAssignments(inv);
+    const devices = inv.devices || [], proxies = inv.proxies || [], accounts = inv.accounts || [], assigns = activeAssignments(inv), profiles = inv.profiles || [];
 
     $('#m-devices').innerHTML = `<div class="panel" style="background:var(--card);border:1px solid var(--line);border-radius:10px">
       <div style="display:flex;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line)"><b style="font-size:13px">Devices (${devices.length})</b><button class="b1" id="syncDev">Sync devices</button></div>
@@ -702,6 +704,55 @@
     };
     $('#acctPreview').onclick = doAcctImport(false);
     $('#acctCommit').onclick = doAcctImport(true);
+
+    // ---- PROFILES: chamber a bullet. Load = connect this account now. ----
+    const VESSEL_TT = '2024204030';
+    const profRows = profiles.slice().sort((a, b) => {
+      const f = p => { const v = String((p.metadata || {}).tiktokVersionCode || ''); return v === VESSEL_TT ? 0 : 1; };
+      return f(a) - f(b) || String(a.sourceLabel).localeCompare(String(b.sourceLabel), undefined, { numeric: true });
+    });
+    $('#m-profiles').innerHTML = `<div class="panel" style="background:var(--card);border:1px solid var(--line);border-radius:10px">
+      <div style="padding:12px 16px;border-bottom:1px solid var(--line)">
+        <b style="font-size:13px">Profiles (${profiles.length})</b>
+        <span style="color:var(--dim);font-size:12px;margin-left:8px">Each is a logged-in account. <b>Connect</b> chambers it into the vessel — the vessel holds one at a time, so connecting switches who is live.</span>
+      </div>
+      ${profRows.map(p => {
+        const acct = accounts.find(a => String(a.id) === String(p.accountId));
+        const proxy = proxies.find(x => String(x.id) === String(p.preferredProxyId));
+        const ttVer = String((p.metadata || {}).tiktokVersionCode || '');
+        const fits = ttVer === VESSEL_TT;
+        const isLoaded = p.status === 'loaded';
+        const st = isLoaded ? ['ok', 'live now']
+          : (!fits ? ['off', 'wrong app version']
+          : (['blocked', 'error'].includes(p.status) ? ['warn', p.status] : ['warn', p.status || 'idle']));
+        return `<div style="display:flex;gap:10px;align-items:center;padding:9px 16px;border-bottom:1px solid #161c27;font-size:13px">
+          <b style="min-width:46px">${esc(p.sourceLabel)}</b>
+          <b style="min-width:150px">${esc(acct ? (acct.username || acct.id) : '— unlinked —')}</b>
+          <span style="color:var(--dim);min-width:150px">${esc(proxy ? `${proxy.host}:${proxy.port}` : 'no proxy')}</span>
+          <span class="s ${st[0]}">${esc(st[1])}</span>
+          ${fits
+            ? `<button class="${isLoaded ? 'b2' : 'b1'}" data-load="${p.id}" data-lbl="${esc(p.sourceLabel)}" style="margin-left:auto" ${isLoaded ? 'disabled' : ''}>${isLoaded ? 'Live' : 'Connect'}</button>`
+            : `<span style="margin-left:auto;color:var(--faint);font-size:12px">needs TikTok ${esc(ttVer || '?')}</span>`}
+        </div>`;
+      }).join('') || '<div class="empty">No profiles registered.</div>'}
+    </div>`;
+    $('#m-profiles').querySelectorAll('[data-load]').forEach(b => b.onclick = async () => {
+      const dev = devices.find(d => d.status !== 'retired');
+      if (!dev) return say('No device to load into.', true);
+      b.disabled = true; const was = b.textContent; b.textContent = 'Connecting…';
+      say(`Chambering ${b.dataset.lbl}… app is restarting, this takes about a minute.`);
+      try {
+        await api('/api/inventory/profiles/' + b.dataset.load + '/load', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ deviceId: +dev.id, override: true })
+        });
+        say(`${b.dataset.lbl} connected. Messages sync within a couple of minutes.`);
+        await loadOverview(); renderMaint(); renderHub();
+      } catch (e) {
+        say(`Connect failed: ${e.message}`, true);
+        b.disabled = false; b.textContent = was;
+      }
+    });
 
     $('#m-assigns').innerHTML = `<div class="panel" style="background:var(--card);border:1px solid var(--line);border-radius:10px">
       <div style="padding:12px 16px;border-bottom:1px solid var(--line)"><b style="font-size:13px">Assignments (${assigns.length} active)</b></div>
