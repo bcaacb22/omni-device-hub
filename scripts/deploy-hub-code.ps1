@@ -3,15 +3,20 @@
 # install-hub.sh keeps the existing /var/lib/omni-hub data when the payload has no
 # data/ directory, so this path never copies the inventory encryption key again.
 
+param(
+    [string]$Instance = 'omni-android-worker-1',
+    [string]$Zone = 'us-east1-b'
+)
+
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 # pscp --recurse names the remote directory after the local one and needs the parent
 # to exist, so stage under a fixed folder name and copy into /tmp/.
 $staging = Join-Path $env:TEMP 'omni-hub-code'
-$zone = 'us-east1-b'
 $project = 'project-23e647c6-9f3e-44dd-bd5'
-$instance = 'omni-android-worker-1'
+$instance = $Instance
+$zone = $Zone
 
 if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
 New-Item -ItemType Directory -Path $staging | Out-Null
