@@ -35,24 +35,33 @@ fi
 if command -v cloudflared >/dev/null 2>&1; then
   echo "CLOUDFLARED_ALREADY_PRESENT=$(cloudflared --version | awk '{print $3}')"
 else
+  # Architecture-aware asset: x86_64 -> amd64, aarch64 -> arm64. The ARM vessel
+  # host runs the same tunnel as the x86 host.
+  case "$(uname -m)" in
+    x86_64)  CF_ARCH=amd64 ;;
+    aarch64) CF_ARCH=arm64 ;;
+    *) fail "unsupported_arch:$(uname -m)" ;;
+  esac
   workdir=$(mktemp -d)
   trap 'rm -rf "$workdir"' EXIT
-  python3 - "$workdir/release.env" <<'PY'
-import json, re, sys, urllib.request
+  CF_ARCH=$CF_ARCH python3 - "$workdir/release.env" <<'PY'
+import json, os, re, sys, urllib.request
 url = 'https://api.github.com/repos/cloudflare/cloudflared/releases/latest'
 with urllib.request.urlopen(url, timeout=30) as response:
     release = json.load(response)
 tag = release['tag_name']
-match = re.search(r'^cloudflared-linux-amd64:\s*([0-9a-f]{64})$', release.get('body', ''), re.M)
+arch = os.environ['CF_ARCH']
+pattern = rf'^cloudflared-linux-{arch}:\s*([0-9a-f]{{64}})$'
+match = re.search(pattern, release.get('body', ''), re.M)
 if not match:
-    raise SystemExit('checksum_missing_from_release')
+    raise SystemExit(f'checksum_missing_from_release:{arch}')
 with open(sys.argv[1], 'w', encoding='utf-8') as output:
     output.write(f'VERSION={tag}\nSHA256={match.group(1)}\n')
 PY
   # shellcheck disable=SC1090
   source "$workdir/release.env"
   curl -fsSL --retry 3 -o "$workdir/cloudflared" \
-    "https://github.com/cloudflare/cloudflared/releases/download/${VERSION}/cloudflared-linux-amd64" \
+    "https://github.com/cloudflare/cloudflared/releases/download/${VERSION}/cloudflared-linux-${CF_ARCH}" \
     || fail cloudflared_download
   echo "$SHA256  $workdir/cloudflared" | sha256sum -c - >/dev/null || fail cloudflared_checksum
   sudo install -o root -g root -m 0755 "$workdir/cloudflared" /usr/local/bin/cloudflared
@@ -78,14 +87,18 @@ sudo systemctl enable omni-hub-gateway.service realomni-cloudflared.service real
 sudo systemctl restart omni-hub-gateway.service
 
 waited=0
-while ! curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:3037/; do
-  status=$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3037/ || true)
+# `/` serves the console shell publicly (200) by design — the authenticated
+# boundary is the API. Probe /api/overview, which must 401 without a session
+# token. This mirrors scripts/worker/realomni-public-health.sh; probing `/`
+# here once caused a 60s gateway restart-loop (see that script's history).
+while ! curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:3037/api/overview; do
+  status=$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3037/api/overview || true)
   [ "$status" = 401 ] && break
   sleep 2
   waited=$((waited + 2))
   [ "$waited" -lt 30 ] || fail gateway_not_ready
 done
-status=$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3037/ || true)
+status=$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:3037/api/overview || true)
 [ "$status" = 401 ] || fail gateway_not_protected
 echo "GATEWAY_UNAUTHENTICATED_STATUS=$status"
 

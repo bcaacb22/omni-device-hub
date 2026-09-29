@@ -41,8 +41,16 @@ echo "PAYLOAD_DIR=$PAYLOAD_DIR"
 
 command -v adb >/dev/null 2>&1 || fail "adb_missing_on_worker"
 echo "ADB_PATH=$(command -v adb)"
-echo "ARCH=$(uname -m)"
-[ "$(uname -m)" = x86_64 ] || fail "unsupported_arch"
+ARCH=$(uname -m)
+echo "ARCH=$ARCH"
+# Node dist naming per architecture. ARM64 is a first-class target: the ARM
+# vessel host (worker-2) runs the same hub as the x86 host (provision-arm-worker.sh
+# documents why ARM is required for the phones; the brain lives with the body).
+case "$ARCH" in
+  x86_64)  NODE_ARCH=linux-x64 ;;
+  aarch64) NODE_ARCH=linux-arm64 ;;
+  *) fail "unsupported_arch:$ARCH" ;;
+esac
 
 # ---------------------------------------------------------------- Node.js 24
 
@@ -60,7 +68,7 @@ node_ok() {
 if node_ok /usr/local/bin/node; then
   echo "NODE_ALREADY_PRESENT=$(/usr/local/bin/node --version)"
 else
-  tarball="node-v${NODE_VERSION}-linux-x64.tar.xz"
+  tarball="node-v${NODE_VERSION}-${NODE_ARCH}.tar.xz"
   workdir=$(mktemp -d)
   trap 'rm -rf "$workdir"' EXIT
   echo "NODE_DOWNLOADING=v${NODE_VERSION}"
@@ -74,8 +82,8 @@ else
   sudo mkdir -p "$NODE_PREFIX"
   sudo tar -xJf "$workdir/$tarball" -C "$NODE_PREFIX"
   for binary in node npm npx; do
-    if [ -e "$NODE_PREFIX/node-v${NODE_VERSION}-linux-x64/bin/$binary" ]; then
-      sudo ln -sfn "$NODE_PREFIX/node-v${NODE_VERSION}-linux-x64/bin/$binary" "/usr/local/bin/$binary"
+    if [ -e "$NODE_PREFIX/node-v${NODE_VERSION}-${NODE_ARCH}/bin/$binary" ]; then
+      sudo ln -sfn "$NODE_PREFIX/node-v${NODE_VERSION}-${NODE_ARCH}/bin/$binary" "/usr/local/bin/$binary"
     fi
   done
   node_ok /usr/local/bin/node || fail "node_install_verification_failed"
