@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RealOmni — Work</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/clerk-auth.css?v=1">
+<script src="/clerk-auth.js?v=2"></script>
+<script src="/device-view.js?v=3"></script>
+<style>
+  :root { --g:#34d399; --amber:#f5a623; --red:#f05252; --bg:#0c0f14; --card:#12161e; --line:#1f2633; --tx:#e8ebf0; --dim:#8b93a3; --faint:#5c6575; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--tx); font-family:'Outfit',system-ui,sans-serif; font-size:14px; }
+  button { font-family:inherit; }
+  .top { display:flex; align-items:center; padding:12px 24px; border-bottom:1px solid var(--line); gap:16px; position:sticky; top:0; background:var(--bg); z-index:5; }
+  .logo { font-weight:700; font-size:16px; }
+  .logo b { color:var(--g); }
+  .steps { display:flex; gap:4px; margin-left:24px; }
+  .stepbtn { padding:7px 16px; border-radius:8px; font-size:13px; font-weight:500; color:var(--dim); cursor:pointer; border:1px solid transparent; background:none; }
+  .stepbtn:hover { background:var(--card); color:var(--tx); }
+  .stepbtn.on { background:var(--card); color:var(--tx); border-color:var(--line); font-weight:600; }
+  .stepbtn .n { font-size:10px; color:var(--faint); margin-right:6px; }
+  .sys { margin-left:auto; font-size:12.5px; color:var(--dim); display:flex; align-items:center; gap:8px; }
+  .pip { width:8px; height:8px; border-radius:50%; background:var(--g); }
+  .pip.warn { background:var(--amber); } .pip.bad { background:var(--red); }
+  main { max-width:1280px; margin:0 auto; padding:22px 24px 80px; }
+  .view { display:none; } .view.on { display:block; }
+  h1 { font-size:19px; font-weight:600; margin-bottom:3px; }
+  .sub { color:var(--dim); font-size:13px; margin-bottom:18px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card .k { font-size:11.5px; color:var(--faint); text-transform:uppercase; letter-spacing:.06em; }
+  .card .v { font-size:22px; font-weight:600; margin-top:4px; }
+  .card .v.good { color:var(--g); } .card .v.warn { color:var(--amber); }
+  .prob { background:var(--card); border:1px solid var(--line); border-left:3px solid var(--amber); border-radius:10px; padding:12px 16px; margin-bottom:8px; font-size:13px; }
+  .prob.crit { border-left-color:var(--red); }
+  .prob .t { font-weight:600; }
+  .prob .d { color:var(--dim); margin-top:3px; font-size:12.5px; line-height:1.5; }
+  .prob .acts { margin-top:8px; display:flex; gap:8px; }
+  .b1 { border:none; background:var(--g); color:#04140a; font-weight:600; font-size:12.5px; padding:7px 16px; border-radius:8px; cursor:pointer; }
+  .b1:disabled { opacity:.5; cursor:default; }
+  .b2 { border:1px solid var(--line); background:none; color:var(--dim); font-weight:500; font-size:12.5px; padding:7px 16px; border-radius:8px; cursor:pointer; }
+  .b2:hover { color:var(--tx); border-color:#2c3648; }
+  .okline { color:var(--dim); font-size:13px; padding:14px 0; }
+  /* unibox */
+  .ulist { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  @media (max-width:900px){ .ulist { grid-template-columns:1fr; } }
+  .conv { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:13px 15px; cursor:pointer; }
+  .conv:hover { border-color:#2c3648; }
+  .conv .r1 { display:flex; align-items:baseline; gap:8px; }
+  .conv .who { font-weight:600; font-size:13.5px; }
+  .conv .when { margin-left:auto; font-size:11.5px; color:var(--faint); }
+  .conv .acct { font-size:11px; color:var(--faint); }
+  .conv .msg { color:var(--dim); font-size:12.5px; margin-top:5px; line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  /* account picker */
+  .alist { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:10px; }
+  .apick { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; cursor:pointer; text-align:left; color:inherit; }
+  .apick:hover { border-color:var(--g); }
+  .apick.busy { opacity:.55; cursor:default; } .apick.busy:hover { border-color:var(--line); }
+  .apick .h { font-weight:600; font-size:14px; }
+  .apick .m { font-size:12px; color:var(--dim); margin-top:4px; line-height:1.5; }
+  .apick .s { font-size:11px; margin-top:6px; }
+  .s.ok { color:var(--g); } .s.warn { color:var(--amber); } .s.off { color:var(--faint); }
+  /* device */
+  .devwrap { display:grid; grid-template-columns:minmax(320px,420px) 1fr; gap:18px; align-items:start; }
+  @media (max-width:900px){ .devwrap { grid-template-columns:1fr; } }
+  .screen { background:#000; border:1px solid var(--line); border-radius:12px; overflow:hidden; position:relative; }
+  .screen canvas { width:100%; display:block; touch-action:none; }
+  .screen .status { position:absolute; top:8px; left:10px; font-size:11px; color:#9aa3b2; background:rgba(0,0,0,.55); padding:3px 8px; border-radius:6px; }
+  .devinfo { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .devinfo h2 { font-size:16px; font-weight:600; margin-bottom:4px; }
+  .devinfo .meta { font-size:12.5px; color:var(--dim); line-height:1.7; }
+  .devinfo .tools { margin-top:14px; display:flex; gap:8px; flex-wrap:wrap; }
+  .ask { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-top:16px; }
+  .ask h3 { font-size:13px; font-weight:600; margin-bottom:8px; }
+  .askrow { display:flex; gap:8px; }
+  .ask input { flex:1; background:#0c0f14; border:1px solid var(--line); border-radius:8px; color:var(--tx); font-family:inherit; font-size:13.5px; padding:10px 12px; }
+  .ask input:focus { outline:none; border-color:#2c3648; }
+  .ask .reply { margin-top:10px; font-size:13px; color:var(--dim); line-height:1.55; white-space:pre-wrap; }
+  .empty { color:var(--faint); font-size:13px; padding:30px 0; text-align:center; }
+  .footerhint { position:fixed; bottom:0; left:0; right:0; background:var(--bg); border-top:1px solid var(--line); padding:10px 24px; font-size:12px; color:var(--faint); display:flex; gap:20px; }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="logo">Real<b>Omni</b></div>
+  <div class="steps">
+    <button class="stepbtn on" data-s="overview"><span class="n">1</span>Overview</button>
+    <button class="stepbtn" data-s="unibox"><span class="n">2</span>Messages</button>
+    <button class="stepbtn" data-s="accounts"><span class="n">3</span>Pick an account</button>
+    <button class="stepbtn" data-s="device"><span class="n">4</span>Work the phone</button>
+  </div>
+  <div class="sys"><span class="pip" id="sysPip"></span><span id="sysText">Connecting…</span></div>
+</div>
+
+<main>
+  <!-- STATION 1: overview + problems -->
+  <section class="view on" id="s-overview">
+    <h1 id="greet">Welcome.</h1>
+    <div class="sub" id="greetSub">Loading system state…</div>
+    <div class="cards" id="statCards"></div>
+    <h1 style="font-size:15px;margin:14px 0 10px">Needs attention</h1>
+    <div id="problems"><div class="empty">Checking…</div></div>
+    <div style="margin-top:22px"><button class="b1" id="goUnibox">Go to messages →</button></div>
+  </section>
+
+  <!-- STATION 2: unibox -->
+  <section class="view" id="s-unibox">
+    <h1>Messages</h1>
+    <div class="sub">Every conversation from every account, newest first. Click one to open it on the phone.</div>
+    <div style="margin-bottom:12px;display:flex;gap:8px">
+      <button class="b2" id="refreshConv">Refresh</button>
+    </div>
+    <div class="ulist" id="convList"><div class="empty">Loading conversations…</div></div>
+  </section>
+
+  <!-- STATION 3: account picker -->
+  <section class="view" id="s-accounts">
+    <h1>Pick an account to work on</h1>
+    <div class="sub">One account, one phone, one operator at a time. Everything else — scrolling, posting, comments — happens on the device itself.</div>
+    <div class="alist" id="acctList"><div class="empty">Loading accounts…</div></div>
+  </section>
+
+  <!-- STATION 4: live device -->
+  <section class="view" id="s-device">
+    <h1 id="devTitle">Work the phone</h1>
+    <div class="sub" id="devSub">Pick an account first.</div>
+    <div class="devwrap">
+      <div class="screen">
+        <canvas id="devCanvas" width="540" height="1170"></canvas>
+        <div class="status" id="devStatus">idle</div>
+      </div>
+      <div>
+        <div class="devinfo">
+          <h2 id="devName">—</h2>
+          <div class="meta" id="devMeta"></div>
+          <div class="tools">
+            <button class="b2" id="devHome">Home</button>
+            <button class="b2" id="devBack">Back</button>
+            <button class="b2" id="devApp">Open app</button>
+            <button class="b2" id="devStop">Stop stream</button>
+          </div>
+        </div>
+        <div class="ask">
+          <h3>Ask for anything</h3>
+          <div class="askrow">
+            <input id="askInput" placeholder="e.g. “open TikTok and check the notifications on this account”">
+            <button class="b1" id="askBtn">Ask</button>
+          </div>
+          <div class="reply" id="askReply"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="footerhint">
+  <span>Messaging at mass, in the Unibox.</span>
+  <span>Everything else on the device — individualized, one at a time.</span>
+  <span style="margin-left:auto">Problems you can't fix land here pre-diagnosed.</span>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const state = { inventory: null, overview: null, deviceView: null, selected: null };
+
+  // ---- station switching ----
+  function go(name) {
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 's-' + name));
+    document.querySelectorAll('.stepbtn').forEach(b => b.classList.toggle('on', b.dataset.s === name));
+    if (name === 'unibox') loadConversations();
+    if (name === 'accounts') loadAccounts();
+  }
+  document.querySelectorAll('.stepbtn').forEach(b => b.onclick = () => go(b.dataset.s));
+  $('#goUnibox').onclick = () => go('unibox');
+
+  // ---- api helper (clerk-auth.js wraps fetch with the session token) ----
+  async function api(path, opts) {
+    const res = await fetch(path, opts);
+    if (!res.ok) throw new Error(path + ' → ' + res.status);
+    return res.json();
+  }
+
+  // ---- STATION 1: overview ----
+  async function loadOverview() {
+    let inv = null, ov = null;
+    try { inv = await api('/api/inventory'); } catch (e) { console.warn(e); }
+    try { ov = await api('/api/overview'); } catch (e) { console.warn(e); }
+    state.inventory = inv; state.overview = ov;
+    renderOverview();
+  }
+
+  function activeAssignments(inv) {
+    return (inv && inv.assignments || []).filter(a => a.active);
+  }
+
+  function renderOverview() {
+    const inv = state.inventory, ov = state.overview;
+    if (!inv && !ov) {
+      $('#sysPip').className = 'pip bad';
+      $('#sysText').textContent = 'Cannot reach the system';
+      $('#greetSub').textContent = 'The hub is not responding. This page will retry when you refresh.';
+      $('#problems').innerHTML = '<div class="prob crit"><div class="t">Hub unreachable</div><div class="d">/api/inventory and /api/overview both failed. Check the tunnel, then refresh.</div></div>';
+      return;
+    }
+    const assigns = activeAssignments(inv);
+    const devices = (inv && inv.devices) || [];
+    const online = devices.filter(d => d.status === 'online');
+    const accounts = (inv && inv.accounts) || [];
+    const proxies = (inv && inv.proxies) || [];
+    const deadProxies = proxies.filter(p => p.status && !['healthy','active','unknown'].includes(p.status));
+    const adbReady = !!(ov && ov.adb && ov.adb.ready);
+
+    $('#greet').textContent = 'System overview';
+    $('#sysPip').className = 'pip' + (deadProxies.length || !adbReady ? ' warn' : '');
+    $('#sysText').textContent = deadProxies.length ? deadProxies.length + ' item(s) need attention' : 'Everything is running normally';
+    $('#greetSub').textContent = online.length + ' of ' + devices.length + ' phones online · ' + assigns.length + ' active account assignments';
+
+    $('#statCards').innerHTML = [
+      ['Phones online', online.length + '/' + devices.length, online.length ? 'good' : 'warn'],
+      ['Accounts', accounts.length, ''],
+      ['Proxies', (proxies.length - deadProxies.length) + '/' + proxies.length, deadProxies.length ? 'warn' : 'good'],
+      ['Device controls', adbReady ? 'ready' : 'not running', adbReady ? 'good' : 'warn'],
+    ].map(([k, v, c]) => `<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join('');
+
+    // Problems: derived from real state, plain words, with a next step.
+    const probs = [];
+    if (!adbReady) probs.push({ t: 'Device controls are not running', d: 'The hub cannot talk to phones right now. Loops are attempting recovery; if this persists an admin will see it in Mechanical Maintenance.', crit: true });
+    for (const p of deadProxies) probs.push({ t: 'Proxy ' + (p.label || p.id || '?') + ' is ' + (p.status || 'unhealthy'), d: 'Accounts bound to it may be offline. The system rotates spares automatically; remove or replace it from the Proxies rail if it stays down.' });
+    const offline = devices.filter(d => d.status !== 'online' && d.status !== 'retired');
+    if (offline.length && devices.length) probs.push({ t: offline.length + ' phone(s) offline', d: offline.slice(0, 4).map(d => d.displayName || d.adbSerial || d.id).join(', ') + (offline.length > 4 ? '…' : '') });
+    const stale = accounts.filter(a => a.status === 'active' && !a.androidSessionConfirmed && (a.loginVerificationRequired || a.hasCredentials));
+    for (const a of stale.slice(0, 5)) probs.push({ t: (a.username || a.id) + ' needs a re-login', d: 'Pick it below and log in on the device — takes about a minute.', act: () => { go('accounts'); } });
+
+    $('#problems').innerHTML = probs.length
+      ? probs.map((p, i) => `<div class="prob ${p.crit ? 'crit' : ''}"><div class="t">${p.t}</div><div class="d">${p.d}</div>${p.act ? `<div class="acts"><button class="b1" data-p="${i}">Take me there</button></div>` : ''}</div>`).join('')
+      : '<div class="okline">Nothing needs you right now. The system maintains itself.</div>';
+    document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => probs[+b.dataset.p].act && probs[+b.dataset.p].act());
+  }
+
+  // ---- STATION 2: unibox ----
+  async function loadConversations() {
+    const list = $('#convList');
+    list.innerHTML = '<div class="empty">Loading conversations…</div>';
+    const out = [];
+    for (const [platform, path] of [['TikTok', '/api/platforms/tiktok/conversations'], ['Instagram', '/api/platforms/instagram/conversations']]) {
+      try {
+        const data = await api(path);
+        for (const c of (data.conversations || [])) out.push({ platform, c });
+      } catch (e) { /* platform adapter not live — honest silence, not an error card */ }
+    }
+    out.sort((a, b) => new Date(b.c.updatedAt || b.c.lastMessageAt || 0) - new Date(a.c.updatedAt || a.c.lastMessageAt || 0));
+    if (!out.length) { list.innerHTML = '<div class="empty">No live conversations right now. New ones appear here as they arrive.</div>'; return; }
+    list.innerHTML = out.slice(0, 60).map(({ platform, c }, i) => {
+      const who = c.participant?.username || c.participantName || c.username || 'Unknown';
+      const last = (c.lastMessage?.text || c.lastMessageText || c.preview || '').replace(/</g, '&lt;');
+      const when = c.updatedAt || c.lastMessageAt || '';
+      const acct = c.accountUsername || c.accountId || '';
+      return `<div class="conv" data-i="${i}"><div class="r1"><span class="who">@${who.replace(/</g,'&lt;')}</span><span class="acct">${platform}${acct ? ' · ' + acct : ''}</span><span class="when">${when ? new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span></div><div class="msg">${last}</div></div>`;
+    }).join('');
+    list.querySelectorAll('.conv').forEach(el => el.onclick = () => {
+      const item = out[+el.dataset.i];
+      // find the account, then take the operator to the device with it
+      const acct = (state.inventory?.accounts || []).find(a => a.username === item.c.accountUsername || String(a.id) === String(item.c.accountId));
+      if (acct) { selectAccount(acct); } else { go('accounts'); }
+    });
+  }
+  $('#refreshConv').onclick = loadConversations;
+
+  // ---- STATION 3: account picker ----
+  async function loadAccounts() {
+    if (!state.inventory) await loadOverview();
+    const inv = state.inventory;
+    const list = $('#acctList');
+    const accounts = (inv && inv.accounts) || [];
+    if (!accounts.length) { list.innerHTML = '<div class="empty">No accounts in inventory yet.</div>'; return; }
+    const assigns = activeAssignments(inv);
+    list.innerHTML = accounts.map((a, i) => {
+      const asg = assigns.find(x => String(x.accountId) === String(a.id));
+      const dev = asg ? (inv.devices || []).find(d => String(d.id) === String(asg.deviceId)) : null;
+      const session = a.androidSessionConfirmed ? 'session confirmed' : (a.hasCredentials ? 'login verification required' : 'no credentials');
+      const busy = asg && asg.lockedBy && asg.lockedBy !== 'me';
+      const devOnline = dev && dev.status === 'online';
+      return `<button class="apick ${busy ? 'busy' : ''}" data-i="${i}" ${busy ? 'disabled' : ''}>
+        <div class="h">${a.username || a.id}</div>
+        <div class="m">${a.platform || '?'}${dev ? ' · phone: ' + (dev.displayName || dev.adbSerial || dev.id) : ' · no phone assigned'}</div>
+        <div class="s ${devOnline ? 'ok' : (dev ? 'warn' : 'off')}">${busy ? 'in use by another operator' : (dev ? (devOnline ? 'phone ready — click to work' : 'phone offline') : 'needs a phone assignment')}</div>
+      </button>`;
+    }).join('');
+    list.querySelectorAll('.apick:not(.busy)').forEach(el => el.onclick = () => selectAccount(accounts[+el.dataset.i]));
+  }
+
+  // ---- STATION 4: live device ----
+  function selectAccount(acct) {
+    state.selected = acct;
+    const inv = state.inventory;
+    const asg = activeAssignments(inv).find(x => String(x.accountId) === String(acct.id));
+    const dev = asg ? (inv.devices || []).find(d => String(d.id) === String(asg.deviceId)) : null;
+    go('device');
+    $('#devTitle').textContent = acct.username || String(acct.id);
+    $('#devSub').textContent = dev ? 'Live phone below — scroll, post, reply to comments, everything you normally do. This screen is the phone.' : 'No phone assigned to this account yet — ask an admin to assign one (Assignments).';
+    $('#devName').textContent = dev ? (dev.displayName || dev.adbSerial || dev.id) : 'No device';
+    $('#devMeta').innerHTML = dev
+      ? `Platform: ${acct.platform || '?'}<br>Session: ${acct.androidSessionConfirmed ? 'confirmed' : 'verification required'}<br>Proxy: bound to the profile — traffic exits where this identity lives.<br>Every action here is recorded with evidence.`
+      : 'This account has no active assignment.';
+    if (state.deviceView) { try { state.deviceView.stop(); } catch {} state.deviceView = null; }
+    if (!dev) { $('#devStatus').textContent = 'no device'; return; }
+    startStream(dev);
+  }
+
+  async function startStream(dev) {
+    const deviceId = dev.id;
+    $('#devStatus').textContent = 'connecting…';
+    try {
+      const view = new DeviceView({ deviceId, canvas: $('#devCanvas'), onStatus: s => { $('#devStatus').textContent = s; } });
+      state.deviceView = view;
+      await view.start({ width: 540, bitrate: 2000000 });
+    } catch (e) {
+      $('#devStatus').textContent = 'stream failed: ' + (e.message || e);
+    }
+  }
+  $('#devStop').onclick = () => { if (state.deviceView) { try { state.deviceView.stop(); } catch {} state.deviceView = null; $('#devStatus').textContent = 'stopped'; } };
+  $('#devHome').onclick = () => adbTap('home');
+  $('#devBack').onclick = () => adbTap('back');
+  async function adbTap(key) {
+    const dev = currentDevice(); if (!dev) return;
+    try { await api('/api/adb/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ serial: dev.adbSerial || dev.id, action: key }) }); }
+    catch (e) { $('#devStatus').textContent = 'key failed: ' + e.message; }
+  }
+  $('#devApp').onclick = async () => {
+    const dev = currentDevice(); const acct = state.selected; if (!dev || !acct) return;
+    const pkg = (acct.platform || '').toLowerCase().includes('tiktok') ? 'com.zhiliaoapp.musically' : 'com.instagram.android';
+    $('#devStatus').textContent = 'opening app (launch gate)…';
+    try { await api(`/api/inventory/devices/${encodeURIComponent(dev.id)}/apps/${encodeURIComponent(pkg)}/launch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); $('#devStatus').textContent = 'app launched'; }
+    catch (e) { $('#devStatus').textContent = 'launch blocked: ' + e.message; }
+  };
+  function currentDevice() {
+    if (!state.selected || !state.inventory) return null;
+    const asg = activeAssignments(state.inventory).find(x => String(x.accountId) === String(state.selected.id));
+    return asg ? (state.inventory.devices || []).find(d => String(d.id) === String(asg.deviceId)) : null;
+  }
+
+  // ---- ask box (agent liaison) ----
+  $('#askBtn').onclick = async () => {
+    const q = $('#askInput').value.trim(); if (!q) return;
+    $('#askReply').textContent = 'Thinking…';
+    $('#askBtn').disabled = true;
+    try {
+      const dev = currentDevice();
+      const res = await api('/api/agent/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: q, serial: dev ? (dev.adbSerial || String(dev.id)) : undefined }) });
+      $('#askReply').textContent = res.reply || res.answer || '(no answer)';
+    } catch (e) { $('#askReply').textContent = 'The agent could not be reached: ' + e.message; }
+    $('#askBtn').disabled = false;
+  };
+  $('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#askBtn').click(); });
+
+  // ---- boot ----
+  (async () => {
+    if (window.omniClerkReady) await window.omniClerkReady();
+    await loadOverview();
+    setInterval(() => { if (document.querySelector('#s-overview.on')) loadOverview(); }, 30000);
+  })();
+})();
+</script>
+</body>
+</html>
