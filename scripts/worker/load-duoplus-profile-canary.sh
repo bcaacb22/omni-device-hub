@@ -58,10 +58,24 @@ docker exec "$container" sync
 # container namespace used by restore, never through the host bind mount.
 # mktemp creates the backup with mode 0600 before any account bytes are written.
 checkpoint=$(mktemp "$checkpoint_root/${container}-pre-${profile_name}-${stamp}-XXXXXX.tar.gz")
-if ! docker exec "$container" tar -C /data -cf - "${paths[@]}" | gzip > "$checkpoint"; then
+# Live apps leave unix sockets/FIFOs in their data dirs (e.g. TikTok's
+# files/socket_pipe). Toybox tar cannot archive type 140000 and aborts the
+# whole capture. They are runtime IPC state, not account data: exclude them
+# from the checkpoint. Discovery runs per capture path inside the container;
+# the exclude list lives in the container's own tmp and is removed after.
+exclude_file=/data/local/tmp/omni-checkpoint-exclude-$$.txt
+if docker exec "$container" sh -c \
+  "find $(printf '/data/%s ' "${paths[@]}") \\( -type s -o -type p \\) 2>/dev/null | sed 's#^/data/##' > $exclude_file"; then
+  exclude_args=(-X "$exclude_file")
+else
+  exclude_args=()
+fi
+if ! docker exec "$container" tar -C /data "${exclude_args[@]}" -cf - "${paths[@]}" | gzip > "$checkpoint"; then
+  docker exec "$container" rm -f "$exclude_file" >/dev/null 2>&1 || true
   echo "FAILED=checkpoint_capture checkpoint=$checkpoint" >&2
   exit 1
 fi
+docker exec "$container" rm -f "$exclude_file" >/dev/null 2>&1 || true
 if ! checkpoint_members=$(gzip -dc "$checkpoint" | tar -tf -); then
   echo "FAILED=checkpoint_invalid checkpoint=$checkpoint" >&2
   exit 1
