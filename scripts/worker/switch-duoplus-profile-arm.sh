@@ -132,6 +132,27 @@ adb -s "$adb_serial" shell am force-stop com.instagram.android >/dev/null 2>&1 |
 sudo python3 "$GUARD" check "$vessel" "$proxy_host" "$proxy_port" || fail "host_guard_check"
 sudo "$READY" "$vessel" | grep -q '^OMNI_READY=1$' || fail "vessel_not_ready"
 
+# ------------------------------------------------- 4. bring the account live
+# Chambering is not the finish line. The swap force-stops both apps so they come
+# up clean through the freshly bound egress path — but nothing else ever launched
+# them, so a "loaded" profile sat with TikTok stopped and its message store frozen.
+# The account only collects while the app runs, so start it here, through the
+# enforced path, and prove the process actually came up before claiming success.
+launch_app() {
+  local package="$1" activity="$2"
+  adb -s "$adb_serial" shell am start -n "$package/$activity" >/dev/null 2>&1 || return 1
+  for _ in $(seq 1 30); do
+    sleep 2
+    [ -n "$(adb -s "$adb_serial" shell pidof "$package" 2>/dev/null | tr -d '\r')" ] && return 0
+  done
+  return 1
+}
+
+launch_app com.zhiliaoapp.musically com.ss.android.ugc.aweme.splash.SplashActivity
+tiktok_live=$?
+echo "TIKTOK_LAUNCH=$([ $tiktok_live -eq 0 ] && echo ok || echo failed)"
+echo "TIKTOK_PID=$(adb -s "$adb_serial" shell pidof com.zhiliaoapp.musically 2>/dev/null | tr -d '\r')"
+
 echo "PROFILE=$profile"
 echo "VESSEL=$vessel"
 echo "PROXY_ID=$proxy_id"
