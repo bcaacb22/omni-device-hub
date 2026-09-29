@@ -786,7 +786,7 @@ const httpServer = createServer(async (req, res) => {
       return res.end(content);
     } catch { res.writeHead(500); return res.end('Unable to load the Owner Room.'); }
   }
-  const requested = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
+  const requested = path === '/' ? 'index.html' : path === '/next' ? 'next.html' : path.replace(/^\/+/, '');
   const file = join(publicDir, requested);
   if (!file.startsWith(publicDir) || !existsSync(file)) {
     // SPA fallback: unknown extension-less paths (e.g. /sign-up left over from
