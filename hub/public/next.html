@@ -79,6 +79,22 @@
   .ask input { flex:1; background:#0c0f14; border:1px solid var(--line); border-radius:8px; color:var(--tx); font-family:inherit; font-size:13.5px; padding:10px 12px; }
   .ask input:focus { outline:none; border-color:#2c3648; }
   .ask .reply { margin-top:10px; font-size:13px; color:var(--dim); line-height:1.55; white-space:pre-wrap; }
+  /* conversation thread (opened from the Unibox) */
+  .backrow { margin-bottom:12px; }
+  .thead { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  .thead .peer { font-size:19px; font-weight:600; }
+  .thead .ctx { font-size:12px; color:var(--faint); }
+  .thread { margin-top:14px; display:flex; flex-direction:column; gap:8px; max-height:56vh; overflow-y:auto; padding-right:4px; }
+  .bub { max-width:76%; padding:9px 13px; border-radius:12px; font-size:13.5px; line-height:1.5; white-space:pre-wrap; word-break:break-word; }
+  .bub .t { display:block; font-size:10.5px; color:var(--faint); margin-top:5px; }
+  .bub.in { align-self:flex-start; background:var(--card); border:1px solid var(--line); color:var(--tx); }
+  .bub.out { align-self:flex-end; background:#12291d; border:1px solid #1d4a33; color:#d9f2e5; }
+  .bub.out .t { color:#5e8f76; }
+  .composer { margin-top:14px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .composer textarea { width:100%; box-sizing:border-box; background:#0c0f14; border:1px solid var(--line); border-radius:8px; color:var(--tx); font-family:inherit; font-size:13.5px; padding:10px 12px; resize:vertical; min-height:64px; }
+  .composer textarea:focus { outline:none; border-color:#2c3648; }
+  .crow { display:flex; gap:8px; margin-top:10px; align-items:center; flex-wrap:wrap; }
+  .cstate { font-size:12px; color:var(--dim); line-height:1.5; margin-left:2px; }
   .empty { color:var(--faint); font-size:13px; padding:30px 0; text-align:center; }
   .footerhint { position:fixed; bottom:0; left:0; right:0; background:var(--bg); border-top:1px solid var(--line); padding:10px 24px; font-size:12px; color:var(--faint); display:flex; gap:20px; }
 </style>
@@ -151,11 +167,31 @@
   <!-- STATION 2: unibox -->
   <section class="view" id="s-unibox">
     <h1>Messages</h1>
-    <div class="sub">Every conversation from every account, newest first. Click one to open it on the phone.</div>
+    <div class="sub">Every conversation from every account, newest first. Click one to read it.</div>
     <div style="margin-bottom:12px;display:flex;gap:8px">
       <button class="b2" id="refreshConv">Refresh</button>
     </div>
     <div class="ulist" id="convList"><div class="empty">Loading conversations…</div></div>
+  </section>
+
+  <!-- STATION 2b: conversation thread — the message itself, opened from the Unibox -->
+  <section class="view" id="s-thread">
+    <div class="backrow"><button class="b2" id="threadBack">← All messages</button></div>
+    <div class="thead">
+      <span class="peer" id="thPeer">—</span>
+      <span class="ctx" id="thCtx"></span>
+    </div>
+    <div class="sub" id="thSub"></div>
+    <div class="thread" id="thMsgs"><div class="empty">Loading conversation…</div></div>
+    <div class="composer" id="thComposer" style="display:none">
+      <textarea id="thDraft" placeholder="Write a reply…"></textarea>
+      <div class="crow">
+        <button class="b1" id="thQueue">Queue reply</button>
+        <button class="b2" id="thSync">Refresh from phone</button>
+        <button class="b2" id="thPhone">Work the phone</button>
+        <span class="cstate" id="thState"></span>
+      </div>
+    </div>
   </section>
 
   <!-- STATION 3: platform chooser -->
@@ -215,12 +251,14 @@
 (() => {
   'use strict';
   const $ = s => document.querySelector(s);
-  const state = { inventory: null, overview: null, deviceView: null, selected: null, platform: null };
+  const state = { inventory: null, overview: null, deviceView: null, selected: null, platform: null, thread: null };
 
   // ---- station switching ----
   function go(name) {
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 's-' + name));
-    document.querySelectorAll('#opSteps .stepbtn').forEach(b => b.classList.toggle('on', b.dataset.s === name));
+    // a conversation thread is a sub-step of Messages: keep station 2 lit
+    const stepName = name === 'thread' ? 'unibox' : name;
+    document.querySelectorAll('#opSteps .stepbtn').forEach(b => b.classList.toggle('on', b.dataset.s === stepName));
     if (name === 'hub') { $('#opSteps').style.display = 'none'; renderHub(); }
     if (name === 'maint') $('#opSteps').style.display = 'none';
     if (name === 'unibox') loadConversations();
@@ -336,20 +374,120 @@
     out.sort((a, b) => new Date(b.c.updatedAt || b.c.lastMessageAt || 0) - new Date(a.c.updatedAt || a.c.lastMessageAt || 0));
     if (!out.length) { list.innerHTML = '<div class="empty">No live conversations right now. New ones appear here as they arrive.</div>'; return; }
     list.innerHTML = out.slice(0, 60).map(({ platform, c }, i) => {
-      const who = c.participant?.username || c.participantName || c.username || 'Unknown';
-      const last = (c.lastMessage?.text || c.lastMessageText || c.preview || '').replace(/</g, '&lt;');
-      const when = c.updatedAt || c.lastMessageAt || '';
+      const who = c.peerDisplayName || c.peerUsername || c.participant?.username || 'Unknown';
+      const last = (c.lastMessageText || c.lastMessage?.text || c.preview || '').replace(/</g, '&lt;');
+      const when = c.lastMessageAt || c.updatedAt || '';
       const acct = c.accountUsername || c.accountId || '';
       return `<div class="conv" data-i="${i}"><div class="r1"><span class="who">@${who.replace(/</g,'&lt;')}</span><span class="acct">${platform}${acct ? ' · ' + acct : ''}</span><span class="when">${when ? new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span></div><div class="msg">${last}</div></div>`;
     }).join('');
     list.querySelectorAll('.conv').forEach(el => el.onclick = () => {
-      const item = out[+el.dataset.i];
-      // find the account, then take the operator to the device with it
-      const acct = (state.inventory?.accounts || []).find(a => a.username === item.c.accountUsername || String(a.id) === String(item.c.accountId));
-      if (acct) { selectAccount(acct); } else { state.platform = item.platform.toLowerCase(); go('platform'); }
+      openThread(out[+el.dataset.i]);
     });
   }
   $('#refreshConv').onclick = loadConversations;
+
+  // ---- STATION 2b: conversation thread ----
+  // Reading happens here; the phone is a deliberate step, never an accident.
+  // TikTok-only for now: that's where the messages/workflow/replies API exists.
+  function threadRoutes(platform) {
+    const p = String(platform || '').toLowerCase();
+    return p === 'instagram'
+      ? { messages: id => `/api/platforms/instagram/conversations/${id}/messages`, sync: id => `/api/platforms/instagram/conversations/${id}/sync`, queue: id => `/api/platforms/instagram/conversations/${id}/replies`, supported: false }
+      : { messages: id => `/api/platforms/tiktok/conversations/${id}/messages`, sync: id => `/api/platforms/tiktok/conversations/${id}/sync`, queue: id => `/api/platforms/tiktok/conversations/${id}/replies`, supported: true };
+  }
+  function fmtWhen(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return isNaN(d) ? '' : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+  async function openThread(item) {
+    const c = item.c;
+    state.thread = item;
+    const r = threadRoutes(item.platform);
+    go('thread');
+    // clear the button injected by a previous unsupported-platform view (only if
+    // the next sibling IS a button — the composer div must survive)
+    const nx = $('#thMsgs').nextElementSibling;
+    if (nx && nx.tagName === 'BUTTON') nx.remove();
+    const who = c.peerDisplayName || c.peerUsername || 'Unknown';
+    $('#thPeer').textContent = '@' + who;
+    $('#thCtx').textContent = `${item.platform} · account ${c.accountUsername || c.accountId || '?'}` + (c.unreadCount ? ` · ${c.unreadCount} unread` : '');
+    $('#thSub').textContent = r.supported
+      ? 'Read the conversation here. Replies queue for approval — nothing leaves without you.'
+      : 'Read-only for now: Instagram message threads are not wired yet. Work this one on the phone.';
+    $('#thComposer').style.display = r.supported ? '' : 'none';
+    $('#thState').textContent = '';
+    $('#thDraft').value = '';
+    if (!r.supported) {
+      // No IG thread-read API exists yet — honest empty state, never a dead fetch.
+      $('#thMsgs').innerHTML = '<div class="empty">Message history for this platform is not wired into the console yet. Open it on the phone — “Work the phone” below takes you straight there with this account selected.</div>';
+      const pick = document.createElement('button');
+      pick.className = 'b1';
+      pick.style.marginTop = '14px';
+      pick.textContent = 'Work the phone with this account';
+      pick.onclick = () => $('#thPhone').click();
+      $('#thMsgs').after(pick);
+      return;
+    }
+    await loadThread();
+  }
+  async function loadThread() {
+    const item = state.thread; if (!item) return;
+    const r = threadRoutes(item.platform);
+    const box = $('#thMsgs');
+    box.innerHTML = '<div class="empty">Loading conversation…</div>';
+    try {
+      const data = await api(r.messages(item.c.id));
+      const msgs = data.messages || [];
+      if (!msgs.length) {
+        box.innerHTML = '<div class="empty">No messages recorded for this conversation yet. “Refresh from phone” pulls the latest from the device.</div>';
+        return;
+      }
+      box.innerHTML = msgs.map(m => {
+        const out = m.direction === 'outbound';
+        const body = (m.body || '').replace(/</g, '&lt;');
+        const when = fmtWhen(m.sentAt || m.observedAt || m.createdAt);
+        const st = out && m.status && m.status !== 'sent' ? ` · ${m.status}` : '';
+        return `<div class="bub ${out ? 'out' : 'in'}">${body}<span class="t">${out ? 'You' : '@' + (item.c.peerUsername || 'them')}${when ? ' · ' + when : ''}${st}</span></div>`;
+      }).join('');
+      box.scrollTop = box.scrollHeight;
+    } catch (e) {
+      box.innerHTML = '<div class="empty">Could not load this thread: ' + (e.message || e) + '</div>';
+    }
+  }
+  $('#threadBack').onclick = () => go('unibox');
+  $('#thSync').onclick = async () => {
+    const item = state.thread; if (!item) return;
+    const r = threadRoutes(item.platform);
+    $('#thState').textContent = 'Pulling from the phone…';
+    try {
+      await api(r.sync(item.c.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      await loadThread();
+      $('#thState').textContent = 'Refreshed.';
+      setTimeout(() => { if ($('#thState').textContent === 'Refreshed.') $('#thState').textContent = ''; }, 2500);
+    } catch (e) { $('#thState').textContent = 'Sync failed: ' + (e.message || e); }
+  };
+  $('#thQueue').onclick = async () => {
+    const item = state.thread; if (!item) return;
+    const r = threadRoutes(item.platform);
+    const text = $('#thDraft').value.trim();
+    if (!text) { $('#thState').textContent = 'Write a reply first.'; return; }
+    $('#thState').textContent = 'Queueing…';
+    try {
+      await api(r.queue(item.c.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: text }) });
+      $('#thDraft').value = '';
+      // Honest status: execution is fail-closed until device-side send verification
+      // lands (approveAndExecuteReply deliberately refuses). Never pretend it sent.
+      $('#thState').textContent = 'Queued for approval — it will send from the phone once approval + device-side send verification are live. Until then, send it by hand on the device.';
+      await loadThread();
+    } catch (e) { $('#thState').textContent = 'Queue failed: ' + (e.message || e); }
+  };
+  $('#thPhone').onclick = () => {
+    const item = state.thread; if (!item) return go('unibox');
+    const acct = (state.inventory?.accounts || []).find(a => a.username === item.c.accountUsername || String(a.id) === String(item.c.accountId));
+    if (acct) selectAccount(acct);
+    else { state.platform = item.platform.toLowerCase(); go('platform'); }
+  };
 
   // ---- STATION 3: account picker ----
   async function loadAccounts() {
