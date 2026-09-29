@@ -87,7 +87,8 @@
 
 <div class="top">
   <div class="logo">Real<b>Omni</b></div>
-  <div class="steps">
+  <div class="steps" id="opSteps" style="display:none">
+    <button class="stepbtn" data-s="hub">⌂</button>
     <button class="stepbtn on" data-s="overview"><span class="n">1</span>Overview</button>
     <button class="stepbtn" data-s="unibox"><span class="n">2</span>Messages</button>
     <button class="stepbtn" data-s="platform"><span class="n">3</span>Platform</button>
@@ -98,8 +99,47 @@
 </div>
 
 <main>
+  <!-- STATION 0: hub — the big dashboard, choose your path -->
+  <section class="view on" id="s-hub">
+    <h1 id="hubGreet">RealOmni</h1>
+    <div class="sub" id="hubSub">Loading system state…</div>
+    <div class="cards" id="hubCards"></div>
+    <h1 style="font-size:15px;margin:18px 0 10px">Choose your track</h1>
+    <div class="alist">
+      <button class="apick" id="trackOps" style="padding:22px 20px">
+        <div class="h" style="font-size:17px">Operator — work the accounts</div>
+        <div class="m" style="margin-top:8px">Messages at mass in the Unibox, then pick a platform, pick an account, and work the phone. The daily job.</div>
+        <div class="s ok">Overview → Messages → Platform → Account → Phone</div>
+      </button>
+      <button class="apick" id="trackMaint" style="padding:22px 20px">
+        <div class="h" style="font-size:17px">Maintenance — care for the fleet</div>
+        <div class="m" style="margin-top:8px">Add and remove proxies, import accounts, assign phones, check health, sync devices. Day-to-day upkeep at routine privilege.</div>
+        <div class="s ok">Devices · Proxies · Accounts · Assignments</div>
+      </button>
+    </div>
+    <h1 style="font-size:15px;margin:18px 0 10px">Needs attention</h1>
+    <div id="hubProblems"><div class="empty">Checking…</div></div>
+  </section>
+
+  <!-- MAINTENANCE TRACK -->
+  <section class="view" id="s-maint">
+    <h1>Fleet maintenance</h1>
+    <div class="sub">Day-to-day upkeep. Everything here is routine privilege — mechanical failures go to Admin, not here.</div>
+    <div class="tabs" style="margin-bottom:14px">
+      <button class="stepbtn on" data-m="devices">Devices</button>
+      <button class="stepbtn" data-m="proxies">Proxies</button>
+      <button class="stepbtn" data-m="accounts">Accounts</button>
+      <button class="stepbtn" data-m="assigns">Assignments</button>
+    </div>
+    <div id="m-devices"></div>
+    <div id="m-proxies" style="display:none"></div>
+    <div id="m-accounts" style="display:none"></div>
+    <div id="m-assigns" style="display:none"></div>
+    <div id="maintMsg" style="margin-top:12px;font-size:13px;color:var(--g)"></div>
+  </section>
+
   <!-- STATION 1: overview + problems -->
-  <section class="view on" id="s-overview">
+  <section class="view" id="s-overview">
     <h1 id="greet">Welcome.</h1>
     <div class="sub" id="greetSub">Loading system state…</div>
     <div class="cards" id="statCards"></div>
@@ -180,7 +220,9 @@
   // ---- station switching ----
   function go(name) {
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 's-' + name));
-    document.querySelectorAll('.stepbtn').forEach(b => b.classList.toggle('on', b.dataset.s === name));
+    document.querySelectorAll('#opSteps .stepbtn').forEach(b => b.classList.toggle('on', b.dataset.s === name));
+    if (name === 'hub') { $('#opSteps').style.display = 'none'; renderHub(); }
+    if (name === 'maint') $('#opSteps').style.display = 'none';
     if (name === 'unibox') loadConversations();
     if (name === 'platform') loadPlatforms();
     if (name === 'accounts') loadAccounts();
@@ -202,6 +244,7 @@
     try { ov = await api('/api/overview'); } catch (e) { console.warn(e); }
     state.inventory = inv; state.overview = ov;
     renderOverview();
+    renderHub();
   }
 
   function activeAssignments(inv) {
@@ -406,10 +449,149 @@
   $('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('#askBtn').click(); });
 
   // ---- boot ----
+  // ---- STATION 0: hub ----
+  function renderHub() {
+    const inv = state.inventory, ov = state.overview;
+    const cards = $('#hubCards'), probs = $('#hubProblems');
+    if (!inv && !ov) {
+      $('#hubSub').textContent = 'The hub is not responding. Refresh when the connection is steady.';
+      probs.innerHTML = '<div class="prob crit"><div class="t">Hub unreachable</div><div class="d">/api/inventory and /api/overview both failed.</div></div>';
+      return;
+    }
+    const assigns = activeAssignments(inv);
+    const devices = (inv && inv.devices) || [];
+    const online = devices.filter(d => d.status === 'online');
+    const accounts = (inv && inv.accounts) || [];
+    const proxies = (inv && inv.proxies) || [];
+    const deadProxies = proxies.filter(p => p.status && !['healthy','active','unknown'].includes(p.status));
+    const adbReady = !!(ov && ov.adb && ov.adb.ready);
+    $('#hubGreet').textContent = 'Everything is running normally.';
+    if (deadProxies.length || !adbReady || online.length < devices.length) {
+      $('#hubGreet').textContent = (deadProxies.length + (adbReady ? 0 : 1) + (devices.length - online.length)) + ' item(s) need attention.';
+    }
+    $('#hubSub').textContent = new Date().toLocaleString([], { hour: '2-digit', minute: '2-digit' }) + ' · ' + online.length + '/' + devices.length + ' phones online · ' + assigns.length + ' active assignments';
+    cards.innerHTML = [
+      ['Phones online', online.length + '/' + devices.length, online.length === devices.length && devices.length ? 'good' : 'warn'],
+      ['Accounts', accounts.length, ''],
+      ['Proxies healthy', (proxies.length - deadProxies.length) + '/' + proxies.length, deadProxies.length ? 'warn' : 'good'],
+      ['Device controls', adbReady ? 'ready' : 'not running', adbReady ? 'good' : 'warn'],
+    ].map(([k, v, c]) => `<div class="card"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`).join('');
+    const items = [];
+    if (!adbReady) items.push({ t: 'Device controls are not running', d: 'Loops are attempting recovery; persistent failures escalate to Mechanical Maintenance (Admin).', crit: true });
+    for (const p of deadProxies) items.push({ t: 'Proxy ' + (p.label || p.display || p.id) + ' is ' + p.status, d: 'Replace or remove it in the Maintenance track → Proxies.', act: () => goTrack('maint', 'proxies') });
+    const offline = devices.filter(d => d.status !== 'online' && d.status !== 'retired');
+    if (offline.length) items.push({ t: offline.length + ' phone(s) offline', d: 'Try Devices → Sync in the Maintenance track.', act: () => goTrack('maint', 'devices') });
+    probs.innerHTML = items.length
+      ? items.map((x, i) => `<div class="prob ${x.crit ? 'crit' : ''}"><div class="t">${x.t}</div><div class="d">${x.d}</div>${x.act ? `<div class="acts"><button class="b1" data-h="${i}">Take me there</button></div>` : ''}</div>`).join('')
+      : '<div class="okline">Nothing needs you right now. The system maintains itself.</div>';
+    probs.querySelectorAll('[data-h]').forEach(b => b.onclick = () => items[+b.dataset.h].act());
+  }
+
+  function goTrack(track, sub) {
+    if (track === 'ops') { $('#opSteps').style.display = 'flex'; $('#maintSteps') && ($('#maintSteps').style.display = 'none'); go('overview'); }
+    else { $('#opSteps').style.display = 'none'; loadMaint(sub); }
+  }
+  $('#trackOps').onclick = () => goTrack('ops');
+  $('#trackMaint').onclick = () => goTrack('maint');
+
+  // ---- MAINTENANCE TRACK ----
+  let maintTab = 'devices';
+  document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+    maintTab = b.dataset.m;
+    document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b));
+    ['devices','proxies','accounts','assigns'].forEach(k => { $('#m-' + k).style.display = k === maintTab ? 'block' : 'none'; });
+    renderMaint();
+  });
+  function say(m, bad) { const el = $('#maintMsg'); el.textContent = m; el.style.color = bad ? 'var(--red)' : 'var(--g)'; setTimeout(() => { if (el.textContent === m) el.textContent = ''; }, 6000); }
+  function esc(s) { return String(s ?? '').replace(/</g, '&lt;'); }
+
+  function loadMaint(sub) {
+    if (sub) { maintTab = sub; document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x.dataset.m === sub)); ['devices','proxies','accounts','assigns'].forEach(k => { $('#m-' + k).style.display = k === maintTab ? 'block' : 'none'; }); }
+    go('maint');
+    renderMaint();
+  }
+
+  function renderMaint() {
+    const inv = state.inventory;
+    if (!inv) { $('#m-devices').innerHTML = '<div class="empty">Inventory not loaded.</div>'; return; }
+    const devices = inv.devices || [], proxies = inv.proxies || [], accounts = inv.accounts || [], assigns = activeAssignments(inv);
+
+    $('#m-devices').innerHTML = `<div class="panel" style="background:var(--card);border:1px solid var(--line);border-radius:10px">
+      <div style="display:flex;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line)"><b style="font-size:13px">Devices (${devices.length})</b><button class="b1" id="syncDev">Sync devices</button></div>
+      ${devices.map(d => `<div style="display:flex;gap:10px;padding:10px 16px;border-bottom:1px solid #161c27;font-size:13px"><b style="min-width:180px">${esc(d.displayName || d.adbSerial || d.id)}</b><span style="color:var(--dim)">${esc(d.provider || '')} ${esc(d.androidVersion || '')}</span><span class="s ${d.status === 'online' ? 'ok' : 'warn'}" style="margin-left:auto">${esc(d.status)}</span></div>`).join('') || '<div class="empty">No devices.</div>'}
+    </div>`;
+    $('#syncDev').onclick = async () => { say('Syncing…'); try { await api('/api/inventory/devices/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); await loadOverview(); renderMaint(); renderHub(); say('Devices synced.'); } catch (e) { say('Sync failed: ' + e.message, true); } };
+
+    $('#m-proxies').innerHTML = `<div class="panel" style="background:var(--card);border:1px solid var(--line);border-radius:10px">
+      <div style="padding:12px 16px;border-bottom:1px solid var(--line)"><b style="font-size:13px">Proxies (${proxies.length})</b></div>
+      ${proxies.slice(0, 100).map(p => `<div style="display:flex;gap:10px;align-items:center;padding:9px 16px;border-bottom:1px solid #161c27;font-size:13px"><b style="min-width:220px">${esc(p.label || p.display || p.host || p.id)}</b><span style="color:var(--dim)">${esc(p.protocol || '')}</span><span class="s ${['healthy','active','unknown'].includes(p.status) ? 'ok' : 'warn'}" style="margin-left:auto">${esc(p.status || '?')}</span><button class="b2" data-chk="${p.id}">Check</button></div>`).join('') || '<div class="empty">No proxies.</div>'}
+      <div style="padding:14px 16px"><div style="font-size:12px;color:var(--faint);margin-bottom:6px">Add proxies — paste rows (protocol,host,port,user,pass per line) or upload .xlsx</div>
+      <textarea id="proxyText" style="width:100%;height:70px;background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);font-family:monospace;font-size:12px;padding:8px"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="b2" id="proxyPreview">Preview import</button><button class="b1" id="proxyCommit">Import</button><input type="file" id="proxyFile" accept=".xlsx" style="color:var(--dim);font-size:12px;align-self:center"></div></div>
+    </div>`;
+    $('#m-proxies').querySelectorAll('[data-chk]').forEach(b => b.onclick = async () => { say('Checking proxy…'); try { await api('/api/inventory/proxies/' + b.dataset.chk + '/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); await loadOverview(); renderMaint(); renderHub(); say('Proxy checked.'); } catch (e) { say('Check failed: ' + e.message, true); } });
+    const doProxyImport = commit => async () => {
+      const text = $('#proxyText').value.trim();
+      const f = $('#proxyFile').files[0];
+      const body = { commit };
+      if (f) { body.fileBase64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result.split(',')[1]); fr.readAsDataURL(f); }); body.fileName = f.name; }
+      else body.text = text;
+      if (!body.text && !body.fileBase64) return say('Paste rows or choose a file first.', true);
+      try { const res = await api('/api/inventory/proxies/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        say(commit ? 'Proxies imported.' : 'Preview: ' + JSON.stringify(res.summary || res).slice(0, 200));
+        if (commit) { await loadOverview(); renderMaint(); renderHub(); } } catch (e) { say('Import failed: ' + e.message, true); }
+    };
+    $('#proxyPreview').onclick = doProxyImport(false);
+    $('#proxyCommit').onclick = doProxyImport(true);
+
+    $('#m-accounts').innerHTML = `<div class="panel" style="background:var(--card);border:1px solid var(--line);border-radius:10px">
+      <div style="padding:12px 16px;border-bottom:1px solid var(--line)"><b style="font-size:13px">Accounts (${accounts.length})</b></div>
+      ${accounts.slice(0, 100).map(a => `<div style="display:flex;gap:10px;padding:9px 16px;border-bottom:1px solid #161c27;font-size:13px"><b style="min-width:180px">${esc(a.username || a.id)}</b><span style="color:var(--dim)">${esc(a.platform)}</span><span class="s ${a.androidSessionConfirmed ? 'ok' : (a.hasCredentials ? 'warn' : 'off')}" style="margin-left:auto">${a.androidSessionConfirmed ? 'session confirmed' : (a.hasCredentials ? 'needs verification' : 'no credentials')}</span></div>`).join('') || '<div class="empty">No accounts.</div>'}
+      <div style="padding:14px 16px"><div style="font-size:12px;color:var(--faint);margin-bottom:6px">Import accounts — paste rows or upload .xlsx</div>
+      <textarea id="acctText" style="width:100%;height:70px;background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);font-family:monospace;font-size:12px;padding:8px"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="b2" id="acctPreview">Preview import</button><button class="b1" id="acctCommit">Import</button><input type="file" id="acctFile" accept=".xlsx" style="color:var(--dim);font-size:12px;align-self:center"></div></div>
+    </div>`;
+    const doAcctImport = commit => async () => {
+      const text = $('#acctText').value.trim();
+      const f = $('#acctFile').files[0];
+      const body = { commit };
+      if (f) { body.fileBase64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result.split(',')[1]); fr.readAsDataURL(f); }); body.fileName = f.name; }
+      else body.text = text;
+      if (!body.text && !body.fileBase64) return say('Paste rows or choose a file first.', true);
+      try { const res = await api('/api/inventory/accounts/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        say(commit ? 'Accounts imported.' : 'Preview: ' + JSON.stringify(res.summary || res).slice(0, 200));
+        if (commit) { await loadOverview(); renderMaint(); renderHub(); } } catch (e) { say('Import failed: ' + e.message, true); }
+    };
+    $('#acctPreview').onclick = doAcctImport(false);
+    $('#acctCommit').onclick = doAcctImport(true);
+
+    $('#m-assigns').innerHTML = `<div class="panel" style="background:var(--card);border:1px solid var(--line);border-radius:10px">
+      <div style="padding:12px 16px;border-bottom:1px solid var(--line)"><b style="font-size:13px">Assignments (${assigns.length} active)</b></div>
+      ${assigns.map(a => {
+        const acct = accounts.find(x => String(x.id) === String(a.accountId));
+        const dev = devices.find(x => String(x.id) === String(a.deviceId));
+        return `<div style="display:flex;gap:10px;align-items:center;padding:9px 16px;border-bottom:1px solid #161c27;font-size:13px"><b style="min-width:160px">${esc(acct ? acct.username : a.accountId)}</b><span style="color:var(--dim)">${esc(acct ? acct.platform : '')} → ${esc(dev ? (dev.displayName || dev.adbSerial) : 'no device')}</span><button class="b2" data-rel="${a.id}" style="margin-left:auto">Release</button></div>`;
+      }).join('') || '<div class="empty">No active assignments.</div>'}
+      <div style="padding:14px 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select id="asgAcct" style="background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:8px;font-family:inherit;font-size:13px">${accounts.map(a => `<option value="${a.id}">${esc(a.platform)} · ${esc(a.username || a.id)}</option>`).join('')}</select>
+        <select id="asgDev" style="background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:8px;font-family:inherit;font-size:13px">${devices.filter(d => d.status !== 'retired').map(d => `<option value="${d.id}">${esc(d.displayName || d.adbSerial || d.id)}</option>`).join('')}</select>
+        <select id="asgProxy" style="background:#0c0f14;border:1px solid var(--line);border-radius:8px;color:var(--tx);padding:8px;font-family:inherit;font-size:13px"><option value="">(no proxy)</option>${proxies.map(p => `<option value="${p.id}">${esc(p.label || p.display || p.id)}</option>`).join('')}</select>
+        <button class="b1" id="asgCreate">Assign</button>
+      </div>
+    </div>`;
+    $('#m-assigns').querySelectorAll('[data-rel]').forEach(b => b.onclick = async () => { try { await api('/api/inventory/assignments/' + b.dataset.rel, { method: 'DELETE' }); await loadOverview(); renderMaint(); renderHub(); say('Assignment released.'); } catch (e) { say('Release failed: ' + e.message, true); } });
+    $('#asgCreate').onclick = async () => {
+      try { await api('/api/inventory/assignments', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accountId: +$('#asgAcct').value, deviceId: +$('#asgDev').value, proxyId: $('#asgProxy').value ? +$('#asgProxy').value : null }) });
+        await loadOverview(); renderMaint(); renderHub(); say('Assignment created.'); } catch (e) { say('Assign failed: ' + e.message, true); }
+    };
+  }
+
+  // ---- boot ----
   (async () => {
     if (window.omniClerkReady) await window.omniClerkReady();
     await loadOverview();
-    setInterval(() => { if (document.querySelector('#s-overview.on')) loadOverview(); }, 30000);
+    renderHub();
+    setInterval(() => { if (document.querySelector('#s-hub.on') || document.querySelector('#s-overview.on')) loadOverview().then(renderHub); }, 30000);
   })();
 })();
 </script>
