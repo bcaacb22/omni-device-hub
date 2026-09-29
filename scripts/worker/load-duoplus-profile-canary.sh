@@ -40,6 +40,12 @@ for package in "${packages[@]}"; do
   docker exec "$container" am force-stop "$package"
 done
 paths=()
+# Record how many regular files each package actually has on disk BEFORE capture.
+# A never-used package (e.g. Instagram on a TikTok-only account) legitimately has
+# zero data; the completeness gate below must not demand data that does not exist,
+# but it MUST still fail when a package that DOES have on-disk data is missing
+# from the checkpoint (that is the destructive-loss case the gate exists to stop).
+declare -A disk_files=()
 for package in "${packages[@]}"; do
   path="user/0/$package"
   if ! docker exec "$container" test -d "/data/$path" \
@@ -47,6 +53,8 @@ for package in "${packages[@]}"; do
     echo "FAILED=checkpoint_missing_app_data package=$package" >&2
     exit 1
   fi
+  count=$(docker exec "$container" sh -c "find /data/$path -type f 2>/dev/null | wc -l" | tr -d '\r' | tr -dc '0-9')
+  disk_files["$package"]="${count:-0}"
   paths+=("$path")
   for path in "user_de/0/$package" "misc/profiles/cur/0/$package"; do
     if docker exec "$container" test -e "/data/$path"; then paths+=("$path"); fi
@@ -88,7 +96,17 @@ for package in "${packages[@]}"; do
     if [[ "$member" == "$root" ]]; then has_directory=true; fi
     if [[ "$member" == "$root"* && "$member" != */ ]]; then has_data=true; fi
   done <<< "$checkpoint_members"
-  if [[ "$has_directory" != true || "$has_data" != true ]]; then
+  # A package with zero regular files on disk (never-used app on this account)
+  # cannot lose data, so its directory alone satisfies the gate. A package that
+  # DID have on-disk data must have that data in the checkpoint or we refuse to
+  # pm clear it — that is the destructive-loss case this gate exists to stop.
+  if [[ "${disk_files[$package]:-0}" == 0 ]]; then
+    if [[ "$has_directory" != true ]]; then
+      echo "FAILED=checkpoint_incomplete package=$package checkpoint=$checkpoint" >&2
+      exit 1
+    fi
+    echo "CHECKPOINT_EMPTY_PACKAGE_OK=$package"
+  elif [[ "$has_directory" != true || "$has_data" != true ]]; then
     echo "FAILED=checkpoint_incomplete package=$package checkpoint=$checkpoint" >&2
     exit 1
   fi
