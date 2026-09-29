@@ -90,8 +90,9 @@
   <div class="steps">
     <button class="stepbtn on" data-s="overview"><span class="n">1</span>Overview</button>
     <button class="stepbtn" data-s="unibox"><span class="n">2</span>Messages</button>
-    <button class="stepbtn" data-s="accounts"><span class="n">3</span>Pick an account</button>
-    <button class="stepbtn" data-s="device"><span class="n">4</span>Work the phone</button>
+    <button class="stepbtn" data-s="platform"><span class="n">3</span>Platform</button>
+    <button class="stepbtn" data-s="accounts"><span class="n">4</span>Pick an account</button>
+    <button class="stepbtn" data-s="device"><span class="n">5</span>Work the phone</button>
   </div>
   <div class="sys"><span class="pip" id="sysPip"></span><span id="sysText">Connecting…</span></div>
 </div>
@@ -117,14 +118,21 @@
     <div class="ulist" id="convList"><div class="empty">Loading conversations…</div></div>
   </section>
 
-  <!-- STATION 3: account picker -->
+  <!-- STATION 3: platform chooser -->
+  <section class="view" id="s-platform">
+    <h1>Choose a platform</h1>
+    <div class="sub">Then pick one of its accounts. The account list only ever shows accounts for the platform you chose.</div>
+    <div class="alist" id="platList"><div class="empty">Loading platforms…</div></div>
+  </section>
+
+  <!-- STATION 4: account picker -->
   <section class="view" id="s-accounts">
-    <h1>Pick an account to work on</h1>
+    <h1 id="acctHead">Pick an account to work on</h1>
     <div class="sub">One account, one phone, one operator at a time. Everything else — scrolling, posting, comments — happens on the device itself.</div>
     <div class="alist" id="acctList"><div class="empty">Loading accounts…</div></div>
   </section>
 
-  <!-- STATION 4: live device -->
+  <!-- STATION 5: live device -->
   <section class="view" id="s-device">
     <h1 id="devTitle">Work the phone</h1>
     <div class="sub" id="devSub">Pick an account first.</div>
@@ -167,13 +175,14 @@
 (() => {
   'use strict';
   const $ = s => document.querySelector(s);
-  const state = { inventory: null, overview: null, deviceView: null, selected: null };
+  const state = { inventory: null, overview: null, deviceView: null, selected: null, platform: null };
 
   // ---- station switching ----
   function go(name) {
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 's-' + name));
     document.querySelectorAll('.stepbtn').forEach(b => b.classList.toggle('on', b.dataset.s === name));
     if (name === 'unibox') loadConversations();
+    if (name === 'platform') loadPlatforms();
     if (name === 'accounts') loadAccounts();
   }
   document.querySelectorAll('.stepbtn').forEach(b => b.onclick = () => go(b.dataset.s));
@@ -243,6 +252,33 @@
     document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => probs[+b.dataset.p].act && probs[+b.dataset.p].act());
   }
 
+  // ---- STATION 3: platform chooser ----
+  function loadPlatforms() {
+    const inv = state.inventory;
+    const accounts = (inv && inv.accounts) || [];
+    const byPlat = new Map();
+    for (const a of accounts) {
+      const p = (a.platform || 'unknown').toLowerCase();
+      byPlat.set(p, (byPlat.get(p) || 0) + 1);
+    }
+    const list = $('#platList');
+    if (!byPlat.size) { list.innerHTML = '<div class="empty">No accounts in inventory yet.</div>'; return; }
+    const assigns = activeAssignments(inv);
+    list.innerHTML = [...byPlat.entries()].map(([p, n]) => {
+      const withPhone = accounts.filter(a => (a.platform || 'unknown').toLowerCase() === p
+        && assigns.some(x => String(x.accountId) === String(a.id))).length;
+      return `<button class="apick" data-p="${p}">
+        <div class="h" style="text-transform:capitalize">${p}</div>
+        <div class="m">${n} account${n === 1 ? '' : 's'} · ${withPhone} with a phone assigned</div>
+        <div class="s ok">click to see its accounts</div>
+      </button>`;
+    }).join('');
+    list.querySelectorAll('.apick').forEach(el => el.onclick = () => {
+      state.platform = el.dataset.p;
+      go('accounts');
+    });
+  }
+
   // ---- STATION 2: unibox ----
   async function loadConversations() {
     const list = $('#convList');
@@ -267,7 +303,7 @@
       const item = out[+el.dataset.i];
       // find the account, then take the operator to the device with it
       const acct = (state.inventory?.accounts || []).find(a => a.username === item.c.accountUsername || String(a.id) === String(item.c.accountId));
-      if (acct) { selectAccount(acct); } else { go('accounts'); }
+      if (acct) { selectAccount(acct); } else { state.platform = item.platform.toLowerCase(); go('platform'); }
     });
   }
   $('#refreshConv').onclick = loadConversations;
@@ -277,8 +313,18 @@
     if (!state.inventory) await loadOverview();
     const inv = state.inventory;
     const list = $('#acctList');
-    const accounts = (inv && inv.accounts) || [];
-    if (!accounts.length) { list.innerHTML = '<div class="empty">No accounts in inventory yet.</div>'; return; }
+    let accounts = (inv && inv.accounts) || [];
+    if (state.platform) {
+      accounts = accounts.filter(a => (a.platform || 'unknown').toLowerCase() === state.platform);
+      $('#acctHead').textContent = 'Pick a ' + state.platform.charAt(0).toUpperCase() + state.platform.slice(1) + ' account';
+    } else {
+      $('#acctHead').textContent = 'Pick an account to work on';
+    }
+    if (!accounts.length) {
+      list.innerHTML = '<div class="empty">' + (state.platform ? 'No accounts on this platform.' : 'No accounts in inventory yet.') + '</div>';
+      if (state.platform) setTimeout(() => go('platform'), 1200);
+      return;
+    }
     const assigns = activeAssignments(inv);
     list.innerHTML = accounts.map((a, i) => {
       const asg = assigns.find(x => String(x.accountId) === String(a.id));
