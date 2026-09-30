@@ -49,28 +49,36 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
-def adb_registered() -> bool:
-    """True when the host adb server lists our target as an online device."""
+def adb_state() -> str | None:
+    """Host adb server's view of our target: 'device', 'offline', ... or None."""
     try:
         result = subprocess.run(
             [ADB_BIN, "devices"],
             capture_output=True, text=True, timeout=15, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
     for line in result.stdout.splitlines():
         parts = line.split()
-        # `<host:port>\tdevice ...` -- anything other than `device` (offline,
-        # unauthorized) must be re-registered, so match the state exactly.
         if len(parts) >= 2 and parts[0] == TARGET:
-            return parts[1] == "device"
-    return False
+            return parts[1]
+    return None
 
 
 def register_with_adb() -> bool:
     """Point the host adb server at our loopback port. Idempotent, fail-soft."""
-    if adb_registered():
+    state = adb_state()
+    if state == "device":
         return True
+    # A stale non-'device' entry (offline/unauthorized) is remembered by the adb
+    # server, and `adb connect` against it reports "already connected" without
+    # re-handshaking -- so it would never clear on its own. Drop it first.
+    if state is not None:
+        try:
+            subprocess.run([ADB_BIN, "disconnect", TARGET],
+                           capture_output=True, text=True, timeout=20, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     try:
         result = subprocess.run(
             [ADB_BIN, "connect", TARGET],
@@ -80,8 +88,10 @@ def register_with_adb() -> bool:
         log(f"register=failed reason={type(error).__name__} target={TARGET}")
         return False
     output = (result.stdout + result.stderr).strip().replace("\n", " ")
-    ok = adb_registered()
-    log(f"register={'ok' if ok else 'failed'} target={TARGET} adb={output[:120]}")
+    new_state = adb_state()
+    ok = new_state == "device"
+    log(f"register={'ok' if ok else 'failed'} target={TARGET} "
+        f"prior={state or 'absent'} now={new_state or 'absent'} adb={output[:120]}")
     return ok
 
 
