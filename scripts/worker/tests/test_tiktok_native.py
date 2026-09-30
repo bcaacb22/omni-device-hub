@@ -355,5 +355,257 @@ class SendIdentityTests(unittest.TestCase):
         self.assertTrue(response['result']['verified'])
 
 
+def node(bounds, *, text='', desc='', rid='', clickable='false', klass='android.widget.TextView'):
+    element = ET.Element('node')
+    element.set('bounds', bounds)
+    element.set('class', klass)
+    element.set('clickable', clickable)
+    if text:
+        element.set('text', text)
+    if desc:
+        element.set('content-desc', desc)
+    if rid:
+        element.set('resource-id', f'com.zhiliaoapp.musically:id/{rid}')
+    return element
+
+
+class ConversationIdTests(unittest.TestCase):
+    """The id format is load-bearing: a wrong id forks history instead of merging."""
+
+    def test_pair_id_orders_uids_ascending(self):
+        # TikTok writes 0:1:<low>:<high> regardless of who is self or peer.
+        peer, me = '6761877910758654982', '7643182606037943309'
+        self.assertEqual(tt.pair_conversation_id(me, peer), f'0:1:{peer}:{me}')
+        self.assertEqual(tt.pair_conversation_id(peer, me), f'0:1:{peer}:{me}')
+
+    def test_pair_id_uses_big_int_arithmetic_not_string_sort(self):
+        # String comparison would order '10...' before '9...'; these are 19-digit uids.
+        self.assertEqual(tt.pair_conversation_id('999', '1000'), '0:1:999:1000')
+        self.assertEqual(tt.pair_conversation_id('7454145068153963563', '7230480198578553858'),
+                         '0:1:7230480198578553858:7454145068153963563')
+
+    def test_synthetic_id_is_namespaced_and_stable(self):
+        first = tt.synthetic_conversation_id(SELF, 'Unknown Peer')
+        self.assertTrue(first.startswith('ui:'))
+        self.assertNotIn(':', first[3:])
+        # Stable across polls so a row merges with itself, not duplicated each sync.
+        self.assertEqual(first, tt.synthetic_conversation_id(SELF, 'unknown peer'))
+        self.assertNotEqual(first, tt.synthetic_conversation_id(SELF, 'Other Peer'))
+        self.assertNotEqual(first, tt.synthetic_conversation_id(FOREIGN, 'Unknown Peer'))
+
+    def test_synthetic_id_never_collides_with_a_platform_id_shape(self):
+        # Inventing a plausible 0:1: value could collide with a real conversation.
+        for name in ('6761877910758654982', '0:1:1:2', ''):
+            self.assertFalse(tt.synthetic_conversation_id(SELF, name).startswith('0:1:'))
+
+
+class UiDirectionTests(unittest.TestCase):
+    def test_outbound_only_for_tiktoks_own_outbound_markers(self):
+        self.assertEqual(tt.ui_direction('Sent'), 'outbound')
+        self.assertEqual(tt.ui_direction('[You] hello'), 'outbound')
+        self.assertEqual(tt.ui_direction('You: hello'), 'outbound')
+
+    def test_inbound_for_any_other_non_empty_preview(self):
+        for snippet in ("Yo, how's it going man!", '🌅✨', 'New message'):
+            self.assertEqual(tt.ui_direction(snippet), 'inbound', snippet)
+
+    def test_missing_preview_is_not_asserted(self):
+        for snippet in (None, '', '   '):
+            self.assertIsNone(tt.ui_direction(snippet))
+
+
+class UiUnreadTests(unittest.TestCase):
+    def test_numeric_and_overflow_badges(self):
+        self.assertEqual(tt.ui_unread('3'), 3)
+        self.assertEqual(tt.ui_unread('99+'), 99)
+        self.assertEqual(tt.ui_unread(None), 0)
+        self.assertEqual(tt.ui_unread(''), 0)
+
+    def test_absurd_value_is_clamped_not_trusted(self):
+        self.assertEqual(tt.ui_unread('99999999'), 999)
+
+
+class UiTextTests(unittest.TestCase):
+    def test_bidi_marks_are_stripped_so_joins_work(self):
+        # TikTok prefixes many strings with U+200E; left in, the contact join fails.
+        element = node('[0,0][10,10]', text='\u200ecallmejustjosh')
+        self.assertEqual(tt.ui_text(element), 'callmejustjosh')
+        self.assertEqual(tt.ui_desc(node('[0,0][10,10]', desc='\u200fActivity status: off')),
+                         'Activity status: off')
+
+    def test_resource_id_is_reduced_to_its_short_name(self):
+        self.assertEqual(tt.ui_resource_id(node('[0,0][10,10]', rid='u6p')), 'u6p')
+        self.assertEqual(tt.ui_resource_id(node('[0,0][10,10]')), '')
+
+
+class UiRowParsingTests(unittest.TestCase):
+    """Row extraction against the geometry actually observed on TikTok 45.3.2."""
+
+    def inbox_nodes(self):
+        root = ET.Element('hierarchy')
+        # aggregate rows share the row id and must be excluded
+        for label, snippet, top in (('Message requests', 'You have 1 request', 1562),
+                                    ('New followers', 'elmo999 started following you.', 995)):
+            row = node(f'[0,{top}][1080,{top + 189}]', rid='u6p', clickable='true',
+                       klass='android.view.ViewGroup')
+            row.append(node(f'[220,{top + 43}][541,{top + 95}]', text=label, rid='user_name'))
+            row.append(node(f'[220,{top + 103}][526,{top + 155}]', text=snippet, rid='lpn'))
+            root.append(row)
+        # real conversations
+        for name, snippet, badge, top in (('callmejustjosh', 'Sent', None, 1751),
+                                          ('Tyler\U0001f3a7', 'Sent', '2', 1940)):
+            row = node(f'[0,{top}][1080,{top + 189}]', rid='u6p', clickable='true',
+                       klass='android.view.ViewGroup')
+            row.append(node(f'[220,{top + 41}][470,{top + 93}]', text=f'\u200e{name}', rid='user_name'))
+            row.append(node(f'[220,{top + 101}][292,{top + 148}]', text=f'\u200e{snippet}', rid='lpn'))
+            if badge:
+                row.append(node(f'[981,{top + 32}][1026,{top + 77}]', desc=badge, rid='zeq',
+                                klass='android.view.View'))
+            root.append(row)
+        # a row clipped by the list edge is not a conversation yet
+        clipped = node('[0,2129][1080,2145]', rid='u6p', clickable='true')
+        clipped.append(node('[220,2130][470,2144]', text='partial', rid='user_name'))
+        root.append(clipped)
+        return list(root.iter('node'))
+
+    def test_only_real_conversation_rows_are_returned(self):
+        rows = tt.ui_conversation_rows(self.inbox_nodes())
+        self.assertEqual(sorted(rows), sorted([('callmejustjosh', 'Sent'), ('Tyler\U0001f3a7', 'Sent')]))
+
+    def test_badge_and_preview_are_carried_per_row(self):
+        rows = tt.ui_conversation_rows(self.inbox_nodes())
+        self.assertEqual(rows[('Tyler\U0001f3a7', 'Sent')]['badge'], '2')
+        self.assertIsNone(rows[('callmejustjosh', 'Sent')]['badge'])
+
+    def test_clipped_row_is_skipped_not_read_as_empty(self):
+        rows = tt.ui_conversation_rows(self.inbox_nodes())
+        self.assertNotIn(('partial', ''), rows)
+
+    def test_rows_are_keyed_so_scrolling_does_not_duplicate(self):
+        first = tt.ui_conversation_rows(self.inbox_nodes())
+        second = tt.ui_conversation_rows(self.inbox_nodes())
+        self.assertEqual(first.keys(), second.keys())
+
+
+class UiInboxBadgeTests(unittest.TestCase):
+    """Badge sits ABOVE its label; the header shares the label text. Both mattered."""
+
+    def nodes_with(self, badge_text, badge_bounds='[751,2150][829,2192]'):
+        root = ET.Element('hierarchy')
+        root.append(node('[446,92][554,150]', text='Inbox'))                  # screen header
+        root.append(node('[648,2225][864,2259]', text='Inbox'))               # nav tab label
+        if badge_text is not None:
+            root.append(node(badge_bounds, text=badge_text))                  # above the label
+        return list(root.iter('node'))
+
+    def test_badge_above_the_nav_tab_is_found(self):
+        self.assertEqual(tt.ui_inbox_badge(self.nodes_with('99+')), '99+')
+
+    def test_absent_badge_returns_none(self):
+        self.assertIsNone(tt.ui_inbox_badge(self.nodes_with(None)))
+
+    def test_a_distant_number_is_not_mistaken_for_the_badge(self):
+        # A follower count elsewhere on screen must not become the unread badge.
+        self.assertIsNone(tt.ui_inbox_badge(self.nodes_with('170000', '[42,474][274,716]')))
+
+    def test_no_inbox_label_yields_none(self):
+        self.assertIsNone(tt.ui_inbox_badge([node('[0,0][10,10]', text='Home')]))
+
+
+class ContactJoinTests(unittest.TestCase):
+    # card4life38's real uid, distinct from the module-level SELF fixture, so the
+    # join is asserted against production values rather than a reused constant.
+    CARD4LIFE = '7643182606037943309'
+    CONTACTS = [
+        ('6761877910758654982', 'joshfrmclifton', 'callmejustjosh', 'avatar-a'),
+        ('7264298260885373998', '.tylerwoods', 'Tyler\U0001f3a7', 'avatar-b'),
+        (CARD4LIFE, 'card4life38', 'card4life', 'avatar-self'),
+    ]
+
+    def test_display_name_joins_to_a_real_uid(self):
+        people, by_nick, by_unique = tt.contact_index(self.CONTACTS)
+        self.assertEqual(by_nick['callmejustjosh'], '6761877910758654982')
+        self.assertEqual(people['6761877910758654982']['username'], 'joshfrmclifton')
+        self.assertEqual(by_unique['.tylerwoods'], '7264298260885373998')
+
+    def test_uids_stay_strings_so_19_digit_precision_survives(self):
+        people, _, _ = tt.contact_index(self.CONTACTS)
+        for identity in people.values():
+            self.assertIsInstance(identity['externalId'], str)
+            self.assertLessEqual(len(identity['externalId']), 20)
+
+    def test_joining_display_name_reproduces_the_stored_conversation_id(self):
+        # The real regression this guards: UI-read rows must merge with db-read
+        # history rather than forking into duplicates. The expected value is the
+        # format actually stored for these two uids.
+        people, by_nick, _ = tt.contact_index(self.CONTACTS)
+        uid = by_nick['callmejustjosh']
+        self.assertEqual(tt.pair_conversation_id(self.CARD4LIFE, uid),
+                         '0:1:6761877910758654982:7643182606037943309')
+        self.assertEqual(people[uid]['displayName'], 'callmejustjosh')
+        # Same rule from the peer's perspective; ordering must not depend on it.
+        self.assertEqual(tt.pair_conversation_id(uid, self.CARD4LIFE),
+                         '0:1:6761877910758654982:7643182606037943309')
+
+
+class EncryptedStoreRoutingTests(unittest.TestCase):
+    """Only encryption may reroute; every other failure stays fail-closed."""
+
+    def test_encrypted_store_raises_the_typed_error(self):
+        with device() as local:
+            Path(local.directory, f'encrypted_{SELF}_im.db').write_bytes(b'\x53\x8e\xd8\x0f not sqlite')
+            Path(local.directory, f'db_im_contact-{SELF}').write_bytes(b'x')
+            with self.assertRaises(tt.EncryptedImStore):
+                tt.db_snapshot(DEVICE)
+
+    def test_missing_store_still_fails_closed(self):
+        with device() as local:
+            Path(local.directory, f'db_im_contact-{SELF}').write_bytes(b'x')
+            with self.assertRaises(Exception) as caught:
+                tt.db_snapshot(DEVICE)
+            self.assertNotIsInstance(caught.exception, tt.EncryptedImStore)
+            self.assertIn('never materialized', str(caught.exception))
+
+    def test_snapshot_reroutes_encryption_to_the_ui_reader(self):
+        with patch.object(tt, 'db_snapshot', side_effect=tt.EncryptedImStore('encrypted')), \
+             patch.object(tt, 'ui_snapshot', return_value={'readTransport': 'ui-accessibility'}) as ui:
+            self.assertEqual(tt.snapshot(DEVICE)['readTransport'], 'ui-accessibility')
+            ui.assert_called_once_with(DEVICE)
+
+    def test_snapshot_does_not_swallow_other_errors(self):
+        with patch.object(tt, 'db_snapshot', side_effect=RuntimeError('device offline')), \
+             patch.object(tt, 'ui_snapshot') as ui:
+            with self.assertRaises(RuntimeError):
+                tt.snapshot(DEVICE)
+            ui.assert_not_called()
+
+
+class UiSnapshotGuardTests(unittest.TestCase):
+    """Opening a thread flips read state, which is OPERATOR_INTENT, not a sync."""
+
+    def test_a_falling_unread_count_rejects_the_read(self):
+        for before, after in (('99+', '97+'), ('3', '2'), ('12', '0')):
+            with self.subTest(before=before, after=after):
+                self.assertFalse(tt.ui_read_is_side_effect_free(before, after))
+
+    def test_stable_or_rising_unread_is_accepted(self):
+        for before, after in (('99+', '99+'), ('3', '4'), ('0', '2')):
+            with self.subTest(before=before, after=after):
+                self.assertTrue(tt.ui_read_is_side_effect_free(before, after))
+
+    def test_an_absent_badge_is_not_treated_as_a_side_effect(self):
+        # A pass where the badge was never rendered cannot be compared.
+        self.assertTrue(tt.ui_read_is_side_effect_free(None, '2'))
+        self.assertTrue(tt.ui_read_is_side_effect_free('99+', None))
+        self.assertTrue(tt.ui_read_is_side_effect_free(None, None))
+
+    def test_badge_read_from_the_real_45_3_2_geometry_is_comparable(self):
+        nodes = [node('[446,92][554,150]', text='Inbox'),
+                 node('[648,2225][864,2259]', text='Inbox'),
+                 node('[751,2150][829,2192]', text='99+')]
+        self.assertEqual(tt.ui_inbox_badge(nodes), '99+')
+        self.assertFalse(tt.ui_read_is_side_effect_free(tt.ui_inbox_badge(nodes), '5'))
+
+
 if __name__ == '__main__':
     unittest.main()

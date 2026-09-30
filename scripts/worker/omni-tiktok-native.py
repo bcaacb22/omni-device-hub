@@ -255,6 +255,14 @@ def foreground_account(device_id, expected_self_external_id=None):
     require(username is None or isinstance(username, str), "TikTok foreground username is malformed.")
     return {"selfExternalId": self_id, "selfUsername": username}
 
+class EncryptedImStore(RuntimeError):
+    """The app encrypts this account's message store, so db-pull cannot read it.
+
+    Distinct from a missing or malformed store: encryption is a property of the
+    installed app version and is expected on cohort-B vessels, so it routes to
+    the accessibility reader instead of failing the sync.
+    """
+
 def fetch_im_databases(device_id, dest_dir, expected_self_external_id=None):
     """Pull only the live foreground account's stores; reject a switch during pull."""
     account = foreground_account(device_id, expected_self_external_id)
@@ -265,14 +273,13 @@ def fetch_im_databases(device_id, dest_dir, expected_self_external_id=None):
         # TikTok >=45.x (versionCode 2024503020 and later) encrypts the per-account
         # IM store at rest (SQLCipher-style: random 16-byte lead, no SQLite magic)
         # while leaving db_im_contact-* plaintext. The native db-pull reader cannot
-        # parse it and no in-app key is available; report the real cause instead of
-        # the generic "never materialized" wording, which sent an operator hunting
-        # for a launch/materialization bug that did not exist.
-        raise RuntimeError(
+        # parse it and no in-app key is available, so route to the accessibility
+        # reader instead of failing. Reported as a typed exception so snapshot()
+        # can distinguish "this app version encrypts" from "store is corrupt".
+        raise EncryptedImStore(
             f"TikTok on device {device_id} encrypts the message store for the "
-            f"foreground account (encrypted_{self_id}_im.db); this app version "
-            "cannot be read by the native db-pull reader. Cohort vessels must run "
-            "a TikTok version with a plaintext IM store (e.g. 2024204030)."
+            f"foreground account (encrypted_{self_id}_im.db); db-pull cannot read it. "
+            "Falling back to the accessibility-tree inbox reader."
         )
     require(wanted[0] in listing, f"No TikTok IM database is present for the foreground account on device {device_id}; the loaded profile has never materialized its message store.")
     require(wanted[1] in listing, "The TikTok foreground peer identity database is unavailable.")
@@ -317,7 +324,7 @@ def text_body(kind, content):
         return None
     return content if content and content not in ("{}", "placeholder") else None
 
-def snapshot(device_id):
+def db_snapshot(device_id):
     dest_dir = tempfile.mkdtemp(prefix="omni-tt-")
     try:
         account = fetch_im_databases(device_id, dest_dir)
@@ -377,7 +384,8 @@ def snapshot(device_id):
                 "media": kind not in (7,),
             })
         im.close(); contacts.close()
-        return {"deviceId": device_id, **account, "conversations": conversations, "messages": messages}
+        return {"deviceId": device_id, **account, "conversations": conversations, "messages": messages,
+                "readTransport": "im-db-pull"}
     finally:
         shutil.rmtree(dest_dir, ignore_errors=True)
 
@@ -714,6 +722,323 @@ def _scrape_followers(device_id, seed, limit, max_scrolls):
         "followStateBefore": state_before, "followStateAfter": state_after,
         "sideEffects": "none", "sampleRows": samples,
         "screenshotSha256": hashlib.sha256(screenshot).hexdigest()}
+
+# --- accessibility-tree inbox reader -----------------------------------
+# TikTok >= 45.x (versionCode 2024503020+) encrypts the per-account message
+# store, so conversation content can no longer be pulled off disk. The app's
+# own accessibility tree still exposes the inbox, and reading it needs no
+# browser and no on-device key: it is ordinary ADB input against the real
+# app, the same transport scrape_followers already uses. Peer identity comes
+# from db_im_contact-<uid>, which 45.x leaves plaintext.
+#
+# Read-only by construction. It never opens a thread -- that flips read state,
+# which the action contract classifies as OPERATOR_INTENT -- and it never
+# sends. It taps the Inbox tab, scrolls to exhaustion, and leaves. The nav
+# unread badge is captured before and after and must not decrease, which is
+# the same shape of proof the follower scraper uses for follow state.
+
+UI_ROW_ID = "u6p"           # conversation row container (clickable)
+UI_NAME_ID = "user_name"    # peer display name; TikTok keeps this id readable
+UI_SNIPPET_ID = "lpn"       # last-message preview
+UI_BADGE_ID = "zeq"         # per-row unread badge
+UI_MIN_ROW_HEIGHT = 60      # a row clipped by the list edge is not a conversation
+# Aggregate rows reuse the row container id but are not conversations.
+UI_AGGREGATE_LABELS = frozenset({
+    "message requests", "new followers", "activity", "system notifications",
+    "chat with contacts", "contacts", "create", "what's up?", "find", "invite",
+})
+BIDI_MARKS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+
+def ui_resource_id(node):
+    value = (node.get("resource-id") or "").strip()
+    return value.rsplit("/", 1)[-1]
+
+def ui_text(node):
+    """TikTok prefixes some strings with bidi marks; they break equality and joins."""
+    return (node.get("text") or "").strip().strip(BIDI_MARKS).strip()
+
+def ui_desc(node):
+    return (node.get("content-desc") or "").strip().strip(BIDI_MARKS).strip()
+
+def ui_adb_text(device_id, *args, timeout=30):
+    """adb() returns bytes under binary=True and str otherwise; readers here
+    always want text, so the coercion lives in one place instead of at every
+    call site where the union is easy to get wrong."""
+    out = adb(device_id, *args, timeout=timeout, binary=True)
+    return out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out or "")
+
+def display_height(device_id):
+    match = re.search(r"(\d+)x(\d+)", ui_adb_text(device_id, "shell", "wm", "size", timeout=20))
+    if not match:
+        raise RuntimeError("Android display dimensions are unavailable.")
+    return int(match.group(2))
+
+def pair_conversation_id(self_id, peer_id):
+    """TikTok conversation ids are `0:1:` plus both participant UIDs ascending.
+
+    Verified against 400 stored rows: reconstructing from peer uid + self uid
+    reproduces the recorded external_id exactly, in every case. Reproducing the
+    format matters because it lets a profile that was once read from the
+    database keep its history after switching to this transport, instead of
+    forking into duplicate conversations.
+    """
+    a, b = int(self_id), int(peer_id)
+    low, high = (a, b) if a < b else (b, a)
+    return f"0:1:{low}:{high}"
+
+def synthetic_conversation_id(self_id, display_name):
+    """Stable stand-in for a peer with no identity row.
+
+    Deliberately NOT shaped like a platform id: inventing a plausible `0:1:`
+    value could collide with a real conversation. The `ui:` namespace is stable
+    across polls so the row merges with itself, and its shape says plainly that
+    the platform id is unknown.
+    """
+    digest = hashlib.sha256(f"{self_id}|{display_name.strip().lower()}".encode("utf-8")).hexdigest()[:24]
+    return f"ui:{digest}"
+
+def ui_unread(badge):
+    if not badge:
+        return 0
+    digits = re.sub(r"[^0-9]", "", badge)
+    if not digits:
+        return 0
+    return min(int(digits), 999)
+
+def ui_direction(snippet):
+    """Inferred, never asserted: TikTok labels an outbound preview 'Sent'."""
+    text = (snippet or "").strip().lower()
+    if text == "sent" or text.startswith("[you]") or text.startswith("you:"):
+        return "outbound"
+    return "inbound" if text else None
+
+def ui_conversation_rows(nodes):
+    """Conversation rows visible in the current tree, keyed for scroll dedup."""
+    rows = {}
+    for node in nodes:
+        if ui_resource_id(node) != UI_ROW_ID or node.get("clickable") != "true":
+            continue
+        rect = node_rect(node)
+        if not rect or rect[3] - rect[1] < UI_MIN_ROW_HEIGHT:
+            continue  # clipped by the list edge; the next scroll shows it whole
+        name = snippet = badge = None
+        for child in node.iter("node"):
+            rid = ui_resource_id(child)
+            if rid == UI_NAME_ID and name is None:
+                name = ui_text(child)
+            elif rid == UI_SNIPPET_ID and snippet is None:
+                snippet = ui_text(child)
+            elif rid == UI_BADGE_ID and badge is None:
+                badge = ui_desc(child) or ui_text(child)
+        if not name or name.strip().lower() in UI_AGGREGATE_LABELS:
+            continue
+        rows[(name, snippet or "")] = {"name": name, "snippet": snippet, "badge": badge, "top": rect[1]}
+    return rows
+
+def fetch_contact_rows(device_id, self_id):
+    """Pull the plaintext peer-identity store for one foreground account.
+
+    Copied to a staging directory rather than read in place, and the foreground
+    identity is re-checked afterwards so a profile switch mid-pull cannot attach
+    one account's peers to another.
+    """
+    name = f"db_im_contact-{self_id}"
+    staging = f"/data/local/tmp/omni-tt-{os.getpid()}"
+    dest = tempfile.mkdtemp(prefix="omni-tt-contact-")
+    try:
+        adb(device_id, "shell", f"rm -rf {staging}; mkdir -p {staging}", timeout=20)
+        for suffix in ("", "-wal", "-shm"):
+            remote = f"{staging}/{name}{suffix}"
+            try:
+                adb(device_id, "shell", f"cp {REMOTE_DBS}/{name}{suffix} {remote} 2>/dev/null && chmod 644 {remote}", timeout=30)
+                run(["/usr/bin/adb", "-s", SERIALS[device_id], "pull", remote, os.path.join(dest, f"{name}{suffix}")], timeout=60)
+            except Exception:
+                if not suffix:
+                    raise RuntimeError("The TikTok peer identity database could not be pulled from the device.") from None
+        require(os.path.isfile(os.path.join(dest, name)), "The TikTok peer identity database did not arrive.")
+        foreground_account(device_id, self_id)
+        db = ro(os.path.join(dest, name))
+        try:
+            return db.execute("select UID, UNIQUE_ID, NICK_NAME, AVATAR_THUMB from IM_USER_BASE_INFO").fetchall()
+        finally:
+            db.close()
+    finally:
+        shutil.rmtree(dest, ignore_errors=True)
+        try:
+            adb(device_id, "shell", f"rm -rf {staging}", timeout=20)
+        except Exception:
+            pass
+
+def contact_index(rows):
+    people, by_nick, by_unique = {}, {}, {}
+    for uid, unique, nick, avatar in rows:
+        uid = str(uid)
+        people[uid] = {"externalId": uid, "username": unique, "displayName": nick, "avatarUrl": avatar}
+        if nick:
+            by_nick.setdefault(nick.strip().lower(), uid)
+        if unique:
+            by_unique.setdefault(unique.strip().lower(), uid)
+    return people, by_nick, by_unique
+
+def ui_inbox_badge(nodes):
+    """Total unread from the Inbox nav tab; evidence that nothing was opened.
+
+    The badge is drawn ABOVE its tab label (observed on 45.3.2: badge centre
+    y~2171 against label centre y~2242), so proximity is measured from both
+    centres rather than assuming an order. The bottom-most "Inbox" label is the
+    nav tab -- the screen header carries the same text near the top.
+    """
+    label = None
+    for node in nodes:
+        if ui_text(node) != "Inbox":
+            continue
+        rect = node_rect(node)
+        if rect and (label is None or rect[3] > label[3]):
+            label = rect
+    if label is None:
+        return None
+    lx1, ly1, lx2, ly2 = label
+    centre_y = (ly1 + ly2) // 2
+    for node in nodes:
+        text = ui_text(node) or ui_desc(node)
+        if not re.fullmatch(r"[0-9]+\+?", text):
+            continue
+        rect = node_rect(node)
+        if not rect:
+            continue
+        if rect[2] < lx1 - 40 or rect[0] > lx2 + 40:
+            continue  # not above this tab
+        if abs(((rect[1] + rect[3]) // 2) - centre_y) > 150:
+            continue  # not vertically near the tab
+        return text
+    return None
+
+def ui_read_is_side_effect_free(badge_before, badge_after):
+    """A sync must not open anything. Opening a thread clears its unread count,
+    so a falling total proves the reader had a side effect and the run is void.
+    None means the badge was not present on that pass and cannot be compared."""
+    if badge_before is None or badge_after is None:
+        return True
+    return ui_unread(badge_after) >= ui_unread(badge_before)
+
+def open_inbox_tab(device_id, height):
+    """Tap the bottom-nav Inbox tab, never the identically labelled screen header.
+
+    Both nodes carry text="Inbox": a header near the top and the nav tab near
+    the bottom. Taking the first match taps the header and silently does
+    nothing, so the tab is selected by position instead of document order.
+    """
+    threshold = height * 4 // 5
+    for _ in range(4):
+        nodes = dump_nodes(device_id)
+        dismiss_known_prompts(device_id)
+        nodes = dump_nodes(device_id)
+        candidates = [n for n in nodes if ui_text(n) == "Inbox" and (node_rect(n) or (0, 0, 0, 0))[3] > threshold]
+        require(candidates, "TikTok did not expose the Inbox navigation tab.")
+        tap(device_id, candidates[0])
+        time.sleep(6)
+        nodes = dump_nodes(device_id)
+        if any(ui_resource_id(n) == UI_ROW_ID for n in nodes) or any(ui_text(n) in ("Message requests", "New followers") for n in nodes):
+            return nodes
+    return dump_nodes(device_id)
+
+def ui_snapshot(device_id, account=None, max_scrolls=40, limit=1000):
+    require_device_online(device_id)
+    ensure_adb_root(device_id)
+    # Callers may pass an already-resolved foreground identity to avoid a second
+    # read; the db path cannot, because it raises EncryptedImStore from inside
+    # fetch_im_databases before it ever returns one, so this resolves it itself
+    # and require_self_uid re-validates it before anything is trusted.
+    account = account or foreground_account(device_id)
+    require_self_uid(account["selfExternalId"])
+    self_id = account["selfExternalId"]
+    height = display_height(device_id)
+
+    nodes = open_inbox_tab(device_id, height)
+    badge_before = ui_inbox_badge(nodes)
+
+    try:
+        contact_rows = fetch_contact_rows(device_id, self_id)
+    except Exception:
+        contact_rows = []
+    people, by_nick, by_unique = contact_index(contact_rows)
+
+    collected, order, stagnant, scrolls = {}, [], 0, 0
+    max_rows = max(1, min(int(limit), 1000))
+    max_scrolls = max(1, min(int(max_scrolls), 100))
+    while True:
+        fresh = 0
+        for key, row in sorted(ui_conversation_rows(dump_nodes(device_id)).items(), key=lambda item: item[1]["top"]):
+            if key in collected:
+                continue
+            collected[key] = row
+            order.append(key)
+            fresh += 1
+            if len(order) >= max_rows:
+                break
+        stagnant = stagnant + 1 if fresh == 0 else 0
+        if len(order) >= max_rows:
+            break
+        if stagnant >= 2 or scrolls >= max_scrolls:
+            break
+        adb(device_id, "shell", "input", "swipe", 360, 1500, 360, 700, 600)
+        scrolls += 1
+        time.sleep(2)
+
+    conversations, joined, unresolved = [], 0, []
+    for key in order:
+        row = collected[key]
+        name = row["name"]
+        peer_id = by_nick.get(name.strip().lower()) or by_unique.get(name.strip().lower())
+        if peer_id:
+            joined += 1
+            peer = dict(people[peer_id])
+            peer["displayName"] = name
+            external_id = pair_conversation_id(self_id, peer_id)
+        else:
+            unresolved.append(name)
+            peer = {"externalId": None, "username": None, "displayName": name, "avatarUrl": None}
+            external_id = synthetic_conversation_id(self_id, name)
+        conversations.append({
+            "externalId": external_id,
+            "peer": peer,
+            "unreadCount": ui_unread(row["badge"]),
+            "updatedTime": 0,
+            "lastMessageExternalId": None,
+            "lastMessageBody": row["snippet"],
+            "lastMessageDirection": ui_direction(row["snippet"]),
+            "lastMessageTime": 0,
+        })
+
+    after_nodes = dump_nodes(device_id)
+    badge_after = ui_inbox_badge(after_nodes)
+    frame = adb(device_id, "exec-out", "screencap", "-p", timeout=20, binary=True)
+    frame = frame if isinstance(frame, bytes) else bytes(str(frame or ""), "utf-8")
+    require(ui_read_is_side_effect_free(badge_before, badge_after),
+            "Inbox reading was rejected: the unread count fell, so a conversation was opened.")
+
+    return {"deviceId": device_id, **account, "conversations": conversations, "messages": [],
+        "readTransport": "ui-accessibility", "scrolls": scrolls, "rows": len(conversations),
+        "identitiesJoined": joined, "identitiesUnresolved": unresolved[:20],
+        "contactRows": len(contact_rows), "unreadBadgeBefore": badge_before,
+        "unreadBadgeAfter": badge_after, "sideEffects": "none",
+        "screenshotSha256": hashlib.sha256(frame).hexdigest()}
+
+def snapshot(device_id):
+    """Read the foreground account's inbox by whichever transport the app allows.
+
+    Selection is from ground truth, never from per-account configuration: a
+    configured flag drifts when a vessel's app is upgraded or a profile is moved
+    between vessels, and a stale flag reads the wrong store or fails outright.
+    The db path is tried first because it returns full message history; when the
+    app encrypts that store, the accessibility reader supplies conversation
+    identity and previews instead. Every other failure still fails closed --
+    only encryption is treated as an expected, routable condition.
+    """
+    try:
+        return db_snapshot(device_id)
+    except EncryptedImStore:
+        return ui_snapshot(device_id)
 
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
