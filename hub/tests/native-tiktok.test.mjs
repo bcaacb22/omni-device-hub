@@ -104,12 +104,14 @@ describe('native TikTok ReDroid ingestion', () => {
       await h.service.syncActive({ actor: 'tim' });
       h.clock.value = '2026-09-30T13:00:00.000Z';
       await h.service.syncActive({ actor: 'tim' });
-      const row = h.db.prepare(`SELECT last_message_at, updated_at,
-        COALESCE(last_message_at, updated_at) AS sort_key FROM platform_conversations`).get();
-      // The sort key must come from the preserved message time, never from
-      // updated_at. If last_message_at had been nulled, sort_key would silently
-      // fall through to updated_at and the row would jump to the top of the
-      // inbox on every poll -- the list would reshuffle on each sync.
+      const row = h.db.prepare(`SELECT last_message_at, updated_at, created_at,
+        COALESCE(last_message_at, created_at) AS sort_key FROM platform_conversations`).get();
+      // The sort key must come from the preserved message time, never from a
+      // per-poll timestamp. listConversations sorts on
+      // COALESCE(last_message_at, created_at): if last_message_at were nulled the
+      // row would fall through to created_at, and had that fallback been
+      // updated_at instead, every poll would drag the row to the top of the
+      // inbox and reshuffle the whole list.
       assert.equal(row.last_message_at, stamp);
       assert.equal(row.updated_at, '2026-09-30T13:00:00.000Z');
       assert.equal(row.sort_key, stamp);

@@ -409,8 +409,13 @@ async function authorizeDiscoveryJob(job, actor) {
 
 const nativeTikTok = createNativeTikTokService({
   db: inventoryDb,
-  snapshotDevice: deviceId => callTikTokNativeWorker({ action: 'snapshot', deviceId }),
-  sendDeviceMessage: payload => callTikTokNativeWorker(payload),
+  // The UI/accessibility transport (used when the app encrypts its message store)
+  // scrolls the inbox and dumps the window repeatedly; a real device-30 read
+  // measured 57-117s, which the old 120s default killed intermittently mid-sync.
+  // The db-pull transport finishes in seconds and is unaffected by a longer cap,
+  // so give every snapshot the same headroom the discovery adapter already uses.
+  snapshotDevice: deviceId => callTikTokNativeWorker({ action: 'snapshot', deviceId }, { timeoutMs: 10 * 60 * 1000 }),
+  sendDeviceMessage: payload => callTikTokNativeWorker(payload, { timeoutMs: 10 * 60 * 1000 }),
   assignmentReady: (assignmentId, actor) => requireReadyAssignment(assignmentId, actor, 'TikTok execution')
 });
 const nativeInstagram = createNativeInstagramService({

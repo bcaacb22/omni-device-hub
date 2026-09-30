@@ -109,6 +109,50 @@ describe('C2 TikTok read-only shadow adapter', () => {
     } finally { h.db.close(); }
   });
 
+  test('threads with no observed message time keep a stable inbox position', async () => {
+    // The accessibility transport reads identity and unread state but cannot see
+    // message timestamps, so those threads arrive with last_message_at null.
+    // Ordering must not depend on a per-poll field: sorting nulls by updated_at
+    // makes every unseen thread tie on each sync, and ties resolve by insertion
+    // order -- so the inbox reshuffles whenever a later sync discovers a new row.
+    const db = openDatabase(':memory:');
+    const clock = { value: '2026-09-30T12:00:00.000Z' };
+    db.prepare(`INSERT INTO platform_accounts
+      (platform, username, username_normalized, status, metadata, created_at, updated_at)
+      VALUES ('tiktok', 'card4life38', 'card4life38', 'connected', '{}', ?, ?)`)
+      .run(stamp, stamp);
+    // thread-2 is only discovered on the second sync, as happens when a later
+    // scroll reveals rows the first read never reached.
+    const discovered = { value: false };
+    const untimed = thread => ({ id: thread, account_id: 'c2-account-1', peer_username: thread,
+      peer_display_name: thread, last_message_text: null, last_message_at: null,
+      last_message_direction: null, unread_count: 1, archived: false, status: 'read' });
+    const service = createC2ShadowService({
+      db, baseUrl: 'https://c2.example', clock: () => new Date(clock.value),
+      fetchImpl: async url => {
+        if (url.endsWith('/api/accounts')) return response([{ id: 'c2-account-1', username: 'card4life38' }]);
+        if (url.endsWith('/api/pipeline-stages')) return response([]);
+        if (url.endsWith('/api/conversations')) return response(discovered.value
+          ? [untimed('thread-1'), untimed('thread-2')]
+          : [untimed('thread-1')]);
+        throw new Error(`unexpected ${url}`);
+      }
+    });
+    try {
+      await service.syncConversations();                       // 12:00 -> thread-1 created
+      discovered.value = true;
+      clock.value = '2026-09-30T13:00:00.000Z';
+      await service.syncConversations();                        // 13:00 -> thread-2 created
+      const order = () => service.listConversations().map(row => row.externalId);
+      const second = order();
+      assert.deepEqual(second, ['thread-2', 'thread-1']);       // newer discovery first
+
+      clock.value = '2026-09-30T14:00:00.000Z';
+      await service.syncConversations();                        // both updated_at -> 14:00 (a tie)
+      assert.deepEqual(order(), second, 'polling must not reshuffle threads with no observed time');
+      assert.deepEqual(order(), second, 'a repeat poll must be equally stable');
+    } finally { db.close(); }
+  });
   test('ignores unknown C2 accounts instead of inventing Omni profiles', async () => {
     const db = openDatabase(':memory:');
     const service = createC2ShadowService({
