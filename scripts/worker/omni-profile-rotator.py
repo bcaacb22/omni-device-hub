@@ -56,14 +56,29 @@ def handle_stop(signum, _frame):
     log(f"signal {signum} received; finishing the current chambering then stopping")
 
 
-def http(method, path, body=None, timeout=600):
+def http(method, path, body=None, timeout=600, attempts=4):
+    """A hub restart (deploy, crash) drops an in-flight request mid-flight.
+    That is a transient transport failure, not a refused load — retry it rather
+    than counting it against the account."""
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(
-        HUB + path, data=data, method=method,
-        headers={"content-type": "application/json", "x-omni-actor": ACTOR},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode())
+    last = None
+    for attempt in range(1, attempts + 1):
+        req = urllib.request.Request(
+            HUB + path, data=data, method=method,
+            headers={"content-type": "application/json", "x-omni-actor": ACTOR},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode())
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as exc:
+            last = exc
+            if attempt >= attempts:
+                break
+            wait = 10 * attempt
+            log(f"  transport error on {path} ({type(exc).__name__}); "
+                f"retry {attempt}/{attempts - 1} in {wait}s")
+            time.sleep(wait)
+    raise RuntimeError(f"hub unreachable for {path}: {last}")
 
 
 def query(sql, args=()):
@@ -215,6 +230,7 @@ def main():
             break
     last_good = None
     consecutive_failures = 0
+    per_profile_failures = {}
 
     while not _stop:
         p = profiles[idx % len(profiles)]
@@ -226,6 +242,7 @@ def main():
                 f"sync_advanced={ok}")
             last_good = p
             consecutive_failures = 0
+            per_profile_failures.pop(p["source_label"], None)
             write_state({
                 "live": {"label": p["source_label"], "account": p["username"],
                          "accountId": p["account_id"], "profileId": p["profile_id"],
@@ -241,7 +258,9 @@ def main():
             })
         except Exception as exc:
             consecutive_failures += 1
-            log(f"  FAILED {p['source_label']}: {exc}")
+            fails = per_profile_failures.get(p["source_label"], 0) + 1
+            per_profile_failures[p["source_label"]] = fails
+            log(f"  FAILED {p['source_label']} (attempt {fails}): {exc}")
             # Never leave the vessel on an unknown/half-swapped profile.
             if last_good and last_good["source_label"] != p["source_label"]:
                 try:
@@ -256,13 +275,21 @@ def main():
                 "rotation": [x["source_label"] for x in profiles],
                 "dwellSeconds": DWELL,
                 "consecutiveFailures": consecutive_failures,
+                "skipped": sorted(per_profile_failures),
             })
-            if consecutive_failures >= len(profiles):
-                log("every account in the rotation failed in a row; stopping "
-                    "instead of churning the vessel")
+            if consecutive_failures >= len(profiles) * 2:
+                log("the whole rotation failed twice through; stopping instead "
+                    "of churning the vessel")
                 return 1
-            # Back off before the next attempt so a sick vessel is not hammered.
-            time.sleep(min(120, 20 * consecutive_failures))
+            backoff = min(120, 20 * consecutive_failures)
+            time.sleep(backoff)
+            # A failure does NOT earn a dwell: retry the same account unless it
+            # has failed twice, then move on so one sick profile cannot stall
+            # the other ten.
+            if fails >= 2:
+                log(f"  {p['source_label']} failed twice; moving on")
+                idx += 1
+            continue
 
         idx += 1
         # Hold this account live long enough to actually collect.
