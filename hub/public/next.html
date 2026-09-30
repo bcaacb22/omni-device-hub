@@ -44,16 +44,30 @@
   .b2 { border:1px solid var(--line); background:none; color:var(--dim); font-weight:500; font-size:12.5px; padding:7px 16px; border-radius:8px; cursor:pointer; }
   .b2:hover { color:var(--tx); border-color:#2c3648; }
   .okline { color:var(--dim); font-size:13px; padding:14px 0; }
-  /* unibox */
-  .ulist { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  @media (max-width:900px){ .ulist { grid-template-columns:1fr; } }
-  .conv { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:13px 15px; cursor:pointer; }
-  .conv:hover { border-color:#2c3648; }
-  .conv .r1 { display:flex; align-items:baseline; gap:8px; }
-  .conv .who { font-weight:600; font-size:13.5px; }
-  .conv .when { margin-left:auto; font-size:11.5px; color:var(--faint); }
-  .conv .acct { font-size:11px; color:var(--faint); }
-  .conv .msg { color:var(--dim); font-size:12.5px; margin-top:5px; line-height:1.45; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  /* messages workspace — list + thread on one screen, keyboard-first */
+  .msgwork { display:grid; grid-template-columns:minmax(300px,360px) minmax(0,1fr); gap:14px; align-items:stretch; height:calc(100vh - 205px); min-height:480px; }
+  .pane { background:var(--card); border:1px solid var(--line); border-radius:12px; display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+  .pane-head { display:flex; align-items:center; gap:10px; padding:11px 14px; border-bottom:1px solid var(--line); }
+  .pane-head .t { font-size:13px; font-weight:600; }
+  .pane-head .n { color:var(--faint); font-size:12px; }
+  .searchrow { padding:10px 12px 8px; }
+  .searchrow input { width:100%; background:#0c0f14; border:1px solid var(--line); border-radius:8px; color:var(--tx); font-family:inherit; font-size:13px; padding:8px 10px; }
+  .searchrow input:focus { outline:none; border-color:#2c3648; }
+  .chips { display:flex; gap:6px; padding:0 12px 10px; border-bottom:1px solid var(--line); }
+  .chip { border:1px solid var(--line); background:none; color:var(--dim); font-family:inherit; font-size:11.5px; padding:4px 10px; border-radius:20px; cursor:pointer; }
+  .chip.on { border-color:var(--g); color:var(--g); }
+  .mlist { flex:1; overflow-y:auto; }
+  .mrow { display:grid; grid-template-columns:34px minmax(0,1fr) auto; gap:10px; align-items:center; padding:10px 12px; border-bottom:1px solid #161c27; cursor:pointer; }
+  .mrow:hover { background:#151a24; }
+  .mrow.sel { background:#131d17; box-shadow:inset 2px 0 0 var(--g); }
+  .av { width:34px; height:34px; border-radius:50%; display:grid; place-items:center; background:#1b2432; color:var(--dim); font-size:13px; font-weight:600; }
+  .mrow .who { font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mrow .meta { display:block; font-size:11px; color:var(--faint); margin-top:1px; }
+  .mrow .prev { display:block; font-size:12px; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:2px; }
+  .mrow .when { font-size:11px; color:var(--faint); white-space:nowrap; margin-left:auto; }
+  .ubadge { display:inline-grid; place-items:center; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--g); color:#04140a; font-size:10.5px; font-weight:700; }
+  .keyhint { padding:8px 12px; border-top:1px solid var(--line); font-size:11px; color:var(--faint); display:flex; gap:14px; flex-wrap:wrap; }
+  kbd { border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 4px; font-size:10px; font-family:inherit; color:var(--dim); background:#0c0f14; }
   /* account picker */
   .alist { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:10px; }
   .apick { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; cursor:pointer; text-align:left; color:inherit; }
@@ -79,22 +93,22 @@
   .ask input { flex:1; background:#0c0f14; border:1px solid var(--line); border-radius:8px; color:var(--tx); font-family:inherit; font-size:13.5px; padding:10px 12px; }
   .ask input:focus { outline:none; border-color:#2c3648; }
   .ask .reply { margin-top:10px; font-size:13px; color:var(--dim); line-height:1.55; white-space:pre-wrap; }
-  /* conversation thread (opened from the Unibox) */
+  /* conversation thread — right pane of the messages workspace */
   .backrow { margin-bottom:12px; }
   .thead { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
   .thead .peer { font-size:19px; font-weight:600; }
   .thead .ctx { font-size:12px; color:var(--faint); }
-  .thread { margin-top:14px; display:flex; flex-direction:column; gap:8px; max-height:56vh; overflow-y:auto; padding-right:4px; }
+  .thread { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; overflow-y:auto; padding:14px 16px; }
   .bub { max-width:76%; padding:9px 13px; border-radius:12px; font-size:13.5px; line-height:1.5; white-space:pre-wrap; word-break:break-word; }
   .bub .t { display:block; font-size:10.5px; color:var(--faint); margin-top:5px; }
-  .bub.in { align-self:flex-start; background:var(--card); border:1px solid var(--line); color:var(--tx); }
+  .bub.in { align-self:flex-start; background:#151b26; border:1px solid var(--line); color:var(--tx); }
   .bub.out { align-self:flex-end; background:#12291d; border:1px solid #1d4a33; color:#d9f2e5; }
   .bub.out .t { color:#5e8f76; }
-  .composer { margin-top:14px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
-  .composer textarea { width:100%; box-sizing:border-box; background:#0c0f14; border:1px solid var(--line); border-radius:8px; color:var(--tx); font-family:inherit; font-size:13.5px; padding:10px 12px; resize:vertical; min-height:64px; }
+  .composer { border-top:1px solid var(--line); background:var(--card); padding:12px 16px 14px; }
+  .composer textarea { width:100%; box-sizing:border-box; background:#0c0f14; border:1px solid var(--line); border-radius:8px; color:var(--tx); font-family:inherit; font-size:13.5px; padding:10px 12px; resize:none; min-height:56px; max-height:160px; }
   .composer textarea:focus { outline:none; border-color:#2c3648; }
   .crow { display:flex; gap:8px; margin-top:10px; align-items:center; flex-wrap:wrap; }
-  .cstate { font-size:12px; color:var(--dim); line-height:1.5; margin-left:2px; }
+  .cstate { font-size:12px; color:var(--dim); line-height:1.5; margin-left:2px; flex:1; min-width:200px; }
   .empty { color:var(--faint); font-size:13px; padding:30px 0; text-align:center; }
   .footerhint { position:fixed; bottom:0; left:0; right:0; background:var(--bg); border-top:1px solid var(--line); padding:10px 24px; font-size:12px; color:var(--faint); display:flex; gap:20px; }
 </style>
@@ -166,32 +180,39 @@
     <div style="margin-top:22px"><button class="b1" id="goUnibox">Go to messages →</button></div>
   </section>
 
-  <!-- STATION 2: unibox -->
+  <!-- STATION 2: messages — list and thread share one screen, keyboard-first -->
   <section class="view" id="s-unibox">
-    <h1>Messages</h1>
-    <div class="sub">Every conversation from every account, newest first. Click one to read it.</div>
-    <div style="margin-bottom:12px;display:flex;gap:8px">
-      <button class="b2" id="refreshConv">Refresh</button>
-    </div>
-    <div class="ulist" id="convList"><div class="empty">Loading conversations…</div></div>
-  </section>
-
-  <!-- STATION 2b: conversation thread — the message itself, opened from the Unibox -->
-  <section class="view" id="s-thread">
-    <div class="backrow"><button class="b2" id="threadBack">← All messages</button></div>
-    <div class="thead">
-      <span class="peer" id="thPeer">—</span>
-      <span class="ctx" id="thCtx"></span>
-    </div>
-    <div class="sub" id="thSub"></div>
-    <div class="thread" id="thMsgs"><div class="empty">Loading conversation…</div></div>
-    <div class="composer" id="thComposer" style="display:none">
-      <textarea id="thDraft" placeholder="Write a reply…"></textarea>
-      <div class="crow">
-        <button class="b1" id="thQueue">Queue reply</button>
-        <button class="b2" id="thSync">Refresh from phone</button>
-        <button class="b2" id="thPhone">Work the phone</button>
-        <span class="cstate" id="thState"></span>
+    <div class="msgwork">
+      <div class="pane">
+        <div class="pane-head"><span class="t">Messages</span><span class="n" id="convCount"></span><button class="b2" id="refreshConv" style="margin-left:auto;padding:4px 12px;font-size:12px">Refresh</button></div>
+        <div class="searchrow"><input id="convSearch" type="search" autocomplete="off" placeholder="Search people and messages  (/)"></div>
+        <div class="chips" id="convChips">
+          <button class="chip on" data-f="all">All</button>
+          <button class="chip" data-f="unread">Unread</button>
+          <button class="chip" data-f="needs_reply">Needs reply</button>
+        </div>
+        <div class="mlist" id="convList"><div class="empty">Loading conversations…</div></div>
+        <div class="keyhint">
+          <span><kbd>J</kbd><kbd>K</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>/</kbd> search</span><span><kbd>R</kbd> refresh</span><span><kbd>Esc</kbd> close</span>
+        </div>
+      </div>
+      <div class="pane" id="thPane">
+        <div class="pane-head" id="thHead" style="display:none">
+          <span class="av" id="thAv">—</span>
+          <div style="min-width:0"><div class="thead"><span class="peer" id="thPeer">—</span></div><span class="ctx" id="thCtx"></span></div>
+          <div style="margin-left:auto;display:flex;gap:8px">
+            <button class="b2" id="thSync" style="padding:4px 12px;font-size:12px" title="Refresh from phone (S)">Refresh from phone</button>
+            <button class="b2" id="thPhone" style="padding:4px 12px;font-size:12px">Work the phone</button>
+          </div>
+        </div>
+        <div class="thread" id="thMsgs"><div class="empty">Pick a conversation on the left.<br><br><kbd>J</kbd> / <kbd>K</kbd> to move · <kbd>Enter</kbd> to open</div></div>
+        <div class="composer" id="thComposer" style="display:none">
+          <textarea id="thDraft" placeholder="Write a reply…  (Enter to queue · Shift+Enter for a new line)"></textarea>
+          <div class="crow">
+            <button class="b1" id="thQueue">Queue reply <kbd style="color:#04140a;border-color:#04140a33">⏎</kbd></button>
+            <span class="cstate" id="thState"></span>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -363,10 +384,14 @@
     });
   }
 
-  // ---- STATION 2: unibox ----
+  // ---- STATION 2: messages workspace ----
+  // List and thread share one screen: switching conversations is a keystroke,
+  // never a navigation. Threads stay open in the right pane while the list
+  // keeps focus, so J/K + Enter can walk an entire inbox without the mouse.
+  const msg = { all: [], view: [], selected: null, filter: 'all', query: '' };
   async function loadConversations() {
     const list = $('#convList');
-    list.innerHTML = '<div class="empty">Loading conversations…</div>';
+    if (!msg.all.length) list.innerHTML = '<div class="empty">Loading conversations…</div>';
     const out = [];
     for (const [platform, path] of [['TikTok', '/api/platforms/tiktok/conversations'], ['Instagram', '/api/platforms/instagram/conversations']]) {
       try {
@@ -374,22 +399,96 @@
         for (const c of (data.conversations || [])) out.push({ platform, c });
       } catch (e) { /* platform adapter not live — honest silence, not an error card */ }
     }
-    out.sort((a, b) => new Date(b.c.updatedAt || b.c.lastMessageAt || 0) - new Date(a.c.updatedAt || a.c.lastMessageAt || 0));
-    if (!out.length) { list.innerHTML = '<div class="empty">No live conversations right now. New ones appear here as they arrive.</div>'; return; }
-    list.innerHTML = out.slice(0, 60).map(({ platform, c }, i) => {
-      const who = c.peerDisplayName || c.peerUsername || c.participant?.username || 'Unknown';
-      const last = (c.lastMessageText || c.lastMessage?.text || c.preview || '').replace(/</g, '&lt;');
-      const when = c.lastMessageAt || c.updatedAt || '';
-      const acct = c.accountUsername || c.accountId || '';
-      return `<div class="conv" data-i="${i}"><div class="r1"><span class="who">@${who.replace(/</g,'&lt;')}</span><span class="acct">${platform}${acct ? ' · ' + acct : ''}</span><span class="when">${when ? new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</span></div><div class="msg">${last}</div></div>`;
-    }).join('');
-    list.querySelectorAll('.conv').forEach(el => el.onclick = () => {
-      openThread(out[+el.dataset.i]);
-    });
+    // Server sorts each platform already; merge keeps the same key (a thread
+    // with no observed message time sorts by created, never by last-poll).
+    out.sort((a, b) => new Date(b.c.lastMessageAt || b.c.updatedAt || 0) - new Date(a.c.lastMessageAt || a.c.updatedAt || 0));
+    msg.all = out;
+    renderList();
+    // Keep an open thread's row highlighted/valid after a background refresh.
+    if (msg.selected && !msg.all.some(x => x.c.id === msg.selected.c.id)) closeThread();
   }
-  $('#refreshConv').onclick = loadConversations;
-
-  // ---- STATION 2b: conversation thread ----
+  function msgMatches(x) {
+    const c = x.c;
+    if (msg.filter === 'unread' && !(Number(c.unreadCount) > 0)) return false;
+    if (msg.filter === 'needs_reply' && !(c.status === 'needs_reply' || c.lastMessageDirection === 'inbound')) return false;
+    if (!msg.query) return true;
+    const hay = [c.peerDisplayName, c.peerUsername, c.accountUsername, c.lastMessageText].map(v => String(v || '').toLowerCase()).join('\n');
+    return hay.includes(msg.query);
+  }
+  function whenLabel(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    if (sameDay) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const days = (now - d) / 86400000;
+    if (days < 7) return d.toLocaleDateString([], { weekday: 'short' });
+    return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+  function renderList() {
+    msg.view = msg.all.filter(msgMatches);
+    $('#convCount').textContent = msg.view.length + (msg.all.length !== msg.view.length ? ' / ' + msg.all.length : '');
+    const list = $('#convList');
+    if (!msg.view.length) {
+      list.innerHTML = '<div class="empty">' + (msg.all.length ? 'Nothing matches this filter.' : 'No conversations yet. They appear as the phones sync.') + '</div>';
+      return;
+    }
+    list.innerHTML = msg.view.slice(0, 200).map(({ platform, c }, i) => {
+      const who = c.peerDisplayName || c.peerUsername || 'Unknown';
+      const sel = msg.selected && msg.selected.c.id === c.id;
+      const unread = Number(c.unreadCount) > 0;
+      const prev = c.lastMessageDirection === 'outbound' ? 'You: ' + (c.lastMessageText || '') : (c.lastMessageText || '');
+      return `<div class="mrow ${sel ? 'sel' : ''}" data-i="${i}" role="button" tabindex="-1">
+        <span class="av">${esc(who.trim().charAt(0).toUpperCase() || '?')}</span>
+        <span style="min-width:0">
+          <span class="who">${esc(who)}</span>
+          <span class="meta">${esc(platform)} · ${esc(c.accountUsername || '?')}</span>
+          <span class="prev">${esc(prev || 'No preview')}</span>
+        </span>
+        <span style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
+          <span class="when">${whenLabel(c.lastMessageAt || c.updatedAt)}</span>
+          ${unread ? `<span class="ubadge">${c.unreadCount > 99 ? '99+' : esc(c.unreadCount)}</span>` : ''}
+        </span>
+      </div>`;
+    }).join('');
+    list.querySelectorAll('.mrow').forEach(el => {
+      el.onclick = () => selectIndex(+el.dataset.i, true);
+    });
+    if (msg.selected) scrollSelectedIntoView();
+  }
+  function scrollSelectedIntoView() {
+    const el = $('#convList').querySelector('.mrow.sel');
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+  function selectIndex(i, openIt) {
+    const item = msg.view[i];
+    if (!item) return;
+    msg.cursor = i;
+    renderListSelection(i);
+    if (openIt) openThread(item);
+  }
+  function renderListSelection(i) {
+    const rows = document.querySelectorAll('#convList .mrow');
+    rows.forEach((el, idx) => el.classList.toggle('sel', idx === i));
+    const el = rows[i];
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+  function moveCursor(delta) {
+    if (!msg.view.length) return;
+    const cur = typeof msg.cursor === 'number' ? msg.cursor : -1;
+    const next = Math.min(msg.view.length - 1, Math.max(0, cur + delta));
+    msg.cursor = next;
+    renderListSelection(next);
+  }
+  function closeThread() {
+    msg.selected = null;
+    msg.cursor = undefined;
+    $('#thHead').style.display = 'none';
+    $('#thComposer').style.display = 'none';
+    $('#thMsgs').innerHTML = '<div class="empty">Pick a conversation on the left.<br><br><kbd>J</kbd> / <kbd>K</kbd> to move · <kbd>Enter</kbd> to open</div>';
+    document.querySelectorAll('#convList .mrow.sel').forEach(el => el.classList.remove('sel'));
+  }
   // Reading happens here; the phone is a deliberate step, never an accident.
   // TikTok-only for now: that's where the messages/workflow/replies API exists.
   function threadRoutes(platform) {
@@ -405,62 +504,59 @@
   }
   async function openThread(item) {
     const c = item.c;
-    state.thread = item;
+    msg.selected = item;
     const r = threadRoutes(item.platform);
-    go('thread');
-    // clear the button injected by a previous unsupported-platform view (only if
-    // the next sibling IS a button — the composer div must survive)
-    const nx = $('#thMsgs').nextElementSibling;
-    if (nx && nx.tagName === 'BUTTON') nx.remove();
     const who = c.peerDisplayName || c.peerUsername || 'Unknown';
+    $('#thHead').style.display = 'flex';
+    $('#thAv').textContent = who.trim().charAt(0).toUpperCase() || '?';
     $('#thPeer').textContent = '@' + who;
     $('#thCtx').textContent = `${item.platform} · account ${c.accountUsername || c.accountId || '?'}` + (c.unreadCount ? ` · ${c.unreadCount} unread` : '');
-    $('#thSub').textContent = r.supported
-      ? 'Read the conversation here. Replies queue for approval — nothing leaves without you.'
-      : 'Read-only for now: Instagram message threads are not wired yet. Work this one on the phone.';
-    $('#thComposer').style.display = r.supported ? '' : 'none';
     $('#thState').textContent = '';
     $('#thDraft').value = '';
+    $('#thComposer').style.display = r.supported ? '' : 'none';
     if (!r.supported) {
       // No IG thread-read API exists yet — honest empty state, never a dead fetch.
-      $('#thMsgs').innerHTML = '<div class="empty">Message history for this platform is not wired into the console yet. Open it on the phone — “Work the phone” below takes you straight there with this account selected.</div>';
-      const pick = document.createElement('button');
-      pick.className = 'b1';
-      pick.style.marginTop = '14px';
-      pick.textContent = 'Work the phone with this account';
-      pick.onclick = () => $('#thPhone').click();
-      $('#thMsgs').after(pick);
+      $('#thMsgs').innerHTML = '<div class="empty">Message history for this platform is not wired into the console yet. Work it on the phone.</div>';
       return;
     }
     await loadThread();
   }
   async function loadThread() {
-    const item = state.thread; if (!item) return;
+    const item = msg.selected; if (!item) return;
     const r = threadRoutes(item.platform);
     const box = $('#thMsgs');
+    const token = (loadThread.token = (loadThread.token || 0) + 1);
     box.innerHTML = '<div class="empty">Loading conversation…</div>';
     try {
       const data = await api(r.messages(item.c.id));
+      if (token !== loadThread.token) return; // a newer selection won; drop stale render
       const msgs = data.messages || [];
       if (!msgs.length) {
-        box.innerHTML = '<div class="empty">No messages recorded for this conversation yet. “Refresh from phone” pulls the latest from the device.</div>';
+        box.innerHTML = '<div class="empty">No messages recorded yet. <b>Refresh from phone</b> (S) pulls the latest from the device.</div>';
         return;
       }
       box.innerHTML = msgs.map(m => {
         const out = m.direction === 'outbound';
-        const body = (m.body || '').replace(/</g, '&lt;');
         const when = fmtWhen(m.sentAt || m.observedAt || m.createdAt);
-        const st = out && m.status && m.status !== 'sent' ? ` · ${m.status}` : '';
-        return `<div class="bub ${out ? 'out' : 'in'}">${body}<span class="t">${out ? 'You' : '@' + (item.c.peerUsername || 'them')}${when ? ' · ' + when : ''}${st}</span></div>`;
+        const st = out && m.status && m.status !== 'sent' ? ` · ${esc(m.status)}` : '';
+        return `<div class="bub ${out ? 'out' : 'in'}">${esc(m.body || (Array.isArray(m.media) && m.media.length ? 'Media attachment' : ''))}<span class="t">${out ? 'You' : '@' + esc(item.c.peerUsername || 'them')}${when ? ' · ' + when : ''}${st}</span></div>`;
       }).join('');
       box.scrollTop = box.scrollHeight;
     } catch (e) {
-      box.innerHTML = '<div class="empty">Could not load this thread: ' + (e.message || e) + '</div>';
+      if (token !== loadThread.token) return;
+      box.innerHTML = '<div class="empty">Could not load this thread: ' + esc(e.message || e) + '</div>';
     }
   }
-  $('#threadBack').onclick = () => go('unibox');
+  $('#refreshConv').onclick = loadConversations;
+  $('#convSearch').oninput = e => { msg.query = e.target.value.trim().toLowerCase(); renderList(); };
+  $('#convChips').onclick = e => {
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    msg.filter = b.dataset.f;
+    document.querySelectorAll('#convChips .chip').forEach(x => x.classList.toggle('on', x === b));
+    renderList();
+  };
   $('#thSync').onclick = async () => {
-    const item = state.thread; if (!item) return;
+    const item = msg.selected; if (!item) return;
     const r = threadRoutes(item.platform);
     $('#thState').textContent = 'Pulling from the phone…';
     try {
@@ -471,26 +567,54 @@
     } catch (e) { $('#thState').textContent = 'Sync failed: ' + (e.message || e); }
   };
   $('#thQueue').onclick = async () => {
-    const item = state.thread; if (!item) return;
+    const item = msg.selected; if (!item) return;
     const r = threadRoutes(item.platform);
     const text = $('#thDraft').value.trim();
     if (!text) { $('#thState').textContent = 'Write a reply first.'; return; }
     $('#thState').textContent = 'Queueing…';
     try {
-      await api(r.queue(item.c.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: text }) });
+      await api(r.queue(item.c.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: text, actor: 'operator' }) });
       $('#thDraft').value = '';
       // Honest status: execution is fail-closed until device-side send verification
       // lands (approveAndExecuteReply deliberately refuses). Never pretend it sent.
-      $('#thState').textContent = 'Queued for approval — it will send from the phone once approval + device-side send verification are live. Until then, send it by hand on the device.';
+      $('#thState').textContent = 'Queued for approval — not sent. Sending goes live once device-side verification lands.';
       await loadThread();
     } catch (e) { $('#thState').textContent = 'Queue failed: ' + (e.message || e); }
   };
+  $('#thDraft').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#thQueue').click(); }
+  });
   $('#thPhone').onclick = () => {
-    const item = state.thread; if (!item) return go('unibox');
+    const item = msg.selected; if (!item) return;
     const acct = (state.inventory?.accounts || []).find(a => a.username === item.c.accountUsername || String(a.id) === String(item.c.accountId));
     if (acct) selectAccount(acct);
     else { state.platform = item.platform.toLowerCase(); go('platform'); }
   };
+  // ---- hotkeys: the whole workspace is keyboard-drivable ----
+  function inMessages() { return document.querySelector('#s-unibox.on'); }
+  function isTyping(t) { return t && t.matches && t.matches('input, textarea, select, [contenteditable="true"]'); }
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!inMessages()) return;
+    const typing = isTyping(e.target);
+    if (e.key === 'Escape') {
+      if (typing) { e.target.blur(); return; }
+      if (msg.selected) { e.preventDefault(); closeThread(); }
+      return;
+    }
+    if (e.key === '/' ) { e.preventDefault(); $('#convSearch').focus(); $('#convSearch').select(); return; }
+    if (typing) return;
+    const k = e.key.toLowerCase();
+    if (k === 'j') { e.preventDefault(); moveCursor(1); }
+    else if (k === 'k') { e.preventDefault(); moveCursor(-1); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (typeof msg.cursor === 'number' && msg.view[msg.cursor]) openThread(msg.view[msg.cursor]);
+    }
+    else if (k === 'r') { e.preventDefault(); loadConversations(); }
+    else if (k === 's' && msg.selected) { e.preventDefault(); $('#thSync').click(); }
+    else if (k === 'e' && msg.selected) { e.preventDefault(); $('#thDraft').focus(); }
+  });
 
   // ---- STATION 3: account picker ----
   async function loadAccounts() {
