@@ -607,5 +607,82 @@ class UiSnapshotGuardTests(unittest.TestCase):
         self.assertFalse(tt.ui_read_is_side_effect_free(tt.ui_inbox_badge(nodes), '5'))
 
 
+class UiDirectionMarkerTests(unittest.TestCase):
+    """'Sent' is a direction signal, never message content."""
+
+    def test_outbound_marker_is_not_stored_as_a_body(self):
+        for snippet in ('Sent', 'sent', '[You]', 'You:', 'You: hello there'):
+            self.assertTrue(tt.ui_is_direction_marker(snippet), snippet)
+
+    def test_a_real_preview_is_kept(self):
+        for snippet in ("Yo, how's it going man!", 'Hey man', '🌅✨', 'Sent you a video'):
+            self.assertFalse(tt.ui_is_direction_marker(snippet), snippet)
+
+    def test_marker_still_yields_direction(self):
+        self.assertEqual(tt.ui_direction('Sent'), 'outbound')
+        self.assertTrue(tt.ui_is_direction_marker('Sent'))
+
+
+class UiScrollResetTests(unittest.TestCase):
+    """Coverage must not depend on where the previous read left the list."""
+
+    def test_signature_is_order_independent(self):
+        self.assertEqual(tt.ui_list_signature([]), ())
+        # Same visible rows in either document order produce the same signature,
+        # so a re-render cannot look like the list moved.
+        rows = {('peer', 'snippet'): {'name': 'peer', 'snippet': 'snippet', 'badge': None, 'top': 1}}
+        with patch.object(tt, 'ui_conversation_rows', return_value=rows):
+            first = tt.ui_list_signature([object()])
+            second = tt.ui_list_signature([object(), object()])
+        self.assertEqual(first, (('peer', 'snippet'),))
+        self.assertEqual(first, second)
+
+    def test_reset_stops_when_the_list_stops_changing(self):
+        calls = {'swipes': 0, 'dumps': 0}
+        stable = [('peer', 'snippet')]
+
+        def fake_dump(device_id):
+            calls['dumps'] += 1
+            return []
+
+        def fake_rows(nodes):
+            return {tuple(stable[0]): {'name': stable[0][0], 'snippet': stable[0][1],
+                                       'badge': None, 'top': 1}}
+
+        def fake_adb(device_id, *args, **kwargs):
+            if 'swipe' in args:
+                calls['swipes'] += 1
+            return ''
+
+        with patch.object(tt, 'dump_nodes', side_effect=fake_dump), \
+             patch.object(tt, 'ui_conversation_rows', side_effect=fake_rows), \
+             patch.object(tt, 'adb', side_effect=fake_adb), \
+             patch.object(tt.time, 'sleep'):
+            self.assertTrue(tt.ui_scroll_to_top(DEVICE, max_swipes=6))
+        # One confirming swipe after the list stops changing, then it returns.
+        self.assertLessEqual(calls['swipes'], 2)
+
+    def test_reset_gives_up_bounded_rather_than_scrolling_forever(self):
+        calls = {'swipes': 0}
+        changing = {'n': 0}
+
+        def fake_rows(nodes):
+            changing['n'] += 1
+            return {(f'peer{changing["n"]}', 'x'): {'name': f'peer{changing["n"]}', 'snippet': 'x',
+                                                    'badge': None, 'top': 1}}
+
+        def fake_adb(device_id, *args, **kwargs):
+            if 'swipe' in args:
+                calls['swipes'] += 1
+            return ''
+
+        with patch.object(tt, 'dump_nodes', return_value=[]), \
+             patch.object(tt, 'ui_conversation_rows', side_effect=fake_rows), \
+             patch.object(tt, 'adb', side_effect=fake_adb), \
+             patch.object(tt.time, 'sleep'):
+            self.assertFalse(tt.ui_scroll_to_top(DEVICE, max_swipes=5))
+        self.assertEqual(calls['swipes'], 5)
+
+
 if __name__ == '__main__':
     unittest.main()

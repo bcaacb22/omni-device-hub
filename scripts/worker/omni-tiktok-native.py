@@ -805,6 +805,16 @@ def ui_unread(badge):
         return 0
     return min(int(digits), 999)
 
+def ui_is_direction_marker(snippet):
+    """TikTok renders an outbound row's preview as the word 'Sent'.
+
+    That is a direction signal, not message content. Storing it as the body
+    would both misreport what was said and overwrite a real preview the db
+    transport already recorded, so it is consumed as direction only.
+    """
+    text = (snippet or "").strip().lower()
+    return text in ("sent", "[you]", "you:") or text.startswith("you: ")
+
 def ui_direction(snippet):
     """Inferred, never asserted: TikTok labels an outbound preview 'Sent'."""
     text = (snippet or "").strip().lower()
@@ -913,6 +923,30 @@ def ui_inbox_badge(nodes):
         return text
     return None
 
+def ui_list_signature(nodes):
+    """Cheap fingerprint of what the list currently shows, for scroll detection."""
+    rows = ui_conversation_rows(nodes)
+    return tuple(sorted((name, snippet) for name, snippet in rows))
+
+def ui_scroll_to_top(device_id, max_swipes=12):
+    """Return the conversation list to its top before collecting.
+
+    The list keeps whatever scroll position the previous read left it at, and
+    this reader only swipes upward while collecting. Without resetting, coverage
+    depends on prior state: a second run starts partway down and never sees the
+    rows above the viewport. Observed live on device 30 -- first read returned 12
+    rows, every read after it returned the bottom 7.
+    """
+    previous = None
+    for _ in range(max_swipes):
+        signature = ui_list_signature(dump_nodes(device_id))
+        if signature and signature == previous:
+            return True  # stopped changing: the top is reached
+        previous = signature
+        adb(device_id, "shell", "input", "swipe", 360, 700, 360, 1700, 500)
+        time.sleep(1.5)
+    return False
+
 def ui_read_is_side_effect_free(badge_before, badge_after):
     """A sync must not open anything. Opening a thread clears its unread count,
     so a falling total proves the reader had a side effect and the run is void.
@@ -963,6 +997,9 @@ def ui_snapshot(device_id, account=None, max_scrolls=40, limit=1000):
         contact_rows = []
     people, by_nick, by_unique = contact_index(contact_rows)
 
+    # Normalise position first: the list is wherever the last read left it.
+    reset_to_top = ui_scroll_to_top(device_id)
+
     collected, order, stagnant, scrolls = {}, [], 0, 0
     max_rows = max(1, min(int(limit), 1000))
     max_scrolls = max(1, min(int(max_scrolls), 100))
@@ -1005,7 +1042,10 @@ def ui_snapshot(device_id, account=None, max_scrolls=40, limit=1000):
             "unreadCount": ui_unread(row["badge"]),
             "updatedTime": 0,
             "lastMessageExternalId": None,
-            "lastMessageBody": row["snippet"],
+            # "Sent" is TikTok's outbound marker, not something the peer wrote.
+            # Reporting it as a body would overwrite a real preview the db
+            # transport recorded, so direction-only markers are dropped.
+            "lastMessageBody": None if ui_is_direction_marker(row["snippet"]) else row["snippet"],
             "lastMessageDirection": ui_direction(row["snippet"]),
             "lastMessageTime": 0,
         })
@@ -1021,7 +1061,7 @@ def ui_snapshot(device_id, account=None, max_scrolls=40, limit=1000):
         "readTransport": "ui-accessibility", "scrolls": scrolls, "rows": len(conversations),
         "identitiesJoined": joined, "identitiesUnresolved": unresolved[:20],
         "contactRows": len(contact_rows), "unreadBadgeBefore": badge_before,
-        "unreadBadgeAfter": badge_after, "sideEffects": "none",
+        "unreadBadgeAfter": badge_after, "resetToTop": reset_to_top, "sideEffects": "none",
         "screenshotSha256": hashlib.sha256(frame).hexdigest()}
 
 def snapshot(device_id):

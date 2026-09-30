@@ -30,8 +30,10 @@ function harness({ sendDeviceMessage = null, assignmentReady = null } = {}) {
     messages: [{ externalId: 'message-1', conversationExternalId: 'thread-1', type: 7,
       direction: 'inbound', body: 'Hello', sentTime: Date.parse(stamp), statusCode: 0, readStatus: 0, media: false }]
   };
-  return { db, accountId, deviceId, snapshot, service: createNativeTikTokService({ db,
-    snapshotDevice: async () => snapshot, sendDeviceMessage, assignmentReady, clock: () => new Date(stamp) }) };
+  const clock = { value: stamp };
+  return { db, accountId, deviceId, snapshot, clock, service: createNativeTikTokService({ db,
+    snapshotDevice: async () => snapshot, sendDeviceMessage, assignmentReady,
+    clock: () => new Date(clock.value) }) };
 }
 
 describe('native TikTok ReDroid ingestion', () => {
@@ -52,6 +54,66 @@ describe('native TikTok ReDroid ingestion', () => {
       assert.equal(second.synced[0].messagesCreated, 0);
       assert.equal(h.db.prepare(`SELECT COUNT(*) count FROM platform_conversations`).get().count, 1);
       assert.equal(h.db.prepare(`SELECT COUNT(*) count FROM platform_messages`).get().count, 1);
+    } finally { h.db.close(); }
+  });
+  test('an accessibility-read snapshot never erases recorded ordering data', async () => {
+    const h = harness();
+    try {
+      await h.service.syncActive({ actor: 'tim' });
+      const before = h.db.prepare(`SELECT last_message_at, last_message_text, last_message_direction
+        FROM platform_conversations`).get();
+      assert.equal(before.last_message_at, stamp);
+      assert.equal(before.last_message_text, 'Hello');
+
+      // The encrypted-store vessel re-reads the same thread through the UI
+      // transport, which observes identity and unread state but no timestamps.
+      h.snapshot.readTransport = 'ui-accessibility';
+      h.snapshot.messages = [];
+      h.snapshot.conversations = [{ externalId: 'thread-1',
+        peer: { externalId: '2', username: 'lead', displayName: 'Lead' },
+        unreadCount: 3, lastMessageExternalId: null, lastMessageBody: null,
+        lastMessageDirection: null, lastMessageTime: 0 }];
+
+      await h.service.syncActive({ actor: 'tim' });
+      const after = h.db.prepare(`SELECT last_message_at, last_message_text, last_message_direction,
+        unread_count, json_extract(metadata,'$.readTransport') AS transport
+        FROM platform_conversations`).get();
+
+      // Ordering data survives: a null means "not observed", never "gone".
+      assert.equal(after.last_message_at, stamp);
+      assert.equal(after.last_message_text, 'Hello');
+      assert.equal(after.last_message_direction, 'inbound');
+      assert.equal(after.transport, 'ui-accessibility');
+      // Fields the UI reader can observe still update.
+      assert.equal(after.unread_count, 3);
+    } finally { h.db.close(); }
+  });
+  test('a UI-read conversation keeps its inbox position across repeated syncs', async () => {
+    const h = harness();
+    try {
+      await h.service.syncActive({ actor: 'tim' });
+      h.snapshot.readTransport = 'ui-accessibility';
+      h.snapshot.messages = [];
+      h.snapshot.conversations = [{ externalId: 'thread-1',
+        peer: { externalId: '2', username: 'lead', displayName: 'Lead' },
+        unreadCount: 0, lastMessageExternalId: null, lastMessageBody: null,
+        lastMessageDirection: null, lastMessageTime: 0 }];
+      // Later polls advance the clock, so updated_at moves away from the
+      // originally recorded message time.
+      h.clock.value = '2026-09-30T12:00:00.000Z';
+      await h.service.syncActive({ actor: 'tim' });
+      h.clock.value = '2026-09-30T13:00:00.000Z';
+      await h.service.syncActive({ actor: 'tim' });
+      const row = h.db.prepare(`SELECT last_message_at, updated_at,
+        COALESCE(last_message_at, updated_at) AS sort_key FROM platform_conversations`).get();
+      // The sort key must come from the preserved message time, never from
+      // updated_at. If last_message_at had been nulled, sort_key would silently
+      // fall through to updated_at and the row would jump to the top of the
+      // inbox on every poll -- the list would reshuffle on each sync.
+      assert.equal(row.last_message_at, stamp);
+      assert.equal(row.updated_at, '2026-09-30T13:00:00.000Z');
+      assert.equal(row.sort_key, stamp);
+      assert.notEqual(row.sort_key, row.updated_at);
     } finally { h.db.close(); }
   });
   test('rejects a foreign foreground account before ingestion and pins a verified UID', async () => {

@@ -21,7 +21,8 @@ export function createNativeTikTokService({ db, snapshotDevice, sendDeviceMessag
       throw new Error('The foreground TikTok identity does not match the assigned account.');
     }
     const stamp = clock().toISOString();
-    const findConversation = db.prepare(`SELECT id FROM platform_conversations WHERE account_id = ? AND external_id = ?`);
+    const findConversation = db.prepare(`SELECT id, last_message_text, last_message_at,
+      last_message_direction FROM platform_conversations WHERE account_id = ? AND external_id = ?`);
     const insertConversation = db.prepare(`INSERT INTO platform_conversations
       (id, platform, account_id, external_id, peer_external_id, peer_username, peer_display_name,
        peer_avatar_url, status, archived, unread_count, last_message_text, last_message_at,
@@ -52,13 +53,24 @@ export function createNativeTikTokService({ db, snapshotDevice, sendDeviceMessag
         const current = findConversation.get(accountId, source.externalId);
         const id = current?.id || stableId('conversation', `${accountId}:${source.externalId}`);
         conversationIds.set(source.externalId, id);
-        const status = source.unreadCount > 0 || source.lastMessageDirection === 'inbound' ? 'needs_reply' : 'read';
+        // A transport that cannot read message history (the accessibility reader,
+        // used when the app encrypts its store) reports no timestamps and no body.
+        // Those fields are what the inbox sorts on, so a null must never overwrite
+        // a value already recorded: doing so would strip real ordering and previews
+        // from every conversation the moment an encrypted-store vessel synced, and
+        // leave those rows sorting by updated_at -- reshuffling the whole inbox on
+        // each poll. Absent means "not observed", never "gone".
+        const observedAt = iso(source.lastMessageTime);
+        const lastMessageAt = observedAt || current?.last_message_at || null;
+        const lastMessageBody = source.lastMessageBody || current?.last_message_text || null;
+        const lastMessageDirection = source.lastMessageDirection || current?.last_message_direction || null;
+        const status = source.unreadCount > 0 || lastMessageDirection === 'inbound' ? 'needs_reply' : 'read';
         const metadata = json({ source: 'native-redroid', deviceId, selfExternalId: snapshot.selfExternalId,
-          lastMessageExternalId: source.lastMessageExternalId });
+          lastMessageExternalId: source.lastMessageExternalId, readTransport: snapshot.readTransport || 'im-db-pull' });
         const values = [source.peer?.externalId || null, source.peer?.username || null,
           source.peer?.displayName || null, source.peer?.avatarUrl || null, status,
-          source.unreadCount || 0, source.lastMessageBody || null, iso(source.lastMessageTime),
-          source.lastMessageDirection || null, metadata, stamp];
+          source.unreadCount || 0, lastMessageBody, lastMessageAt,
+          lastMessageDirection, metadata, stamp];
         if (current) { updateConversation.run(...values, id); summary.conversationsUpdated++; }
         else {
           insertConversation.run(id, accountId, source.externalId, ...values.slice(0, 5), values[5],
