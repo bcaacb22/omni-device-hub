@@ -261,6 +261,19 @@ def fetch_im_databases(device_id, dest_dir, expected_self_external_id=None):
     self_id = account["selfExternalId"]
     listing = adb(device_id, "shell", f"ls {REMOTE_DBS}", timeout=20).split()
     wanted = [f"{self_id}_im.db", f"db_im_contact-{self_id}"]
+    if wanted[0] not in listing and f"encrypted_{self_id}_im.db" in listing:
+        # TikTok >=45.x (versionCode 2024503020 and later) encrypts the per-account
+        # IM store at rest (SQLCipher-style: random 16-byte lead, no SQLite magic)
+        # while leaving db_im_contact-* plaintext. The native db-pull reader cannot
+        # parse it and no in-app key is available; report the real cause instead of
+        # the generic "never materialized" wording, which sent an operator hunting
+        # for a launch/materialization bug that did not exist.
+        raise RuntimeError(
+            f"TikTok on device {device_id} encrypts the message store for the "
+            f"foreground account (encrypted_{self_id}_im.db); this app version "
+            "cannot be read by the native db-pull reader. Cohort vessels must run "
+            "a TikTok version with a plaintext IM store (e.g. 2024204030)."
+        )
     require(wanted[0] in listing, f"No TikTok IM database is present for the foreground account on device {device_id}; the loaded profile has never materialized its message store.")
     require(wanted[1] in listing, "The TikTok foreground peer identity database is unavailable.")
     staging = f"/data/local/tmp/omni-tt-{os.getpid()}"

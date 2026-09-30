@@ -9,6 +9,15 @@ and pipes it to adbd through `docker exec`, which needs no network path at all.
 Security: the listener binds to 127.0.0.1 only. ADB itself is unauthenticated, so
 remote access must continue to come through the existing SSH tunnel, never through
 a public interface.
+
+This bridge also keeps the host adb server registered against its own port. `adb
+connect` registrations live in the adb server process, not in any config file, so
+anything that restarts that server -- a deploy, a crash, a manual `adb kill-server`
+-- silently drops every vessel from `adb devices` while this listener stays
+healthy and accepting connections. The failure is invisible at the socket layer and
+reads as "device not found" all the way up through the native readers, which is how
+a fleet-wide read outage presented as a per-device error. Registration is therefore
+the bridge's job: it owns the port, so it owns keeping adb pointed at it.
 """
 
 from __future__ import annotations
@@ -18,6 +27,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 CONTAINER = os.environ.get("OMNI_CONTAINER", "omni-device-1")
 LISTEN_HOST = "127.0.0.1"
@@ -26,12 +36,68 @@ ADBD_HOST = os.environ.get("OMNI_ADBD_HOST", "127.0.0.1")
 ADBD_PORT = os.environ.get("OMNI_ADBD_PORT", "5555")
 BUFFER = 65536
 
+ADB_BIN = os.environ.get("OMNI_ADB_BIN", "/usr/bin/adb")
+REGISTER = os.environ.get("OMNI_ADB_REGISTER", "1").strip().lower() not in {"0", "false", "no"}
+REGISTER_INTERVAL = float(os.environ.get("OMNI_ADB_REGISTER_INTERVAL", "30"))
+TARGET = f"{LISTEN_HOST}:{LISTEN_PORT}"
+
 _counter_lock = threading.Lock()
 _sessions = 0
 
 
 def log(message: str) -> None:
     print(message, flush=True)
+
+
+def adb_registered() -> bool:
+    """True when the host adb server lists our target as an online device."""
+    try:
+        result = subprocess.run(
+            [ADB_BIN, "devices"],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        # `<host:port>\tdevice ...` -- anything other than `device` (offline,
+        # unauthorized) must be re-registered, so match the state exactly.
+        if len(parts) >= 2 and parts[0] == TARGET:
+            return parts[1] == "device"
+    return False
+
+
+def register_with_adb() -> bool:
+    """Point the host adb server at our loopback port. Idempotent, fail-soft."""
+    if adb_registered():
+        return True
+    try:
+        result = subprocess.run(
+            [ADB_BIN, "connect", TARGET],
+            capture_output=True, text=True, timeout=20, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f"register=failed reason={type(error).__name__} target={TARGET}")
+        return False
+    output = (result.stdout + result.stderr).strip().replace("\n", " ")
+    ok = adb_registered()
+    log(f"register={'ok' if ok else 'failed'} target={TARGET} adb={output[:120]}")
+    return ok
+
+
+def registration_loop(stop: threading.Event) -> None:
+    """Re-register on an interval so an adb server restart self-heals.
+
+    Nothing else in the stack watches this: the reader workers call `adb -s <serial>`
+    and get "device not found", which looks like a broken vessel rather than a lost
+    registration. Re-checking on a short interval bounds that outage to seconds.
+    """
+    while not stop.is_set():
+        try:
+            register_with_adb()
+        except Exception as error:  # never let a registration bug kill the bridge
+            log(f"register=error reason={type(error).__name__}: {error}")
+        stop.wait(REGISTER_INTERVAL)
 
 
 def next_session_id() -> int:
@@ -123,6 +189,13 @@ def main() -> int:
     listener.listen(8)
     log(f"listening={LISTEN_HOST}:{LISTEN_PORT} target={CONTAINER}:{ADBD_HOST}:{ADBD_PORT}")
 
+    stop = threading.Event()
+    if REGISTER:
+        # Start after bind: `adb connect` against a closed port would register an
+        # offline entry, and the interval loop would treat it as needing a retry
+        # anyway -- binding first makes the first registration meaningful.
+        threading.Thread(target=registration_loop, args=(stop,), daemon=True).start()
+
     try:
         while True:
             conn, _ = listener.accept()
@@ -131,6 +204,7 @@ def main() -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        stop.set()
         listener.close()
 
 
