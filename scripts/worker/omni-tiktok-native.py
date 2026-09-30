@@ -18,8 +18,19 @@ SOCKET = "/run/realomni/tiktok-native.sock"
 # the live device over ADB (see fetch_im_databases). ADB is the only transport
 # the worker needs, so a remote phone reached through a loopback SSH tunnel is
 # addressed exactly like a local one: 25/27 are the retired x86 vessels on
-# worker-1, 28 is the ARM vessel on worker-2.
-SERIALS = {25: "127.0.0.1:5558", 27: "127.0.0.1:5561", 28: "127.0.0.1:5562"}
+# worker-1, 28 and 30 are the ARM vessels on worker-2.
+#
+# This map is BOTH the device_id -> serial resolver AND the allowlist of approved
+# execution slots (Handler rejects any deviceId not present here). Adding a vessel
+# is therefore a deliberate reviewed change, never dynamic discovery: the hub owns
+# route-level governance, this map owns which physical slots may execute.
+#
+# 28 = omni-phone-a11, TikTok 2024204030 (bundle cohort A: 11 profiles).
+# 30 = omni-phone-a13, TikTok 2024503020 (bundle cohort B: 7 profiles) — added
+#      2026-09-30 when a13 was stood up as the second vessel so both version
+#      cohorts can run concurrently. Loader version gate is exact-match, so one
+#      vessel can only ever serve one cohort.
+SERIALS = {25: "127.0.0.1:5558", 27: "127.0.0.1:5561", 28: "127.0.0.1:5562", 30: "127.0.0.1:5564"}
 REMOTE_DBS = "/data/data/com.zhiliaoapp.musically/databases"
 REMOTE_USER_PREFS = "/data/user/0/com.zhiliaoapp.musically/shared_prefs/aweme_user.xml"
 TIKTOK_PACKAGE = "com.zhiliaoapp.musically"
