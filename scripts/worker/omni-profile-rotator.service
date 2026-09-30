@@ -1,0 +1,25 @@
+[Unit]
+Description=RealOmni profile rotator — keeps every chamberable account feeding the inbox
+Documentation=file:///opt/omni-device-hub/scripts/worker/omni-profile-rotator.py
+After=network-online.target docker.service omni-hub.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+# Root: needs docker exec for the liveness proof and read access to the
+# root-owned runtime receipt + inventory database.
+User=root
+ExecStart=/usr/bin/python3 /usr/local/bin/omni-profile-rotator.py
+Restart=always
+RestartSec=30
+# A dwell of 420s means one full rotation takes ~1.3h; be patient on stop but
+# never hang forever — the rotator checks the signal between chamberings.
+TimeoutStopSec=900
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=omni-rotator
+
+[Install]
+WantedBy=multi-user.target

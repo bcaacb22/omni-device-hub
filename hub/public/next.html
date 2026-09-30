@@ -282,6 +282,7 @@
     let inv = null, ov = null;
     try { inv = await api('/api/inventory'); } catch (e) { console.warn(e); }
     try { ov = await api('/api/overview'); } catch (e) { console.warn(e); }
+    try { state.rotator = await api('/api/rotator/status'); } catch (e) { state.rotator = { running: false, error: 'unreachable' }; }
     state.inventory = inv; state.overview = ov;
     renderOverview();
     renderHub();
@@ -707,6 +708,19 @@
 
     // ---- PROFILES: chamber a bullet. Load = connect this account now. ----
     const VESSEL_TT = '2024204030';
+    const rot = state.rotator || {};
+    const rotLive = rot.live || {};
+    const rotStrip = rot.running
+      ? `<div style="display:flex;gap:12px;align-items:center;padding:10px 16px;background:#0d1a12;border-bottom:1px solid var(--line);font-size:12px;flex-wrap:wrap">
+           <span class="s ok">rotating</span>
+           <span>live: <b>${esc(rotLive.label || '—')} ${esc(rotLive.account || '')}</b>${rotLive.conversations != null ? ` · ${rotLive.conversations} convs` : ''}</span>
+           <span style="color:var(--dim)">next: ${esc((rot.nextIn || []).join(' → ') || '—')}</span>
+           <span style="color:var(--dim);margin-left:auto">${esc(rot.rotationSize || 0)} accounts · each ~${Math.round((rot.dwellSeconds || 0) / 60)} min</span>
+         </div>`
+      : `<div style="display:flex;gap:12px;align-items:center;padding:10px 16px;background:#1a1410;border-bottom:1px solid var(--line);font-size:12px">
+           <span class="s warn">rotation off</span>
+           <span style="color:var(--dim)">${esc(rot.error === 'rotator-state-file-absent' ? 'Rotator has not reported yet.' : 'Rotator state is stale — it may not be running.')}</span>
+         </div>`;
     const profRows = profiles.slice().sort((a, b) => {
       const f = p => { const v = String((p.metadata || {}).tiktokVersionCode || ''); return v === VESSEL_TT ? 0 : 1; };
       return f(a) - f(b) || String(a.sourceLabel).localeCompare(String(b.sourceLabel), undefined, { numeric: true });
@@ -716,6 +730,7 @@
         <b style="font-size:13px">Profiles (${profiles.length})</b>
         <span style="color:var(--dim);font-size:12px;margin-left:8px">Each is a logged-in account. <b>Connect</b> chambers it into the vessel — the vessel holds one at a time, so connecting switches who is live.</span>
       </div>
+      ${rotStrip}
       ${profRows.map(p => {
         const acct = accounts.find(a => String(a.id) === String(p.accountId));
         const proxy = proxies.find(x => String(x.id) === String(p.preferredProxyId));

@@ -89,6 +89,27 @@ function registeredRedroidSerials() {
   }
 }
 
+const ROTATOR_STATE_FILE = process.env.OMNI_ROTATOR_STATE || '/var/lib/omni-hub/rotator-state.json';
+
+// Rotation observability, not control: the rotator daemon owns the vessel and
+// writes its state file; this endpoint just surfaces it so the GUI can show who
+// is live and who is next without the operator ssh-ing in. A missing/stale file
+// is reported as such — never fabricated as a healthy rotation.
+async function rotatorStatus() {
+  try {
+    const raw = await readFile(ROTATOR_STATE_FILE, 'utf8');
+    const state = JSON.parse(raw);
+    const updatedMs = Date.parse(state.updatedAt || '') || 0;
+    const ageSeconds = updatedMs ? Math.round((Date.now() - updatedMs) / 1000) : null;
+    // The rotator writes state at least once per dwell (~7min). If the file is
+    // much older, the daemon is not running — say so plainly.
+    const stale = ageSeconds !== null && ageSeconds > 1200;
+    return { running: !stale, stale, ageSeconds, ...state };
+  } catch {
+    return { running: false, error: 'rotator-state-file-absent', live: null, rotation: [] };
+  }
+}
+
 async function overview() {
   const registered = registeredRedroidSerials();
   const [adb, devices, container] = await Promise.allSettled([
@@ -479,6 +500,7 @@ async function handleApi(req, res, path) {
   try {
     if (req.method === 'GET' && path === '/api/ping') return send(res, 200, { ready: true });
     if (req.method === 'GET' && path === '/api/overview') return send(res, 200, await overview());
+    if (req.method === 'GET' && path === '/api/rotator/status') return send(res, 200, rotatorStatus());
     if (req.method === 'GET' && path === '/api/platforms/tiktok/native/status') return send(res, 200, nativeTikTok.status());
     if (req.method === 'GET' && path === '/api/platforms/instagram/native/status') return send(res, 200, nativeInstagram.status());
     if (req.method === 'GET' && path === '/api/reporting/summary') return send(res, 200, reporting.summary());
@@ -486,12 +508,19 @@ async function handleApi(req, res, path) {
       conversations: c2Shadow.listConversations().filter(item => item.metadata?.source === 'native-redroid' && item.platform === 'instagram')
     });
     if (req.method === 'GET' && path === '/api/platforms/tiktok/conversations') {
-      // The inbox is an operator work queue for the live fleet: conversations of
-      // accounts without an active assignment (retired devices, released
-      // bindings) are history, not work, and must not crowd the queue.
-      const activeAccountIds = new Set(inventory.service.buildInventory().assignments
-        .filter(item => item.active && item.accountPlatform === 'tiktok').map(item => item.accountId));
-      return send(res, 200, { conversations: c2Shadow.listConversations({ accountIds: activeAccountIds })
+      // The inbox is an operator work queue for the live fleet. With one vessel
+      // rotating the magazine, only ONE account holds the active assignment at a
+      // time — gating the queue on that would hide every other account's inbox
+      // while it waits its turn, which is exactly the visibility the operator
+      // needs. So work = any account with a registered (non-archived) profile.
+      const snapshot = inventory.service.buildInventory();
+      const profileAccountIds = new Set(snapshot.profiles
+        .filter(item => item.status !== 'archived' && item.accountId)
+        .map(item => String(item.accountId)));
+      const activeAccountIds = new Set(snapshot.assignments
+        .filter(item => item.active && item.accountPlatform === 'tiktok').map(item => String(item.accountId)));
+      const visibleAccountIds = new Set([...profileAccountIds, ...activeAccountIds]);
+      return send(res, 200, { conversations: c2Shadow.listConversations({ accountIds: visibleAccountIds })
         .filter(item => item.metadata?.source === 'native-redroid') });
     }
     if (req.method === 'GET' && path === '/api/platforms/tiktok/stages') return send(res, 200, { stages: c2Shadow.listStages() });

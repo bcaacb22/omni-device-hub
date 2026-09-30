@@ -248,7 +248,19 @@ if [ -f "$SOURCE_DIR/omni-hub-gateway.service" ]; then
   echo "GATEWAY_UNIT=updated"
 fi
 
+if [ -f "$SOURCE_DIR/omni-profile-rotator.py" ]; then
+  sudo install -o root -g root -m 0755 "$SOURCE_DIR/omni-profile-rotator.py" /usr/local/bin/omni-profile-rotator.py \
+    || fail "install_profile_rotator"
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-profile-rotator.service" /etc/systemd/system/omni-profile-rotator.service \
+    || fail "install_profile_rotator_unit"
+  echo "PROFILE_ROTATOR=installed"
+fi
+
 sudo systemctl daemon-reload || fail "daemon_reload"
+if sudo test -f /etc/systemd/system/omni-profile-rotator.service; then
+  sudo systemctl enable --now omni-profile-rotator.service >/dev/null 2>&1 || fail "start_profile_rotator"
+  echo "PROFILE_ROTATOR_ACTIVE=$(systemctl is-active omni-profile-rotator.service)"
+fi
 if sudo test -f /etc/systemd/system/omni-profile-worker.service; then
   sudo systemctl enable --now omni-profile-worker.service >/dev/null 2>&1 || fail "start_profile_worker"
   echo "PROFILE_WORKER_ACTIVE=$(systemctl is-active omni-profile-worker.service)"
