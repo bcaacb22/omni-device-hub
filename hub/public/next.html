@@ -399,9 +399,15 @@
         for (const c of (data.conversations || [])) out.push({ platform, c });
       } catch (e) { /* platform adapter not live — honest silence, not an error card */ }
     }
-    // Server sorts each platform already; merge keeps the same key (a thread
-    // with no observed message time sorts by created, never by last-poll).
-    out.sort((a, b) => new Date(b.c.lastMessageAt || b.c.updatedAt || 0) - new Date(a.c.lastMessageAt || a.c.updatedAt || 0));
+    // Server sorts each platform already; merge keeps the same key. A thread
+    // with no observed message time (UI-read rows) sorts BELOW every thread
+    // with real content — an empty row must never outrank a live conversation.
+    out.sort((a, b) => {
+      const at = a.c.lastMessageAt ? Date.parse(a.c.lastMessageAt) : 0;
+      const bt = b.c.lastMessageAt ? Date.parse(b.c.lastMessageAt) : 0;
+      if (Boolean(at) !== Boolean(bt)) return bt ? 1 : -1;
+      return bt - at;
+    });
     msg.all = out;
     renderList();
     // Keep an open thread's row highlighted/valid after a background refresh.

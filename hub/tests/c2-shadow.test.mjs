@@ -153,6 +153,40 @@ describe('C2 TikTok read-only shadow adapter', () => {
       assert.deepEqual(order(), second, 'a repeat poll must be equally stable');
     } finally { db.close(); }
   });
+  test('a thread with no observed time never outranks one with real messages', async () => {
+    // The UI transport discovers conversations without timestamps. Sorting them
+    // by created_at alone put freshly-discovered EMPTY threads above every live
+    // conversation — operators opened the top of their inbox and saw nothing.
+    // Content-bearing threads sort first, untimed ones after, each group stable.
+    const db = openDatabase(':memory:');
+    const clock = { value: '2026-09-30T12:00:00.000Z' };
+    db.prepare(`INSERT INTO platform_accounts
+      (platform, username, username_normalized, status, metadata, created_at, updated_at)
+      VALUES ('tiktok', 'card4life38', 'card4life38', 'connected', '{}', ?, ?)`)
+      .run(stamp, stamp);
+    const service = createC2ShadowService({
+      db, baseUrl: 'https://c2.example', clock: () => new Date(clock.value),
+      fetchImpl: async url => {
+        if (url.endsWith('/api/accounts')) return response([{ id: 'c2-account-1', username: 'card4life38' }]);
+        if (url.endsWith('/api/pipeline-stages')) return response([]);
+        if (url.endsWith('/api/conversations')) return response([
+          { id: 'live', account_id: 'c2-account-1', peer_username: 'live-peer', peer_display_name: 'Live',
+            last_message_text: 'Hello', last_message_at: '2026-09-01T00:00:00.000Z',
+            last_message_direction: 'inbound', unread_count: 0, archived: false, status: 'read' },
+          { id: 'untimed', account_id: 'c2-account-1', peer_username: 'ui-peer', peer_display_name: 'Untimed',
+            last_message_text: null, last_message_at: null, last_message_direction: null,
+            unread_count: 2, archived: false, status: 'needs_reply' }
+        ]);
+        throw new Error(`unexpected ${url}`);
+      }
+    });
+    try {
+      await service.syncConversations();
+      clock.value = '2026-09-30T14:00:00.000Z';
+      await service.syncConversations();
+      assert.deepEqual(service.listConversations().map(row => row.externalId), ['live', 'untimed']);
+    } finally { db.close(); }
+  });
   test('ignores unknown C2 accounts instead of inventing Omni profiles', async () => {
     const db = openDatabase(':memory:');
     const service = createC2ShadowService({

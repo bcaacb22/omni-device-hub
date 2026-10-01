@@ -281,7 +281,7 @@ export function createC2ShadowService({
       JOIN platform_accounts a ON a.id = c.account_id
       LEFT JOIN conversation_followups f ON f.conversation_id = c.id AND f.status = 'pending'
       ${where}
-      ORDER BY COALESCE(c.last_message_at, c.created_at) DESC`).all(...parameters).map(row => ({
+      ORDER BY (c.last_message_at IS NOT NULL) DESC, COALESCE(c.last_message_at, c.created_at) DESC`).all(...parameters).map(row => ({
         id: row.id,
         platform: row.platform,
         accountId: row.account_id,
