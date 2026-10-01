@@ -1,0 +1,31 @@
+[Unit]
+Description=RealOmni profile rotator (cohort B / vessel a13) — TikTok 45.x encrypted-store accounts
+Documentation=file:///opt/omni-device-hub/scripts/worker/omni-profile-rotator.py
+After=network-online.target docker.service omni-hub.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+# Root: needs docker exec for the liveness proof and read access to the
+# root-owned runtime receipt + inventory database. Same binary as the cohort-A
+# rotator, pointed at the a13 vessel and the 45.x version magazine.
+User=root
+Environment=OMNI_ROTATOR_VESSEL=omni-phone-a13
+Environment=OMNI_ROTATOR_TT_VERSION=2024503020
+Environment=OMNI_ROTATOR_STATE=/var/lib/omni-hub/rotator-state-b.json
+# The UI-accessibility read (encrypted store) costs ~100s per sync, not the
+# sub-second db-pull cohort A uses, so give the sync-proof a wider window than
+# the default 180s — one real cycle must fit before it is judged stale.
+Environment=OMNI_ROTATOR_MAX_WAIT_SYNC=420
+ExecStart=/usr/bin/python3 /usr/local/bin/omni-profile-rotator.py
+Restart=always
+RestartSec=30
+TimeoutStopSec=900
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=omni-rotator-b
+
+[Install]
+WantedBy=multi-user.target

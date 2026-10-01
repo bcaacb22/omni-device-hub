@@ -955,6 +955,34 @@ def ui_read_is_side_effect_free(badge_before, badge_after):
         return True
     return ui_unread(badge_after) >= ui_unread(badge_before)
 
+UI_CONSENT_CHOICE = "No one"  # activity-status posture: least exposure
+
+def answer_activity_consent(device_id, nodes=None, choice=UI_CONSENT_CHOICE):
+    """Answer TikTok 45.x's activity-status consent sheet; dismissing is not enough.
+
+    The sheet ("Choose who can see when you're active") blocks the Inbox and
+    re-raises after Close, so every freshly chambered cohort-B profile stalls
+    there until it is ANSWERED. The tap is coordinate-based, so aiming at the
+    choice's label lands on its clickable row -- tapping the TextView node
+    itself does not register, but the coordinates under it do. The answer is a
+    real account preference and lands in the profile's next checkpoint.
+    Returns True when a sheet was seen and answered, False when none is up.
+    """
+    nodes = dump_nodes(device_id) if nodes is None else nodes
+    if not any((node.get("content-desc") or "") == "Bottom sheet" for node in nodes):
+        return False
+    label = find_node(nodes, text=choice)
+    rect = node_rect(label) if label is not None else None
+    if rect is None:
+        return False  # a sheet this handler does not recognize; leave it alone
+    adb(device_id, "shell", "input", "tap", (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2, timeout=20)
+    time.sleep(3)
+    for _ in range(6):
+        if not any((node.get("content-desc") or "") == "Bottom sheet" for node in dump_nodes(device_id)):
+            return True
+        time.sleep(2)
+    return True  # tapped but the sheet persists; the caller's next pass re-evaluates
+
 def open_inbox_tab(device_id, height):
     """Tap the bottom-nav Inbox tab, never the identically labelled screen header.
 
@@ -965,6 +993,7 @@ def open_inbox_tab(device_id, height):
     threshold = height * 4 // 5
     for _ in range(4):
         nodes = dump_nodes(device_id)
+        answer_activity_consent(device_id, nodes)  # 45.x consent wall re-raises if merely dismissed
         dismiss_known_prompts(device_id)
         nodes = dump_nodes(device_id)
         candidates = [n for n in nodes if ui_text(n) == "Inbox" and (node_rect(n) or (0, 0, 0, 0))[3] > threshold]

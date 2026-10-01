@@ -140,19 +140,42 @@ def rotation():
     return out
 
 
+def pick_device(profiles, online_ids, receipt_label):
+    """Resolve which online device IS this rotator's vessel — from ground truth.
+
+    Never fall back to "first online device": with two vessels online that once
+    meant a cohort-B profile could be chambered onto the cohort-A device and die
+    on the version gate. The vessel's runtime receipt names the chambered
+    profile, and that profile's loaded_device_id names the vessel. Resolution
+    order:
+      1. the receipt's profile, if it is in this rotation and its device is online
+      2. the rotation profile whose status is 'loaded' on an online device
+    Anything else raises — an unresolved vessel is an operator problem, not a guess.
+    """
+    by_label = {p["source_label"]: p for p in profiles}
+    if receipt_label and receipt_label in by_label:
+        dev = by_label[receipt_label].get("loaded_device_id")
+        if dev is not None and str(dev) in online_ids:
+            return int(dev)
+    loaded = [p for p in profiles
+              if p["status"] == "loaded" and p["loaded_device_id"]
+              and str(p["loaded_device_id"]) in online_ids]
+    if loaded:
+        return min(int(p["loaded_device_id"]) for p in loaded)
+    raise RuntimeError(
+        f"cannot resolve which online device is vessel {VESSEL!r}: receipt "
+        f"profile {receipt_label!r} is absent/offline and no rotation profile "
+        f"is loaded — refusing to guess")
+
+
 def device_for(profiles):
-    """The online redroid the profiles are loaded on — never a dead canary row."""
+    """The online redroid this rotator's vessel actually is — never a dead canary row."""
     online = query(
         "SELECT id FROM devices WHERE provider='redroid' AND status='online' ORDER BY id"
     )
     if not online:
         raise RuntimeError("no online redroid vessel in inventory")
-    loaded = next((p["loaded_device_id"] for p in profiles
-                   if p["status"] == "loaded" and p["loaded_device_id"]), None)
-    ids = {str(o["id"]) for o in online}
-    if loaded is not None and str(loaded) in ids:
-        return int(loaded)
-    return int(online[0]["id"])
+    return pick_device(profiles, {str(o["id"]) for o in online}, chambered_profile())
 
 
 def account_conv_freshness(account_id):
@@ -199,6 +222,8 @@ def chamber(profile, device_id):
 
 def write_state(payload):
     tmp = STATE + ".tmp"
+    payload.setdefault("vessel", VESSEL)
+    payload.setdefault("ttVersion", VESSEL_TT)
     payload["updatedAt"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
