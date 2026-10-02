@@ -197,6 +197,10 @@
     $('#opsBack').onclick = () => opsView?.key('back');
     $('#opsHome').onclick = () => opsView?.key('home');
     $('#opsWake').onclick = () => opsView?.key('wake');
+    $('#opsPopOut').onclick = () => {
+      if (!opsDeviceId) return;
+      window.openPhoneWindow(opsDeviceId, opsAccount?.username || '');
+    };
     $('#opsSendText').onclick = () => {
       const text = $('#opsTextInput').value.trim();
       if (text) { opsView?.type(text); $('#opsTextInput').value = ''; }

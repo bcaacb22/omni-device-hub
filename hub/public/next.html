@@ -8,7 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/clerk-auth.css?v=1">
 <script src="/clerk-auth.js?v=2"></script>
-<script src="/device-view.js?v=3"></script>
+<script src="/device-view.js?v=4"></script>
 <style>
   :root { --g:#34d399; --amber:#f5a623; --red:#f05252; --bg:#0c0f14; --card:#12161e; --line:#1f2633; --tx:#e8ebf0; --dim:#8b93a3; --faint:#5c6575; }
   * { box-sizing:border-box; margin:0; padding:0; }
@@ -248,6 +248,7 @@
             <button class="b2" id="devHome">Home</button>
             <button class="b2" id="devBack">Back</button>
             <button class="b2" id="devApp">Open app</button>
+            <button class="b2" id="devPop">⧉ Pop out</button>
             <button class="b2" id="devStop">Stop stream</button>
           </div>
         </div>
@@ -685,6 +686,14 @@
     }
   }
   $('#devStop').onclick = () => { if (state.deviceView) { try { state.deviceView.stop(); } catch {} state.deviceView = null; $('#devStatus').textContent = 'stopped'; } };
+  $('#devPop').onclick = () => {
+    const dev = currentDevice();
+    if (!dev) { $('#devStatus').textContent = 'no device to pop out'; return; }
+    const acct = state.selected;
+    if (!window.openPhoneWindow(dev.id, (acct && acct.username) || '')) {
+      $('#devStatus').textContent = 'popup blocked — allow popups for this site';
+    }
+  };
   $('#devHome').onclick = () => adbTap('home');
   $('#devBack').onclick = () => adbTap('back');
   async function adbTap(key) {

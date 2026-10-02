@@ -773,7 +773,7 @@
       ? '<strong>Launch gate ready.</strong><span>The server will re-check every condition before launch.</span>'
       : `<strong>${hasSelection ? 'Launch remains blocked.' : 'No assignment selected.'}</strong>${hasSelection ? `<ul>${blockers.map(reason => `<li>${escape(reason)}</li>`).join('') || '<li>Complete the unfinished readiness steps.</li>'}</ul>` : ''}`;
 
-    for (const id of ['loginPassword', 'loginTotp', 'clearCredentialsForm', 'saveCredentials', 'refreshScreen', 'autoRefreshScreen', 'loginWake', 'loginBack', 'loginHome', 'loginTextInput', 'sendLoginText', 'loginProxyCheck', 'loginSafetyInspect', 'markVerificationRequired', 'rejectAndroidSession']) pick(`#${id}`).disabled = !hasSelection;
+    for (const id of ['loginPassword', 'loginTotp', 'clearCredentialsForm', 'saveCredentials', 'refreshScreen', 'autoRefreshScreen', 'popOutScreen', 'loginWake', 'loginBack', 'loginHome', 'loginTextInput', 'sendLoginText', 'loginProxyCheck', 'loginSafetyInspect', 'markVerificationRequired', 'rejectAndroidSession']) pick(`#${id}`).disabled = !hasSelection;
     pick('#confirmAndroidSession').disabled = !hasSelection || !freshScreen;
     pick('#confirmAndroidSession').title = freshScreen ? 'Confirm only after visually verifying the logged-in Android session.' : 'Refresh the live screen before confirming an authenticated session.';
     pick('#fillLoginUsername').disabled = !hasSelection;
@@ -824,6 +824,15 @@
     }
   };
   pick('#refreshScreen').onclick = () => refreshLoginScreen();
+  pick('#popOutScreen').onclick = () => {
+    const assignment = selectedLoginAssignment();
+    const deviceId = assignment?.deviceId ?? screenCaptureBinding?.deviceId;
+    if (!deviceId) { setLoginStatus('No device', 'Select an assignment with a live device first.', 'bad'); return; }
+    const account = loginAccount(assignment);
+    if (!window.openPhoneWindow(deviceId, account?.username || '')) {
+      setLoginStatus('Popup blocked', 'Allow popups for this site, then try again.', 'bad');
+    }
+  };
   pick('#autoRefreshScreen').onchange = event => {
     // Live view is continuous; auto-refresh is no longer needed.
     pick('#autoRefreshScreen').checked = false;

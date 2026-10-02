@@ -324,4 +324,30 @@
     type(text) { return this.input({ action: 'text', text }); }
   }
   window.DeviceView = DeviceView;
+
+  // Pop the device screen out into its own OS window: draggable on desktop,
+  // full-screen on phones ("an Android that becomes your iPhone while in use").
+  // The popup streams the SAME scrcpy feed (the stream supports multiple
+  // viewers per device) and carries its own auth via clerk-auth.js.
+  window.openPhoneWindow = (deviceId, title = '') => {
+    const url = `/phone.html?deviceId=${encodeURIComponent(deviceId)}${title ? `&t=${encodeURIComponent(title)}` : ''}`;
+    const name = `omni-phone-${deviceId}`;
+    if (window.matchMedia('(pointer: coarse)').matches) {
+      // Phones/tablets: a normal tab is the full screen; features are ignored
+      // and a named popup would strand the user in a second tab strip anyway.
+      const win = window.open(url, '_blank');
+      if (win) win.focus();
+      return win;
+    }
+    // Desktop: a handset-shaped popup (9:19.5 screen at 400px wide ≈ 867px),
+    // clamped to the real screen so it never opens off-glass.
+    const width = 400;
+    const height = Math.min(Math.round(width * 19.5 / 9), (window.screen?.availHeight || 900) - 60);
+    const left = Math.max(0, Math.round(((window.screen?.availWidth || 1200) - width) / 2));
+    const top = Math.max(0, Math.round(((window.screen?.availHeight || 900) - height) / 2));
+    const win = window.open(url, name,
+      `popup=yes,width=${width},height=${height},left=${left},top=${top},noopener=no`);
+    if (win) win.focus();
+    return win;
+  };
 })();

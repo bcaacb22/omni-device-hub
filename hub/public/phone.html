@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>RealOmni Phone</title>
+<script src="/clerk-auth.js?v=2"></script>
+<script src="/device-view.js?v=4"></script>
+<style>
+  /* The window IS the phone: full-bleed black, no chrome, no margins.
+     Desktop: a small draggable popup sized to a handset. Mobile: the whole
+     screen. Everything else (status, controls) floats above the glass. */
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; background:#000; overflow:hidden; overscroll-behavior:none;
+    font:13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color:#e8eaed; -webkit-user-select:none; user-select:none; }
+  #screen { position:fixed; inset:0; width:100%; height:100%; display:block;
+    object-fit:contain; background:#000; touch-action:none; }
+  .pill { position:fixed; z-index:5; background:rgba(16,18,21,.82); border:1px solid rgba(255,255,255,.12);
+    border-radius:999px; padding:7px 14px; backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+    display:flex; gap:10px; align-items:center; transition:opacity .4s; }
+  #status { top:max(10px, env(safe-area-inset-top)); left:50%; transform:translateX(-50%);
+    font-size:12px; color:#b9bfc7; white-space:nowrap; max-width:92vw; overflow:hidden; text-overflow:ellipsis; }
+  #status .dot { width:7px; height:7px; border-radius:50%; background:#6b7280; flex:0 0 auto; }
+  #status.live .dot { background:#22c55e; box-shadow:0 0 6px #22c55e; }
+  #status.dim { opacity:.25; }
+  #bar { bottom:max(14px, env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); }
+  #bar button { background:transparent; border:0; color:#e8eaed; font:inherit; font-size:12.5px;
+    padding:4px 10px; border-radius:8px; cursor:pointer; }
+  #bar button:active { background:rgba(255,255,255,.14); }
+  #bar.dim { opacity:.18; }
+  #fatal { position:fixed; inset:0; z-index:9; display:none; place-items:center; padding:24px;
+    background:rgba(0,0,0,.86); text-align:center; }
+  #fatal div { max-width:340px; }
+  #fatal strong { display:block; margin-bottom:8px; font-size:15px; }
+  #fatal small { color:#9aa1aa; }
+  #fatal button { margin-top:16px; background:#1f2429; color:#e8eaed; border:1px solid rgba(255,255,255,.14);
+    border-radius:10px; padding:8px 18px; font:inherit; cursor:pointer; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<div id="status" class="pill"><span class="dot"></span><span id="statusText">connecting…</span></div>
+<div id="bar" class="pill">
+  <button id="kBack" title="Android Back">◀ Back</button>
+  <button id="kHome" title="Android Home">● Home</button>
+  <button id="kWake" title="Wake / unlock screen">☀ Wake</button>
+</div>
+<div id="fatal"><div><strong id="fatalTitle">Stream unavailable</strong><small id="fatalMsg"></small><br><button onclick="location.reload()">Retry</button></div></div>
+<script>
+(() => {
+  'use strict';
+  const params = new URLSearchParams(location.search);
+  const deviceId = params.get('deviceId');
+  const title = params.get('t') || '';
+  document.title = title ? `${title} · phone` : 'RealOmni phone';
+
+  const statusEl = document.getElementById('status');
+  const statusText = document.getElementById('statusText');
+  const bar = document.getElementById('bar');
+  const fatal = document.getElementById('fatal');
+
+  if (!deviceId || !/^\d+$/.test(deviceId)) {
+    fatal.style.display = 'grid';
+    document.getElementById('fatalMsg').textContent = 'No device selected. Open this window from a device console.';
+    return;
+  }
+
+  const set = (text, live) => {
+    statusText.textContent = text;
+    statusEl.classList.toggle('live', !!live);
+    statusEl.classList.remove('dim');
+    clearTimeout(set.dimTimer);
+    if (live) set.dimTimer = setTimeout(() => statusEl.classList.add('dim'), 2500);
+  };
+
+  // Keep the host screen awake while the phone is live — the point of the
+  // popout is using it AS a phone; a dimming display breaks that.
+  let wakeLock = null;
+  const acquireWake = async () => {
+    if (wakeLock || !('wakeLock' in navigator)) return;
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch { return; }
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') acquireWake();
+  });
+
+  let view = null;
+  let retries = 0;
+  let retryTimer = null;
+  let stopped = false;
+
+  function onStatus(state) {
+    if (state === 'live') {
+      retries = 0;
+      set('live', true);
+      acquireWake();
+    } else if (state === 'connecting') {
+      set('connecting…');
+    } else if (state === 'unsupported') {
+      fail('Live video unsupported', 'This browser cannot decode the device stream (WebCodecs required — use Chrome or Edge).');
+    } else if (state === 'ended') {
+      if (!stopped) scheduleRetry('stream ended');
+      else set('stopped');
+    } else if (String(state).startsWith('error')) {
+      scheduleRetry(String(state));
+    }
+  }
+
+  function scheduleRetry(reason) {
+    if (stopped) return;
+    if (retries >= 10) {
+      fail('Stream unreachable', `${reason}. Retried ${retries} times. The device may be offline, unassigned, or mid-rotation — reopen when it is chambered.`);
+      return;
+    }
+    retries += 1;
+    const wait = Math.min(1500 * retries, 12000);
+    set(`reconnecting (${retries})…`);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(start, wait);
+  }
+
+  function fail(headline, detail) {
+    statusText.textContent = headline;
+    document.getElementById('fatalTitle').textContent = headline;
+    document.getElementById('fatalMsg').textContent = detail;
+    fatal.style.display = 'grid';
+  }
+
+  async function start() {
+    if (stopped) return;
+    fatal.style.display = 'none';
+    if (view) { try { view.stop(); } catch {} }
+    view = new window.DeviceView({ deviceId: Number(deviceId), canvas: document.getElementById('screen'), onStatus });
+    // Same stream the consoles use; 720p glass is crisp at popup size and
+    // cheap on the vessel. Override with ?w= if a bigger window wants more.
+    await view.start({ width: Number(params.get('w')) || 720, bitrate: 2500000 });
+  }
+
+  // Hardware keys — the only chrome this window gets.
+  const key = action => () => { if (view) view.key(action).catch(() => set('key failed')); };
+  document.getElementById('kBack').addEventListener('click', key('back'));
+  document.getElementById('kHome').addEventListener('click', key('home'));
+  document.getElementById('kWake').addEventListener('click', key('wake'));
+
+  // Controls fade when the phone is being used, return on any movement.
+  let dimTimer = setTimeout(() => bar.classList.add('dim'), 3500);
+  const wake = () => {
+    bar.classList.remove('dim');
+    clearTimeout(dimTimer);
+    dimTimer = setTimeout(() => bar.classList.add('dim'), 3500);
+  };
+  document.addEventListener('pointermove', wake, { passive: true });
+  document.addEventListener('pointerdown', wake, { passive: true });
+
+  window.addEventListener('pagehide', () => {
+    stopped = true;
+    clearTimeout(retryTimer);
+    if (view) { try { view.stop(); } catch {} }
+  });
+
+  start();
+})();
+</script>
+</body>
+</html>
