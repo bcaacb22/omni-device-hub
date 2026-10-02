@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RealOmni · Vessel Wall</title>
+<script src="/clerk-auth.js?v=2"></script>
+<script src="/device-view.js?v=4"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  :root { --bg:#080a0d; --card:#0e1116; --line:#1c222c; --tx:#e8eaed; --dim:#9aa1aa; --faint:#5c636d; --ok:#22c55e; --warn:#f59e0b; }
+  html,body { height:100%; background:var(--bg); color:var(--tx); overscroll-behavior:none;
+    font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { flex:0 0 auto; display:flex; align-items:center; gap:14px; padding:12px 18px;
+    border-bottom:1px solid var(--line); background:var(--card); flex-wrap:wrap; }
+  header .brand { font-weight:700; letter-spacing:.3px; }
+  header .brand b { color:var(--ok); }
+  header .sys { margin-left:auto; display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); }
+  header .pip { width:8px; height:8px; border-radius:50%; background:var(--faint); }
+  header .pip.on { background:var(--ok); box-shadow:0 0 6px var(--ok); }
+  header a { color:var(--dim); text-decoration:none; font-size:12px; border:1px solid var(--line);
+    padding:5px 11px; border-radius:8px; }
+  header a:hover { color:var(--tx); border-color:#2c3648; }
+
+  /* The wall: every vessel side by side, each a live phone. */
+  #wall { flex:1 1 auto; display:flex; gap:18px; padding:18px; overflow:auto;
+    align-items:flex-start; justify-content:center; flex-wrap:wrap; }
+
+  .vessel { display:flex; flex-direction:column; gap:10px; width:min(380px, 92vw); }
+  .vhead { display:flex; align-items:baseline; gap:8px; }
+  .vhead h2 { font-size:15px; font-weight:650; }
+  .vhead .cohort { font-size:11px; color:var(--faint); border:1px solid var(--line);
+    padding:2px 8px; border-radius:999px; }
+  .vhead .live { margin-left:auto; display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--dim); }
+  .vhead .dot { width:7px; height:7px; border-radius:50%; background:var(--faint); flex:0 0 auto; }
+  .vhead .dot.on { background:var(--ok); box-shadow:0 0 6px var(--ok); }
+  .vhead .dot.warn { background:var(--warn); }
+
+  .screen { position:relative; width:100%; aspect-ratio:9/19.5; background:#000;
+    border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+  .screen canvas { width:100%; height:100%; display:block; object-fit:contain; touch-action:none; }
+  .screen .ph { position:absolute; inset:0; display:grid; place-items:center; text-align:center;
+    padding:24px; color:var(--faint); font-size:13px; gap:6px; }
+  .screen .ph strong { color:var(--dim); font-size:14px; display:block; }
+  .screen .ph button { margin-top:10px; background:#161b22; color:var(--tx); border:1px solid #2c3648;
+    border-radius:9px; padding:7px 16px; font:inherit; font-size:12.5px; cursor:pointer; }
+
+  .meta { font-size:11.5px; color:var(--dim); display:flex; flex-direction:column; gap:3px; }
+  .meta b { color:var(--tx); font-weight:600; }
+  .tools { display:flex; gap:7px; flex-wrap:wrap; }
+  .tools button { flex:1 1 auto; background:#12161c; color:var(--tx); border:1px solid var(--line);
+    border-radius:9px; padding:8px 10px; font:inherit; font-size:12.5px; cursor:pointer; }
+  .tools button:hover { border-color:#2c3648; }
+  .tools button:active { background:#1a2029; }
+  .tools button.pop { flex:0 0 auto; }
+
+  @media (max-width:820px) {
+    /* On a phone the wall stacks; each vessel still fills the width. */
+    #wall { gap:26px; }
+    .vessel { width:min(420px, 96vw); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Real<b>Omni</b> · Vessel Wall</div>
+  <div class="sys"><span class="pip" id="sysPip"></span><span id="sysText">connecting…</span></div>
+  <a href="/">← console</a>
+</header>
+<div id="wall"></div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const wall = $('#wall');
+  const views = new Map(); // deviceId -> DeviceView
+
+  // Vessel identity is the ground truth from the fleet inventory: every online
+  // redroid device is a vessel. Cohort is the TikTok version its bundle carries.
+  const COHORT = { '2024204030': 'A · 42.4.3', '2024503020': 'B · 45.3.2' };
+
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+  function setSys(text, on) {
+    $('#sysText').textContent = text;
+    $('#sysPip').classList.toggle('on', !!on);
+  }
+
+  function vesselCard(dev, asg, account, profile) {
+    const el = document.createElement('div');
+    el.className = 'vessel';
+    el.dataset.device = dev.id;
+    const cohort = COHORT[String(profile?.metadata?.tiktokVersionCode || '')] || (dev.androidVersion ? 'Android ' + dev.androidVersion : 'vessel');
+    const who = account ? `${account.platform || 'account'}/${account.username}` : (asg ? 'assigned' : 'no account');
+    el.innerHTML = `
+      <div class="vhead">
+        <h2>${esc(dev.displayName || dev.container?.name || 'Device ' + dev.id)}</h2>
+        <span class="cohort">${esc(cohort)}</span>
+        <span class="live"><span class="dot" data-dot></span><span data-status>idle</span></span>
+      </div>
+      <div class="screen">
+        <canvas data-canvas></canvas>
+        <div class="ph" data-ph><strong>Stream stopped</strong><span>${esc(dev.displayName || 'device ' + dev.id)} · ${esc(who)}</span><button data-play>▶ Watch live</button></div>
+      </div>
+      <div class="meta">
+        <span>Account: <b>${esc(who)}</b></span>
+        <span>Device ${esc(dev.id)} · ${esc(dev.adbSerial || dev.serial || 'no serial')} · ${esc(dev.container?.name || 'no container')}</span>
+        <span>Launch gate: <b>${esc(asg?.launchState || dev.launchState || '—')}</b></span>
+      </div>
+      <div class="tools">
+        <button data-k="back">◀ Back</button>
+        <button data-k="home">● Home</button>
+        <button data-k="wake">☀ Wake</button>
+        <button class="pop" data-pop title="Open in its own window">⧉ Pop out</button>
+      </div>`;
+    return el;
+  }
+
+  function startStream(dev, account) {
+    const card = wall.querySelector(`.vessel[data-device="${dev.id}"]`);
+    if (!card) return;
+    const canvas = card.querySelector('[data-canvas]');
+    const ph = card.querySelector('[data-ph]');
+    const dot = card.querySelector('[data-dot]');
+    const status = card.querySelector('[data-status]');
+    ph.style.display = 'none';
+    if (views.has(dev.id)) { try { views.get(dev.id).stop(); } catch {} }
+    const view = new window.DeviceView({
+      deviceId: dev.id, canvas,
+      onStatus: state => {
+        if (state === 'live') { dot.className = 'dot on'; status.textContent = 'live'; }
+        else if (state === 'connecting') { dot.className = 'dot warn'; status.textContent = 'connecting…'; }
+        else if (state === 'unsupported') { dot.className = 'dot'; status.textContent = 'unsupported'; ph.querySelector('strong').textContent = 'Live video unsupported'; ph.style.display='grid'; ph.querySelector('button').remove?.(); }
+        else if (state === 'ended') { dot.className = 'dot'; status.textContent = 'stopped'; ph.querySelector('strong').textContent='Stream stopped'; ph.style.display='grid'; }
+        else if (String(state).startsWith('error')) { dot.className='dot warn'; status.textContent='reconnecting…'; }
+      }
+    });
+    views.set(dev.id, view);
+    view.start({ width: 720, bitrate: 2500000 });
+  }
+
+  function wire(card, dev, account) {
+    card.querySelector('[data-play]').onclick = () => startStream(dev, account);
+    card.querySelectorAll('[data-k]').forEach(btn => {
+      btn.onclick = () => { const v = views.get(dev.id); if (v) v.key(btn.dataset.k).catch(()=>{}); };
+    });
+    card.querySelector('[data-pop]').onclick = () => window.openPhoneWindow(dev.id, account?.username || dev.displayName || '');
+  }
+
+  async function load() {
+    setSys('loading fleet…');
+    let inv;
+    try {
+      const r = await fetch('/api/inventory', { headers: {} });
+      inv = await r.json();
+    } catch (e) { setSys('inventory unreachable', false); return; }
+    const devices = (inv.devices || []).filter(d => d.provider === 'redroid' && d.status === 'online');
+    const asgByDev = new Map();
+    for (const a of (inv.assignments || [])) if (a.active && a.deviceId != null) asgByDev.set(Number(a.deviceId), a);
+    const acctById = new Map((inv.accounts || []).map(a => [a.id, a]));
+    const profByAcct = new Map((inv.profiles || []).map(p => [p.accountId, p]));
+
+    wall.innerHTML = '';
+    if (!devices.length) {
+      wall.innerHTML = '<div class="ph" style="position:static"><strong>No vessels online</strong><span>Every redroid device is offline. Check the fleet.</span></div>';
+      setSys('0 vessels online', false);
+      return;
+    }
+    // Sort so the wall order is stable across refreshes.
+    devices.sort((a,b) => a.id - b.id);
+    for (const dev of devices) {
+      const asg = asgByDev.get(Number(dev.id)) || null;
+      const account = asg ? acctById.get(asg.accountId) : null;
+      const profile = account ? profByAcct.get(account.id) : null;
+      const card = vesselCard(dev, asg, account, profile);
+      wall.appendChild(card);
+      wire(card, dev, account);
+    }
+    setSys(devices.length + ' vessel' + (devices.length>1?'s':'') + ' online', true);
+  }
+
+  // Live view: load once, then keep the header honest with a light inventory poll.
+  load().then(() => {
+    setInterval(() => {
+      // Only refresh the header counts + account labels; never tear down a live
+      // stream mid-watch. A full re-render would drop the socket every 30s.
+      fetch('/api/inventory').then(r=>r.json()).then(inv=>{
+        const devices=(inv.devices||[]).filter(d=>d.provider==='redroid'&&d.status==='online');
+        const asgByDev=new Map((inv.assignments||[]).filter(a=>a.active&&a.deviceId!=null).map(a=>[Number(a.deviceId),a]));
+        const acctById=new Map((inv.accounts||[]).map(a=>[a.id,a]));
+        setSys(devices.length+' vessel'+(devices.length>1?'s':'')+' online', devices.length>0);
+        for (const dev of devices) {
+          const card=wall.querySelector(`.vessel[data-device="${dev.id}"]`); if(!card) continue;
+          const asg=asgByDev.get(Number(dev.id)); const account=asg?acctById.get(asg.accountId):null;
+          const who=account?`${account.platform||'account'}/${account.username}`:'no account';
+          const line=card.querySelector('.meta b'); if(line) line.textContent=who;
+        }
+      }).catch(()=>{});
+    }, 30000);
+  });
+
+  window.addEventListener('pagehide', () => { for (const v of views.values()) { try { v.stop(); } catch {} } });
+})();
+</script>
+</body>
+</html>
