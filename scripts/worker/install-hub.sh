@@ -256,10 +256,27 @@ if [ -f "$SOURCE_DIR/omni-profile-rotator.py" ]; then
   echo "PROFILE_ROTATOR=installed"
 fi
 
+# Checkpoint retention: chambering writes a ~170MB pre-clear checkpoint every
+# rotation and nothing ever pruned them (806 files / 71G filled the disk in
+# three days). Keep 3 newest per profile + receipt-referenced ones, every 6h.
+if [ -f "$SOURCE_DIR/prune-profile-checkpoints.sh" ]; then
+  sudo install -o root -g root -m 0755 "$SOURCE_DIR/prune-profile-checkpoints.sh" /usr/local/bin/prune-profile-checkpoints.sh \
+    || fail "install_checkpoint_prune"
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-checkpoint-prune.service" /etc/systemd/system/omni-checkpoint-prune.service \
+    || fail "install_checkpoint_prune_unit"
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-checkpoint-prune.timer" /etc/systemd/system/omni-checkpoint-prune.timer \
+    || fail "install_checkpoint_prune_timer"
+  echo "CHECKPOINT_PRUNE=installed"
+fi
+
 sudo systemctl daemon-reload || fail "daemon_reload"
 if sudo test -f /etc/systemd/system/omni-profile-rotator.service; then
   sudo systemctl enable --now omni-profile-rotator.service >/dev/null 2>&1 || fail "start_profile_rotator"
   echo "PROFILE_ROTATOR_ACTIVE=$(systemctl is-active omni-profile-rotator.service)"
+fi
+if sudo test -f /etc/systemd/system/omni-checkpoint-prune.timer; then
+  sudo systemctl enable --now omni-checkpoint-prune.timer >/dev/null 2>&1 || fail "start_checkpoint_prune_timer"
+  echo "CHECKPOINT_PRUNE_TIMER=$(systemctl is-active omni-checkpoint-prune.timer)"
 fi
 if sudo test -f /etc/systemd/system/omni-profile-worker.service; then
   sudo systemctl enable --now omni-profile-worker.service >/dev/null 2>&1 || fail "start_profile_worker"

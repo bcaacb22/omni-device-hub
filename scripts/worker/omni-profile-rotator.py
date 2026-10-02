@@ -140,42 +140,67 @@ def rotation():
     return out
 
 
-def pick_device(profiles, online_ids, receipt_label):
+def vessel_device_rows():
+    """Online redroid rows WITH their identity columns (data_path, container).
+
+    The devices table names each vessel: data_path = /srv/redroid/<vessel> and
+    metadata.container = <vessel>. That mapping is the ground truth for which
+    device row IS this rotator's vessel — stable across profile swaps, unlike
+    receipts or 'loaded' status which are transient mid-chamber.
+    """
+    return query(
+        """SELECT id, data_path, metadata FROM devices
+            WHERE provider='redroid' AND status='online' ORDER BY id"""
+    )
+
+
+def pick_device(profiles, online_rows, receipt_label):
     """Resolve which online device IS this rotator's vessel — from ground truth.
 
     Never fall back to "first online device": with two vessels online that once
     meant a cohort-B profile could be chambered onto the cohort-A device and die
-    on the version gate. The vessel's runtime receipt names the chambered
-    profile, and that profile's loaded_device_id names the vessel. Resolution
-    order:
-      1. the receipt's profile, if it is in this rotation and its device is online
-      2. the rotation profile whose status is 'loaded' on an online device
+    on the version gate. Resolution order:
+      1. the device whose data_path/metadata names VESSEL (stable identity)
+      2. the receipt's profile, if it is in this rotation and its device is online
+      3. the rotation profile whose status is 'loaded' on an online device
     Anything else raises — an unresolved vessel is an operator problem, not a guess.
     """
+    online_ids = {str(r["id"]) for r in online_rows}
+    # 1. vessel identity from the devices table itself.
+    for row in online_rows:
+        data_path = str(row.get("data_path") or "")
+        if data_path.rstrip("/").rsplit("/", 1)[-1] == VESSEL:
+            return int(row["id"])
+        try:
+            meta = json.loads(row["metadata"]) if row.get("metadata") else {}
+        except Exception:
+            meta = {}
+        if str(meta.get("container") or "") == VESSEL:
+            return int(row["id"])
+    # 2. the chambered profile's device, if the DB still points at an online row.
     by_label = {p["source_label"]: p for p in profiles}
     if receipt_label and receipt_label in by_label:
         dev = by_label[receipt_label].get("loaded_device_id")
         if dev is not None and str(dev) in online_ids:
             return int(dev)
+    # 3. any rotation profile currently loaded on an online device.
     loaded = [p for p in profiles
               if p["status"] == "loaded" and p["loaded_device_id"]
               and str(p["loaded_device_id"]) in online_ids]
     if loaded:
         return min(int(p["loaded_device_id"]) for p in loaded)
     raise RuntimeError(
-        f"cannot resolve which online device is vessel {VESSEL!r}: receipt "
-        f"profile {receipt_label!r} is absent/offline and no rotation profile "
-        f"is loaded — refusing to guess")
+        f"cannot resolve which online device is vessel {VESSEL!r}: no device "
+        f"row names it, receipt profile {receipt_label!r} is absent/offline, "
+        f"and no rotation profile is loaded — refusing to guess")
 
 
 def device_for(profiles):
     """The online redroid this rotator's vessel actually is — never a dead canary row."""
-    online = query(
-        "SELECT id FROM devices WHERE provider='redroid' AND status='online' ORDER BY id"
-    )
-    if not online:
+    online_rows = vessel_device_rows()
+    if not online_rows:
         raise RuntimeError("no online redroid vessel in inventory")
-    return pick_device(profiles, {str(o["id"]) for o in online}, chambered_profile())
+    return pick_device(profiles, online_rows, chambered_profile())
 
 
 def account_conv_freshness(account_id):

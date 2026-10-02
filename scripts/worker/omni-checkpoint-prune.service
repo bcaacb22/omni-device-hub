@@ -1,0 +1,12 @@
+[Unit]
+Description=RealOmni checkpoint retention — keep 3 newest per profile, protect receipt-referenced
+Documentation=file:///opt/omni-device-hub/scripts/worker/prune-profile-checkpoints.sh
+
+[Service]
+Type=oneshot
+# Root: checkpoints are root-owned 0600 under /srv/redroid.
+User=root
+ExecStart=/usr/local/bin/prune-profile-checkpoints.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=omni-checkpoint-prune
