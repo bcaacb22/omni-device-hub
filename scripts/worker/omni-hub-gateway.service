@@ -12,8 +12,8 @@ Environment=OMNI_GATEWAY_PORT=3037
 Environment=OMNI_GATEWAY_ORIGIN_HOST=127.0.0.1
 Environment=OMNI_GATEWAY_ORIGIN_PORT=3036
 Environment=OMNI_GATEWAY_AUTH_FILE=/var/lib/omni-hub-gateway/auth.json
-Environment=OMNI_CLERK_JWKS_URL=https://clerk.effortlessmetaphor.org/.well-known/jwks.json
-Environment=OMNI_CLERK_ISSUER=https://clerk.effortlessmetaphor.org
+Environment=OMNI_CLERK_JWKS_URL=https://clerk.deadbread.space/.well-known/jwks.json
+Environment=OMNI_CLERK_ISSUER=https://clerk.deadbread.space
 ExecStart=/usr/local/bin/node /opt/omni-device-hub/gateway/omni-hub-gateway.mjs
 Restart=always
 RestartSec=5
