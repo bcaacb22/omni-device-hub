@@ -156,9 +156,16 @@
       const r = await fetch('/api/inventory', { headers: {} });
       inv = await r.json();
     } catch (e) { setSys('inventory unreachable', false); return; }
-    const devices = (inv.devices || []).filter(d => d.provider === 'redroid' && d.status === 'online');
+    // A vessel is a real ARM phone in the fleet: redroid, not retired, and either
+    // reported online OR holding an active assignment. The status column flaps for
+    // a13 (adb + stream gate both see it live while inventory momentarily reads
+    // offline), and gating on it alone would drop a working vessel from the wall.
+    // Dead x86 canaries have no active assignment, so they stay excluded.
     const asgByDev = new Map();
     for (const a of (inv.assignments || [])) if (a.active && a.deviceId != null) asgByDev.set(Number(a.deviceId), a);
+    const devices = (inv.devices || []).filter(d =>
+      d.provider === 'redroid' && d.status !== 'retired' &&
+      (d.status === 'online' || asgByDev.has(Number(d.id))));
     const acctById = new Map((inv.accounts || []).map(a => [a.id, a]));
     const profByAcct = new Map((inv.profiles || []).map(p => [p.accountId, p]));
 
@@ -187,8 +194,8 @@
       // Only refresh the header counts + account labels; never tear down a live
       // stream mid-watch. A full re-render would drop the socket every 30s.
       fetch('/api/inventory').then(r=>r.json()).then(inv=>{
-        const devices=(inv.devices||[]).filter(d=>d.provider==='redroid'&&d.status==='online');
         const asgByDev=new Map((inv.assignments||[]).filter(a=>a.active&&a.deviceId!=null).map(a=>[Number(a.deviceId),a]));
+        const devices=(inv.devices||[]).filter(d=>d.provider==='redroid'&&d.status!=='retired'&&(d.status==='online'||asgByDev.has(Number(d.id))));
         const acctById=new Map((inv.accounts||[]).map(a=>[a.id,a]));
         setSys(devices.length+' vessel'+(devices.length>1?'s':'')+' online', devices.length>0);
         for (const dev of devices) {
