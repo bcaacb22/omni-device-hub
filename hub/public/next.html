@@ -212,6 +212,17 @@
             <button class="b1" id="thQueue">Queue reply <kbd style="color:#04140a;border-color:#04140a33">⏎</kbd></button>
             <span class="cstate" id="thState"></span>
           </div>
+          <!-- Explicit approval gate: queueing creates a receipt; only this
+               button executes the send on the device. Never bound to a key. -->
+          <div id="thApproval" style="display:none;margin-top:10px;border:1px solid #5a4a1d;background:#1a1408;border-radius:10px;padding:12px 14px">
+            <div style="font-size:11px;letter-spacing:.08em;color:#f59e0b;margin-bottom:6px">EXPLICIT APPROVAL REQUIRED · NOT SENT</div>
+            <blockquote id="thApprovalBody" style="margin:0 0 8px;font-size:13.5px;color:var(--tx);white-space:pre-wrap"></blockquote>
+            <div style="font-size:12px;color:var(--dim);margin-bottom:10px" id="thApprovalNote">Queued only — expires in 15 minutes and has not contacted TikTok.</div>
+            <div style="display:flex;gap:8px">
+              <button class="b2" id="thApprovalCancel">Keep as draft</button>
+              <button class="b1" id="thApprovalExecute">Approve &amp; execute</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -492,6 +503,7 @@
   function closeThread() {
     msg.selected = null;
     msg.cursor = undefined;
+    if (typeof hideApproval === 'function') hideApproval();
     $('#thHead').style.display = 'none';
     $('#thComposer').style.display = 'none';
     $('#thMsgs').innerHTML = '<div class="empty">Pick a conversation on the left.<br><br><kbd>J</kbd> / <kbd>K</kbd> to move · <kbd>Enter</kbd> to open</div>';
@@ -513,6 +525,7 @@
   async function openThread(item) {
     const c = item.c;
     msg.selected = item;
+    hideApproval();
     const r = threadRoutes(item.platform);
     const who = c.peerDisplayName || c.peerUsername || 'Unknown';
     $('#thHead').style.display = 'flex';
@@ -582,14 +595,86 @@
     if (!text) { $('#thState').textContent = 'Write a reply first.'; return; }
     $('#thState').textContent = 'Queueing…';
     try {
-      await api(r.queue(item.c.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: text, actor: 'operator' }) });
+      const res = await api(r.queue(item.c.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: text, actor: 'operator' }) });
       $('#thDraft').value = '';
-      // Honest status: execution is fail-closed until device-side send verification
-      // lands (approveAndExecuteReply deliberately refuses). Never pretend it sent.
-      $('#thState').textContent = 'Queued for approval — not sent. Sending goes live once device-side verification lands.';
+      $('#thState').textContent = 'Queued for approval — not sent.';
+      showApproval(res?.action || null, text);
       await loadThread();
     } catch (e) { $('#thState').textContent = 'Queue failed: ' + (e.message || e); }
   };
+  // ---- explicit approval gate (button-only; hotkeys can never execute) ----
+  let pendingAction = null;
+  let approvalPoller = null;
+  function showApproval(action, fallbackBody) {
+    pendingAction = action || null;
+    const card = $('#thApproval');
+    if (!pendingAction || !pendingAction.id) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    $('#thApprovalBody').textContent = pendingAction.draft?.body || fallbackBody || '';
+    $('#thApprovalNote').textContent = 'Queued only — expires in 15 minutes and has not contacted TikTok.';
+    $('#thApprovalExecute').disabled = false;
+    $('#thApprovalExecute').textContent = 'Approve & execute';
+  }
+  function hideApproval() {
+    pendingAction = null;
+    clearInterval(approvalPoller);
+    $('#thApproval').style.display = 'none';
+  }
+  $('#thApprovalCancel').onclick = hideApproval;
+  $('#thApprovalExecute').onclick = async () => {
+    const action = pendingAction;
+    if (!action?.id) return;
+    const btn = $('#thApprovalExecute');
+    btn.disabled = true;
+    btn.textContent = 'Executing on the phone…';
+    $('#thApprovalNote').textContent = 'Sending through the vessel and verifying in TikTok\u2019s own database. This can take a minute.';
+    try {
+      const res = await api(`/api/platforms/tiktok/reply-actions/${encodeURIComponent(action.id)}/approve-and-execute`,
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approved: true, actor: 'operator' }) });
+      renderReceipt(res?.action || action);
+      await loadThread();
+    } catch (e) {
+      // The endpoint may still be executing; poll the receipt for its final state
+      // instead of declaring failure from a transport timeout.
+      $('#thApprovalNote').textContent = 'Waiting for the device result…';
+      clearInterval(approvalPoller);
+      approvalPoller = setInterval(async () => {
+        try {
+          const cur = await api(`/api/platforms/tiktok/reply-actions/${encodeURIComponent(action.id)}`);
+          const st = cur?.action?.executionState;
+          if (st === 'succeeded' || st === 'failed' || st === 'cancelled') {
+            clearInterval(approvalPoller);
+            renderReceipt(cur.action);
+            await loadThread();
+          }
+        } catch { /* keep polling until the receipt resolves */ }
+      }, 5000);
+      setTimeout(() => clearInterval(approvalPoller), 5 * 60 * 1000);
+    }
+  };
+  function renderReceipt(action) {
+    const card = $('#thApproval');
+    card.style.display = '';
+    const ok = action.executionState === 'succeeded' && action.result?.verified === true;
+    $('#thApprovalBody').textContent = action.draft?.body || '';
+    if (ok) {
+      $('#thApproval').style.borderColor = '#1d4a33';
+      $('#thApproval').style.background = '#0d1a12';
+      $('#thApprovalNote').innerHTML = '<span style="color:#22c55e">\u2713 Sent and verified in TikTok\u2019s native message database</span>' +
+        (action.completedAt ? ' · ' + esc(action.completedAt) : '') +
+        (action.result?.screenshotSha256 ? '<br><span style="color:var(--faint);font-size:11px">evidence sha256 ' + esc(String(action.result.screenshotSha256).slice(0, 24)) + '…</span>' : '');
+      $('#thApprovalExecute').style.display = 'none';
+      $('#thApprovalCancel').textContent = 'Close receipt';
+      $('#thApprovalCancel').onclick = () => { $('#thApprovalExecute').style.display = ''; $('#thApprovalCancel').textContent = 'Keep as draft'; $('#thApprovalCancel').onclick = hideApproval; $('#thApproval').style.borderColor = ''; $('#thApproval').style.background = ''; hideApproval(); };
+    } else {
+      $('#thApproval').style.borderColor = '#5a1d1d';
+      $('#thApproval').style.background = '#1a0d0d';
+      $('#thApprovalNote').innerHTML = '<span style="color:#ef4444">\u2715 Not sent — ' + esc(action.failureDetail || action.executionState || 'failed') + '</span>';
+      $('#thApprovalExecute').style.display = 'none';
+      $('#thApprovalCancel').textContent = 'Dismiss';
+      $('#thApprovalCancel').onclick = () => { $('#thApprovalExecute').style.display = ''; $('#thApprovalCancel').textContent = 'Keep as draft'; $('#thApprovalCancel').onclick = hideApproval; $('#thApproval').style.borderColor = ''; $('#thApproval').style.background = ''; hideApproval(); };
+    }
+  }
   // Priority cycling: p steps low → normal → high → urgent on the open thread.
   // The workflow endpoint records the actor + an audit event; hotkeys can change
   // triage state but still cannot send or approve (doctrine).
