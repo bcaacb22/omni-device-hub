@@ -157,8 +157,8 @@ Facebook adapter · Snapchat adapter · Discord absorption · Telegram/TelePorta
 ### Reporting — all ❌
 Needs-reply workload · overdue follow-ups · lead-stage/conversion · operator workload · template usage · campaign performance · posting/comment results · failure/retry · exportable audit reports
 
-### DuoPlus extraction sprint — all ❌
-Temp 7-day access · extract A2+ remaining profiles · validate bundles before expiry · import to permanent storage · record final mappings · cancel DuoPlus · remove temp tooling
+### DuoPlus — CLOSED (long gone)
+Extraction complete, access cancelled, no production dependency. Nothing owed; kept as history only.
 
 ### Acceptance gates (spec §29 / absorption §18)
 - ⚠️ Gate C (one controlled live reply with platform-side confirmation) — proven once pre-ARM, not re-proven
