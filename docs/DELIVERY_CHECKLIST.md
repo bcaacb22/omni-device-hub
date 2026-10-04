@@ -93,7 +93,7 @@ Legend: ✅ done · ⚠️ partial · ❌ not started/not done
 - ✅ Keyboard navigation between conversations; search hotkey
 - ✅ Hotkeys cannot send or approve
 - ✅ Priority hotkey (P cycles priority; shipped 2026-10-04)
-- ❌ Stored quick messages in Omni's DB; team/personal collections; favorites/recents
+- ⚠️ Stored quick messages: 4 templates live in Omni's DB + served via API (verified 2026-10-04); team/personal collections, favorites/recents ❌
 - ❌ Full template library: categories, tags, variables, platform variants, version history, usage reporting, multi-message sequences
 
 ### Follow-ups
