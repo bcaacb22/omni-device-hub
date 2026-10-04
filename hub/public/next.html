@@ -193,7 +193,7 @@
         </div>
         <div class="mlist" id="convList"><div class="empty">Loading conversations…</div></div>
         <div class="keyhint">
-          <span><kbd>J</kbd><kbd>K</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>/</kbd> search</span><span><kbd>R</kbd> refresh</span><span><kbd>Esc</kbd> close</span>
+          <span><kbd>J</kbd><kbd>K</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>/</kbd> search</span><span><kbd>R</kbd> refresh</span><span><kbd>P</kbd> priority</span><span><kbd>Esc</kbd> close</span>
         </div>
       </div>
       <div class="pane" id="thPane">
@@ -446,10 +446,11 @@
       const sel = msg.selected && msg.selected.c.id === c.id;
       const unread = Number(c.unreadCount) > 0;
       const prev = c.lastMessageDirection === 'outbound' ? 'You: ' + (c.lastMessageText || '') : (c.lastMessageText || '');
+      const pri = ['high', 'urgent'].includes(c.priority) ? `<span style="font-size:10px;padding:1px 6px;border-radius:999px;border:1px solid ${c.priority === 'urgent' ? '#ef4444' : '#f59e0b'};color:${c.priority === 'urgent' ? '#ef4444' : '#f59e0b'};margin-left:6px">${c.priority.toUpperCase()}</span>` : '';
       return `<div class="mrow ${sel ? 'sel' : ''}" data-i="${i}" role="button" tabindex="-1">
         <span class="av">${esc(who.trim().charAt(0).toUpperCase() || '?')}</span>
         <span style="min-width:0">
-          <span class="who">${esc(who)}</span>
+          <span class="who">${esc(who)}${pri}</span>
           <span class="meta">${esc(platform)} · ${esc(c.accountUsername || '?')}</span>
           <span class="prev">${esc(prev || 'No preview')}</span>
         </span>
@@ -520,6 +521,7 @@
     $('#thCtx').textContent = `${item.platform} · account ${c.accountUsername || c.accountId || '?'}` + (c.unreadCount ? ` · ${c.unreadCount} unread` : '');
     $('#thState').textContent = '';
     $('#thDraft').value = '';
+    renderPriorityBadge();
     $('#thComposer').style.display = r.supported ? '' : 'none';
     if (!r.supported) {
       // No IG thread-read API exists yet — honest empty state, never a dead fetch.
@@ -588,6 +590,45 @@
       await loadThread();
     } catch (e) { $('#thState').textContent = 'Queue failed: ' + (e.message || e); }
   };
+  // Priority cycling: p steps low → normal → high → urgent on the open thread.
+  // The workflow endpoint records the actor + an audit event; hotkeys can change
+  // triage state but still cannot send or approve (doctrine).
+  const PRIORITY_CYCLE = ['low', 'normal', 'high', 'urgent'];
+  async function cyclePriority() {
+    const item = msg.selected;
+    if (!item || item.platform !== 'tiktok') { $('#thState').textContent = 'Priority is TikTok-only for now.'; return; }
+    const current = item.c.priority && PRIORITY_CYCLE.includes(item.c.priority) ? item.c.priority : 'normal';
+    const next = PRIORITY_CYCLE[(PRIORITY_CYCLE.indexOf(current) + 1) % PRIORITY_CYCLE.length];
+    $('#thState').textContent = `Priority → ${next}…`;
+    try {
+      const res = await api(`/api/platforms/tiktok/conversations/${encodeURIComponent(item.c.id)}/workflow`, {
+        method: 'PUT', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ priority: next, actor: 'operator' })
+      });
+      item.c.priority = next;
+      if (res?.workflow) item.c.priority = res.workflow.priority || next;
+      renderPriorityBadge();
+      renderList();
+      $('#thState').textContent = `Priority: ${item.c.priority}`;
+      setTimeout(() => { if ($('#thState').textContent.startsWith('Priority:')) $('#thState').textContent = ''; }, 2500);
+    } catch (e) { $('#thState').textContent = 'Priority update failed: ' + (e.message || e); }
+  }
+  function renderPriorityBadge() {
+    const item = msg.selected;
+    let badge = document.getElementById('thPriority');
+    const p = item && item.c.priority && item.c.priority !== 'normal' ? item.c.priority : null;
+    if (!p) { if (badge) badge.remove(); return; }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.id = 'thPriority';
+      badge.style.cssText = 'font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid;margin-left:8px;vertical-align:middle';
+      document.getElementById('thPeer').after(badge);
+    }
+    const colors = { low: '#5c636d', high: '#f59e0b', urgent: '#ef4444' };
+    badge.textContent = p.toUpperCase();
+    badge.style.color = colors[p] || 'var(--dim)';
+    badge.style.borderColor = colors[p] || 'var(--line)';
+  }
   $('#thDraft').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#thQueue').click(); }
   });
@@ -620,6 +661,7 @@
     }
     else if (k === 'r') { e.preventDefault(); loadConversations(); }
     else if (k === 's' && msg.selected) { e.preventDefault(); $('#thSync').click(); }
+    else if (k === 'p' && msg.selected) { e.preventDefault(); cyclePriority(); }
     else if (k === 'e' && msg.selected) { e.preventDefault(); $('#thDraft').focus(); }
   });
 
