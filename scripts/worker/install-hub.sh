@@ -256,6 +256,16 @@ if [ -f "$SOURCE_DIR/omni-profile-rotator.py" ]; then
   echo "PROFILE_ROTATOR=installed"
 fi
 
+# Cohort-B rotator: same binary, env-pointed at vessel a13 / TikTok 45.3.2.
+# Installed but NOT auto-started here; `systemctl enable --now` is a deliberate
+# fleet decision (it puts a13 on a rotation slice — card4life38 goes dark
+# between its turns). Thomas gave the go 2026-10-02.
+if [ -f "$SOURCE_DIR/omni-profile-rotator-b.service" ]; then
+  sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-profile-rotator-b.service" /etc/systemd/system/omni-profile-rotator-b.service \
+    || fail "install_profile_rotator_b_unit"
+  echo "PROFILE_ROTATOR_B=installed"
+fi
+
 # Checkpoint retention: chambering writes a ~170MB pre-clear checkpoint every
 # rotation and nothing ever pruned them (806 files / 71G filled the disk in
 # three days). Keep 3 newest per profile + receipt-referenced ones, every 6h.
