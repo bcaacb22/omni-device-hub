@@ -142,7 +142,29 @@ export function createNativeTikTokService({ db, snapshotDevice, sendDeviceMessag
     if (typeof sendDeviceMessage !== 'function') throw new Error('Native TikTok reply execution is unavailable.');
     const row = actionRow(id);
     if (!row) throw new Error('That native TikTok reply approval does not exist.');
-    if (row.approval_state !== 'pending' || row.execution_state !== 'queued') throw new Error('That reply is not pending approval.');
+    if (row.approval_state !== 'pending' || row.execution_state !== 'queued') {
+      // Crash-mid-send recovery: a receipt stuck 'running' means a previous
+      // attempt died between the tap and the receipt write. If the message
+      // itself landed (a later sync pulled the outbound), close the receipt
+      // as succeeded — NEVER re-send. Nothing landed: leave it to the operator.
+      if (row.execution_state === 'running') {
+        const request = JSON.parse(row.request_json || '{}');
+        const landed = db.prepare(`SELECT external_id FROM platform_messages
+            WHERE account_id=? AND conversation_id=? AND direction='outbound' AND body=?
+              AND json_extract(metadata,'$.source')='native-redroid'
+              AND created_at >= ? LIMIT 1`)
+          .get(row.account_id, row.conversation_id, request.body, row.started_at || row.created_at);
+        if (landed) {
+          const closedAt = clock().toISOString();
+          db.prepare(`UPDATE platform_action_receipts SET execution_state='succeeded',
+              failure_code=NULL, failure_detail=NULL, result_json=?, completed_at=?, updated_at=? WHERE id=?`)
+            .run(json({ status: 'sent', verified: true, recoveredFromAmbiguousState: true }), closedAt, closedAt, row.id);
+          return { status: 'sent', verified: true, recoveredFromAmbiguousState: true };
+        }
+        throw new Error('This reply is already executing. If the device crashed mid-send, the next sync resolves it — re-approve only once the running attempt is confirmed dead.');
+      }
+      throw new Error('That reply is not pending approval.');
+    }
     const evidence = JSON.parse(row.evidence_json || '{}');
     const request = JSON.parse(row.request_json || '{}');
     if (new Date(evidence.approvalExpiresAt || 0).getTime() <= clock().getTime()) {
@@ -164,10 +186,51 @@ export function createNativeTikTokService({ db, snapshotDevice, sendDeviceMessag
     }
     if (typeof assignmentReady === 'function') await assignmentReady(Number(row.assignment_id), actor);
     const startedAt = clock().toISOString();
-    db.prepare(`UPDATE platform_action_receipts SET approval_state='approved', execution_state='running',
-      device_id=?, proxy_id=?, approved_by=?, approved_at=?, started_at=?, updated_at=? WHERE id=?`)
+    // Atomic claim: only the caller that flips queued->running executes. Two
+    // concurrent approvals (double-click, two tabs) cannot both send.
+    const claimed = db.prepare(`UPDATE platform_action_receipts SET approval_state='approved', execution_state='running',
+        device_id=?, proxy_id=?, approved_by=?, approved_at=?, started_at=?, updated_at=?
+        WHERE id=? AND execution_state='queued'`)
       .run(row.assigned_device_id, row.assigned_proxy_id, actor, startedAt, startedAt, startedAt, row.id);
+    if (claimed.changes !== 1) {
+      const current = actionRow(id);
+      // A receipt stuck 'running' means a previous attempt crashed mid-send.
+      // Before anything else, check whether the message actually landed: if an
+      // identical outbound exists since that attempt started, the send DID
+      // happen — close the receipt as succeeded, never re-send.
+      if (current?.execution_state === 'running') {
+        const landed = db.prepare(`SELECT external_id FROM platform_messages
+            WHERE account_id=? AND conversation_id=? AND direction='outbound' AND body=?
+              AND json_extract(metadata,'$.source')='native-redroid'
+              AND created_at >= ? LIMIT 1`)
+          .get(row.account_id, row.conversation_id, request.body, current.started_at || startedAt);
+        if (landed) {
+          const closedAt = clock().toISOString();
+          db.prepare(`UPDATE platform_action_receipts SET execution_state='succeeded',
+              failure_code=NULL, failure_detail=NULL, result_json=?, completed_at=?, updated_at=? WHERE id=?`)
+            .run(json({ status: 'sent', verified: true, recoveredFromAmbiguousState: true }), closedAt, closedAt, row.id);
+          return { status: 'sent', verified: true, recoveredFromAmbiguousState: true };
+        }
+        throw new Error('This reply is already executing. If the device crashed mid-send, it will resolve on the next sync or can be re-approved once the running attempt is confirmed dead.');
+      }
+      throw new Error('That reply is not pending approval.');
+    }
     try {
+      // Duplicate prevention on retry: if an identical outbound landed in this
+      // conversation after the receipt was queued, the message is already with
+      // the peer — close as succeeded instead of sending it a second time.
+      const alreadySent = db.prepare(`SELECT external_id FROM platform_messages
+          WHERE account_id=? AND conversation_id=? AND direction='outbound' AND body=?
+            AND json_extract(metadata,'$.source')='native-redroid'
+            AND created_at >= ? LIMIT 1`)
+        .get(row.account_id, row.conversation_id, request.body, row.created_at || startedAt);
+      if (alreadySent) {
+        const closedAt = clock().toISOString();
+        db.prepare(`UPDATE platform_action_receipts SET execution_state='succeeded',
+            failure_code=NULL, failure_detail=NULL, result_json=?, completed_at=?, updated_at=? WHERE id=?`)
+          .run(json({ status: 'sent', verified: true, duplicatePrevented: true, externalId: String(alreadySent.external_id) }), closedAt, closedAt, row.id);
+        return { status: 'sent', verified: true, duplicatePrevented: true };
+      }
       const result = await sendDeviceMessage({
         action: 'send', actionId: row.id, deviceId: Number(row.assigned_device_id),
         conversationExternalId: row.conversation_external_id,

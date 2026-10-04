@@ -172,6 +172,74 @@ describe('native TikTok ReDroid ingestion', () => {
       assert.equal(JSON.parse(receipt.evidence_json).verifiedBy, 'native-tiktok-im-db');
     } finally { h.db.close(); }
   });
+  test('a second approval of the same receipt never sends twice', async () => {
+    let sends = 0;
+    let h;
+    h = harness({
+      sendDeviceMessage: async request => {
+        sends++;
+        h.snapshot.messages.push({ externalId: 'outbound-once', conversationExternalId: 'thread-1', type: 7,
+          direction: 'outbound', body: 'Approved reply', sentTime: Date.parse(stamp), statusCode: 0, readStatus: 0, media: false });
+        return { externalId: 'outbound-once', sentTime: Date.parse(stamp), verified: true,
+          selfExternalId: request.expectedSelfExternalId,
+          verification: 'native-tiktok-im-db', screenshotSha256: 'a'.repeat(64) };
+      }
+    });
+    try {
+      await h.service.syncActive();
+      const conversation = h.db.prepare('SELECT id FROM platform_conversations').get();
+      const actionId = '22222222-2222-4222-8222-222222222222';
+      h.db.prepare(`INSERT INTO platform_action_receipts
+        (id,action_name,idempotency_key,platform,actor,account_id,conversation_id,approval_state,execution_state,
+         request_json,evidence_json,created_at,updated_at)
+        VALUES (?,'message.reply',?,'tiktok','tim',?,?,'pending','queued',?,?,?,?)`)
+        .run(actionId, `native-reply:${actionId}`, h.accountId, conversation.id,
+          JSON.stringify({ body: 'Approved reply' }), JSON.stringify({ approvalExpiresAt: '2026-08-30T00:15:00.000Z' }), stamp, stamp);
+      const first = await h.service.approveAndExecuteReply(actionId, { actor: 'tim', approved: true });
+      assert.equal(first.verified, true);
+      // Double-click / second tab: the receipt is already succeeded, so the
+      // executor must refuse without touching the device.
+      await assert.rejects(h.service.approveAndExecuteReply(actionId, { actor: 'tim', approved: true }),
+        /not pending approval/);
+      assert.equal(sends, 1);
+      assert.equal(h.db.prepare(`SELECT COUNT(*) count FROM platform_messages WHERE direction='outbound'`).get().count, 1);
+    } finally { h.db.close(); }
+  });
+  test('an outbound that already landed closes the receipt without re-sending', async () => {
+    // Crash-mid-send recovery: the receipt is stuck 'running' but the message
+    // IS in the conversation (the next sync pulled it). Approving again must
+    // close it as succeeded (duplicatePrevented), never send a second copy.
+    let sends = 0;
+    let h;
+    h = harness({
+      sendDeviceMessage: async () => { sends++; throw new Error('must never be called'); }
+    });
+    try {
+      await h.service.syncActive();
+      const conversation = h.db.prepare('SELECT id FROM platform_conversations').get();
+      // The landed outbound, ingested by a later sync.
+      h.db.prepare(`INSERT INTO platform_messages
+        (id,account_id,conversation_id,external_id,direction,body,sent_at,observed_at,status,metadata,created_at,updated_at)
+        VALUES ('landed-outbound-1',?,?,'outbound-landed','outbound','Approved reply',?,?, 'sent',?,?,?)`)
+        .run(h.accountId, conversation.id, stamp, stamp,
+          JSON.stringify({ source: 'native-redroid' }), '2026-08-30T00:05:00.000Z', '2026-08-30T00:05:00.000Z');
+      const actionId = '33333333-3333-4333-8333-333333333333';
+      h.db.prepare(`INSERT INTO platform_action_receipts
+        (id,action_name,idempotency_key,platform,actor,account_id,conversation_id,approval_state,execution_state,
+         request_json,evidence_json,created_at,updated_at,started_at)
+        VALUES (?,'message.reply',?,'tiktok','tim',?,?,'approved','running',?,?,?,?,?)`)
+        .run(actionId, `native-reply:${actionId}`, h.accountId, conversation.id,
+          JSON.stringify({ body: 'Approved reply' }), JSON.stringify({ approvalExpiresAt: '2026-08-30T00:15:00.000Z' }),
+          stamp, stamp, '2026-08-30T00:04:00.000Z');
+      const result = await h.service.approveAndExecuteReply(actionId, { actor: 'tim', approved: true });
+      assert.equal(result.recoveredFromAmbiguousState, true);
+      assert.equal(sends, 0);
+      const receipt = h.db.prepare('SELECT execution_state, result_json FROM platform_action_receipts WHERE id=?').get(actionId);
+      assert.equal(receipt.execution_state, 'succeeded');
+      assert.equal(JSON.parse(receipt.result_json).recoveredFromAmbiguousState, true);
+      assert.equal(h.db.prepare(`SELECT COUNT(*) count FROM platform_messages WHERE direction='outbound'`).get().count, 1);
+    } finally { h.db.close(); }
+  });
   test('never marks a foreign sender receipt as a successful reply', async () => {
     const h = harness({ sendDeviceMessage: async () => ({
       verified: true, verification: 'native-tiktok-im-db', externalId: 'foreign-message',
