@@ -81,8 +81,9 @@ Legend: ✅ done · ⚠️ partial · ❌ not started/not done
 - ✅ **(new)** NATIVE ReDroid conversation sync — cohort A (db-pull, TikTok 42.4.3) AND cohort B (accessibility-tree reader for the encrypted 45.3.2 store); C2 no longer needed for reading
 - ✅ **(new 2026-10-04)** Keyboard-first messages workspace (j/k, Enter, /, hotkeys; master-detail, no navigation to switch threads) + P priority hotkey (cycles low→normal→high→urgent, badge, audit event)
 - ✅ **(new 2026-10-04)** 224 catturd misattributed conversations cleaned (twin-check: all 367 messages verified identical under the real account first; backup taken + integrity-verified before delete; acct 16 now 14 real rows, total 1030→806)
-- ❌ Native ReDroid send/reply executor (reply half still gated; C2 bridge still load-bearing for sends)
-- ❌ Screenshot/evidence capture after actions
+- ✅ **(corrected 2026-10-04)** Native ReDroid send/reply executor — BUILT, DEPLOYED, repo==worker md5 (no drift), `sending:true`. Worker `send` action drafts, verifies the draft matches the approved text, taps Send, re-reads TikTok's own DB to confirm the outbound persisted (matching body+sender+timestamp), hashes a screenshot as evidence. Hub `approveAndExecuteReply` wired to it. 3 receipts succeeded, 3 failed honestly (ASCII-only, shell-escape, Inbox-control-unavailable), 5 pending, 1 operator-rejected.
+- ✅ **(new 2026-10-04)** Approve-and-execute gate in the operator messages workspace — queue shows a NOT-SENT approval card (15-min expiry), Approve & execute sends on the device and renders the verified receipt (green + evidence sha) or the failure reason; button-only, hotkeys can never execute.
+- ✅ **(new 2026-10-04)** Screenshot/evidence capture after sends (sha256 in the receipt, part of the executor above)
 - ❌ Retry and duplicate-prevention engine for sends
 - ❌ Remove final C2 runtime dependency / retire C2
 - ⚠️ One controlled live reply acceptance test — proven once historically, NOT re-proven on ARM
