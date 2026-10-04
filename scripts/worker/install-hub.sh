@@ -208,6 +208,13 @@ if [ -f "$SOURCE_DIR/omni-profile-worker.py" ]; then
     sudo install -o root -g root -m 0755 "$SOURCE_DIR/switch-duoplus-profile-arm.sh" /usr/local/bin/switch-duoplus-profile-arm.sh \
       || fail "install_profile_switch_arm"
   fi
+  if [ -f "$SOURCE_DIR/launch-egress-enforcer.sh" ]; then
+    # Egress enforcer launcher — the ARM discharge calls it with creds via env.
+    # Kept in the deploy path so the two scripts never drift apart (the
+    # env-only credential contract spans both).
+    sudo install -o root -g root -m 0755 "$SOURCE_DIR/launch-egress-enforcer.sh" /usr/local/bin/launch-egress-enforcer.sh \
+      || fail "install_launch_egress_enforcer"
+  fi
   sudo install -o root -g root -m 0644 "$SOURCE_DIR/omni-profile-worker.service" /etc/systemd/system/omni-profile-worker.service \
     || fail "install_profile_worker_unit"
 fi
