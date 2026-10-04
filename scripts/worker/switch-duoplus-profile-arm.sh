@@ -119,8 +119,11 @@ trap - EXIT
 
 # Recreate the enforcer against the running vessel's namespace with the new upstream.
 # This proves observed egress equals the assigned proxy before it returns.
+# Credentials go through the environment only — never argv (ps-visible, and any
+# bash -x trace of this script would echo them).
 sudo OMNI_ENFORCER_IMAGE="${OMNI_ENFORCER_IMAGE:-omni-egress-enforcer:3}" \
-  "$ENFORCER_LAUNCH" "$vessel" "$proxy_host" "$proxy_port" "$proxy_user" "$proxy_pass" "$proxy_protocol" \
+  OMNI_PROXY_USER="$proxy_user" OMNI_PROXY_PASS="$proxy_pass" \
+  "$ENFORCER_LAUNCH" "$vessel" "$proxy_host" "$proxy_port" "$proxy_protocol" \
   || fail "egress_enforcer"
 
 # The profile apps were force-stopped during the swap; leave them stopped so the

@@ -3,15 +3,26 @@
 #
 # Host default deny must already exist. Any failure stops the phone first.
 #
-# Usage: launch-egress-enforcer.sh <phone-container> <proxy-ip> <proxy-port> [user] [pass] [type]
+# Usage: launch-egress-enforcer.sh <phone-container> <proxy-ip> <proxy-port> [type]
+# Credentials arrive via environment (OMNI_PROXY_USER / OMNI_PROXY_PASS), never
+# argv: argv is world-readable in ps and echoed by any bash -x trace. Legacy
+# positional user/pass are still accepted but deprecated.
 set -euo pipefail
 
-PHONE=${1:?usage: launch-egress-enforcer.sh <phone> <proxy-ip> <proxy-port> [user] [pass] [type]}
+PHONE=${1:?usage: launch-egress-enforcer.sh <phone> <proxy-ip> <proxy-port> [type]}
 PROXY_IP=${2:?proxy ip required}
 PROXY_PORT=${3:?proxy port required}
-PROXY_USER=${4:-}
-PROXY_PASS=${5:-}
-PROXY_TYPE=${6:-socks5}
+if [[ "${4:-}" == http || "${4:-}" == socks5 ]]; then
+  # new signature: 4th arg is the protocol; creds came through the environment
+  PROXY_TYPE=${4}
+  PROXY_USER=${OMNI_PROXY_USER:-}
+  PROXY_PASS=${OMNI_PROXY_PASS:-}
+else
+  # legacy signature: <user> <pass> [type] — deprecated, argv-visible
+  PROXY_USER=${4:-${OMNI_PROXY_USER:-}}
+  PROXY_PASS=${5:-${OMNI_PROXY_PASS:-}}
+  PROXY_TYPE=${6:-socks5}
+fi
 IMAGE=${OMNI_ENFORCER_IMAGE:-omni-egress-enforcer:2}
 NAME="omni-enf-${PHONE#omni-phone-}"
 HERE=$(cd "$(dirname "$0")" && pwd)
