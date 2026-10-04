@@ -84,7 +84,7 @@ Legend: ✅ done · ⚠️ partial · ❌ not started/not done
 - ✅ **(corrected 2026-10-04)** Native ReDroid send/reply executor — BUILT, DEPLOYED, repo==worker md5 (no drift), `sending:true`. Worker `send` action drafts, verifies the draft matches the approved text, taps Send, re-reads TikTok's own DB to confirm the outbound persisted (matching body+sender+timestamp), hashes a screenshot as evidence. Hub `approveAndExecuteReply` wired to it. 3 receipts succeeded, 3 failed honestly (ASCII-only, shell-escape, Inbox-control-unavailable), 5 pending, 1 operator-rejected.
 - ✅ **(new 2026-10-04)** Approve-and-execute gate in the operator messages workspace — queue shows a NOT-SENT approval card (15-min expiry), Approve & execute sends on the device and renders the verified receipt (green + evidence sha) or the failure reason; button-only, hotkeys can never execute.
 - ✅ **(new 2026-10-04)** Screenshot/evidence capture after sends (sha256 in the receipt, part of the executor above)
-- ❌ Retry and duplicate-prevention engine for sends
+- ✅ **(new 2026-10-04)** Retry + duplicate-prevention engine for sends — atomic queued→running claim (double-approval cannot double-send), crash-mid-send recovery (landed outbound closes the receipt, never re-sends), pre-send dedupe against ingested messages. 258/258 tests.
 - ❌ Remove final C2 runtime dependency / retire C2
 - ⚠️ One controlled live reply acceptance test — proven once historically, NOT re-proven on ARM
 - ❌ Cohort B message bodies/timestamps (encrypted store; needs thread-open = OPERATOR_INTENT action)
