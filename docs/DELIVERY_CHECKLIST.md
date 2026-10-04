@@ -1,7 +1,7 @@
 # RealOmni Delivery Checklist — LIVE STATUS
 
 Canonical feature list from `docs/inbound/RealOmni-Delivery-Checklist.docx` (original untouched),
-re-verified against the deployed fleet on **2026-10-02**. This file is the living checklist:
+re-verified against the deployed fleet on **2026-10-04**. This file is the living checklist:
 update it whenever a feature ships or regresses.
 
 Legend: ✅ done · ⚠️ partial · ❌ not started/not done
@@ -62,7 +62,7 @@ Legend: ✅ done · ⚠️ partial · ❌ not started/not done
 - ✅ Capacity scheduler: rotator cycles all 11 cohort-A accounts through a11 (dwell 420s, full cycle ~77 min)
 - ✅ Proxy binds to PROFILE, outside the app (enforcer + nftables)
 - ✅ Restore proven end-to-end on ARM (cross-profile discharge + restore, egress verified)
-- ⚠️ Cohort B rotation (a13, 7 accounts) — unit built and committed, NOT enabled; awaits Thomas's start/keep-pinned call
+- ✅ **(new 2026-10-04)** Cohort B rotation LIVE — all 7 encrypted-store accounts (A2, A4, A5, A6, A7, A8, A21) cycling through a13; A6/A7 fed for the first time since August
 - ❌ Restore/recovery testing through the Omni UI (currently CLI/socket)
 
 ### TikTok/C2 absorption
@@ -79,20 +79,20 @@ Legend: ✅ done · ⚠️ partial · ❌ not started/not done
 - ✅ Platform-neutral action contract (router-side enforcement tiers)
 - ✅ Automated suite: 256 hub tests + 56 worker tests passing
 - ✅ **(new)** NATIVE ReDroid conversation sync — cohort A (db-pull, TikTok 42.4.3) AND cohort B (accessibility-tree reader for the encrypted 45.3.2 store); C2 no longer needed for reading
-- ✅ **(new)** Keyboard-first messages workspace (j/k, Enter, /, hotkeys; master-detail, no navigation to switch threads)
+- ✅ **(new 2026-10-04)** Keyboard-first messages workspace (j/k, Enter, /, hotkeys; master-detail, no navigation to switch threads) + P priority hotkey (cycles low→normal→high→urgent, badge, audit event)
+- ✅ **(new 2026-10-04)** 224 catturd misattributed conversations cleaned (twin-check: all 367 messages verified identical under the real account first; backup taken + integrity-verified before delete; acct 16 now 14 real rows, total 1030→806)
 - ❌ Native ReDroid send/reply executor (reply half still gated; C2 bridge still load-bearing for sends)
 - ❌ Screenshot/evidence capture after actions
 - ❌ Retry and duplicate-prevention engine for sends
 - ❌ Remove final C2 runtime dependency / retire C2
 - ⚠️ One controlled live reply acceptance test — proven once historically, NOT re-proven on ARM
 - ❌ Cohort B message bodies/timestamps (encrypted store; needs thread-open = OPERATOR_INTENT action)
-- ❌ 224 catturd misattributed conversations cleanup (awaiting go + DB backup)
 
 ### Quick-response groundwork
 - ✅ Starter quick messages in composer; insertion; slash-command menu
 - ✅ Keyboard navigation between conversations; search hotkey
 - ✅ Hotkeys cannot send or approve
-- ❌ Priority hotkey (not wired in the new workspace yet)
+- ✅ Priority hotkey (P cycles priority; shipped 2026-10-04)
 - ❌ Stored quick messages in Omni's DB; team/personal collections; favorites/recents
 - ❌ Full template library: categories, tags, variables, platform variants, version history, usage reporting, multi-message sequences
 
@@ -112,7 +112,7 @@ Legend: ✅ done · ⚠️ partial · ❌ not started/not done
 - ✅ Safe observations execute automatically; mutations queued for approval
 - ✅ Reports tool results, not claims
 - ✅ Runs on Thomas's custom endpoint (same as Hermes), not Agnes
-- ⚠️ Endpoint degraded after recent deploys (hub logs "agent endpoint unreachable 502" at boot; self-check passed later) — needs a health pass
+- ✅ Agent endpoint healthy — the Oct-2 "degraded" log was one boot inside a deploy window; every boot since passes self-check and `/api/agent/status` reports ready/connected with all 8 automatic tools (verified 2026-10-04)
 - ❌ Expanded functionality: search-all, summarize, context-aware drafts, recommendations, follow-up prep, content-library lookup, posting packages, approval queue in conversation UI, named actor attribution, multi-step recovery
 
 ### Public access and authentication
