@@ -6,10 +6,17 @@
 # redirect handler does not use splice and is fast enough for video.
 FROM ubuntu:24.04
 ARG GOST_VERSION=3.3.0
+ARG TARGETARCH
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
       iptables iproute2 util-linux python3-minimal curl ca-certificates >/dev/null \
- && curl -sL "https://github.com/go-gost/gost/releases/download/v${GOST_VERSION}/gost_${GOST_VERSION}_linux_arm64.tar.gz" \
+ && arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+ && case "$arch" in \
+      arm64) gost_arch=arm64 ;; \
+      amd64|x86_64) gost_arch=amd64 ;; \
+      *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+    esac \
+ && curl -sL "https://github.com/go-gost/gost/releases/download/v${GOST_VERSION}/gost_${GOST_VERSION}_linux_${gost_arch}.tar.gz" \
       -o /tmp/gost.tar.gz \
  && tar -xzf /tmp/gost.tar.gz -C /usr/local/bin gost \
  && chmod +x /usr/local/bin/gost \

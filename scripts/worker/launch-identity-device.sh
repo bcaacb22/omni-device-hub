@@ -45,6 +45,22 @@ docker rm -f "$NAME" >/dev/null 2>&1 || true
 PORT_ARGS=()
 [[ -n "$ADB_PORT" ]] && PORT_ARGS=(-p "127.0.0.1:$ADB_PORT:5555")
 
+# x86_64 hosts run the ARM-only app payloads through libndk_translation (baked
+# into the nb2 image layer). ARM hosts need none of this — native.bridge stays 0.
+X86_ARGS=()
+if [[ "$(uname -m)" == "x86_64" ]]; then
+  X86_ARGS=(
+    ro.enable.native.bridge.exec=1
+    ro.dalvik.vm.isa.arm64=x86_64
+    ro.dalvik.vm.native.bridge=libndk_translation.so
+    ro.ndk_translation.version=0.2.3
+    ro.product.cpu.abilist=arm64-v8a,x86_64
+    ro.product.cpu.abilist64=arm64-v8a,x86_64
+    ro.product.cpu.abi=arm64-v8a
+    androidboot.redroid_gpu_mode=guest
+  )
+fi
+
 docker run -d --privileged --entrypoint /init \
   --name "$NAME" \
   --restart no \
@@ -52,6 +68,7 @@ docker run -d --privileged --entrypoint /init \
   -v "$DATA_DIR:/data" \
   "${PORT_ARGS[@]}" \
   "$IMAGE" \
+  ${X86_ARGS[@]+"${X86_ARGS[@]}"} \
   "androidboot.hardware=$SPOOF_HW" \
   "androidboot.redroid_width=$W" \
   "androidboot.redroid_height=$H" \
